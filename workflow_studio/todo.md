@@ -1,5 +1,9 @@
 # Workflow Compiler & Studio 階段清單
 
+## 工作流設計與定稿整併
+
+Studio 的流程確認和宿主對話走[共用開發階段](../flow_base/todo.md#工作流設計與定稿整併)。定稿交付、實測及回退收據記在[整併驗證紀錄](../docs/specs/workflow-design-finalization/verification.md)。
+
 ## 底座通用步驟與 Documa
 
 依[分階段開發計畫](../docs/specs/base-steps/implementation-plan.md)及[實測紀錄](../docs/specs/base-steps/verification.md)驗收。Stage 編號屬此項變更。

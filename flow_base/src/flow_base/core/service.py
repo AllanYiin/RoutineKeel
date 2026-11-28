@@ -89,7 +89,16 @@ class WorkflowService:
 
         return completion(self, operation, work_id, payload)
 
+    def workflow_design(self, operation, work_id=None, payload=None):
+        from ..blueprints.workflow_design import workflow_design
+
+        return workflow_design(self, operation, work_id, payload)
+
     def resolve_blueprint_capabilities(self, draft_id, *, offline=False, planning_search=None):
+        report, _ = self._blueprint_readiness(draft_id, offline=offline, planning_search=planning_search)
+        return report
+
+    def _blueprint_readiness(self, draft_id, *, offline=False, planning_search=None):
         from ..blueprints.installer import draft_dir, read_archive
         from ..blueprints.source import inspect_blueprint, require
         from ..graph.capabilities import resolve_graph
@@ -105,8 +114,8 @@ class WorkflowService:
                 src["graph"], self.workspace.root, offline=offline, planning_search=planning_search
             )
             findings = [finding for finding in src["findings"] if finding["kind"] == "skill"]
-            return {**report, **({"skill_source_findings": findings} if findings else {})}
-        return resolve_graph(src["graph"],self.workspace.root,offline=offline)
+            return {**report, **({"skill_source_findings": findings} if findings else {})}, src["graph"]
+        return resolve_graph(src["graph"], self.workspace.root, offline=offline), src["graph"]
 
     def preview_binding_qualification(self, draft_id, selections):
         from ..graph.qualification import describe_qualification

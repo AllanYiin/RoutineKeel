@@ -431,7 +431,10 @@ def review_sections(proposal):
 def review_text(proposal):
     final = proposal.get("design_review")
     diagram = final["final_diagram"] if final else proposal["draft_design"]["diagram"]
-    reply = "確認定稿並匯出" if final else "初稿可進入定稿"
+    if proposal.get("workflow_submission"):
+        reply = "送交工作流定稿"
+    else:
+        reply = "確認定稿並匯出" if final else "初稿可進入定稿"
     lines = ["待校閱的設計提案", f"```mermaid\n{diagram}\n```"]
     if proposal["confirmed"]:
         lines += [
@@ -440,10 +443,13 @@ def review_text(proposal):
         ]
     for section in proposal["review_sections"].values():
         lines += ["### " + section["title"], section["display_text"]]
-    lines.append(
-        "請逐組校閱以上所有預填內容。想調整時，直接說明要刪減、修改或稍後決定的項目。"
-        f"若全數同意，回覆「{reply}」。未答覆的項目仍待校閱。"
-    )
+    if proposal.get("workflow_submission") and final is None:
+        lines.append("有需要調整的項目可直接回覆。整合工具取捨與驗收條件後，會提供本版流程供確認。")
+    else:
+        lines.append(
+            "請逐組校閱以上所有預填內容。想調整時，直接說明要刪減、修改或稍後決定的項目。"
+            f"若全數同意，回覆「{reply}」。未答覆的項目仍待校閱。"
+        )
     return "\n\n".join(lines)
 
 
@@ -464,7 +470,7 @@ def require_shown_sections(proposal, shown_sections):
 
 def design_progress(state):
     proposal = state.get("blueprint_proposal")
-    if state["phase"] in {"paused", "archived", "deleted", "exported"}:
+    if state["phase"] in {"paused", "archived", "deleted", "exported", "workflow_confirmed"}:
         return None
     if not proposal or (
         proposal.get("revision") != state["revision"]
@@ -475,6 +481,13 @@ def design_progress(state):
             "next_action": "prepare_blueprint",
         }
     if proposal.get("status") == "ready_for_confirmation":
+        if proposal.get("workflow_submission"):
+            return {
+                "stage": "workflow_review_required",
+                "next_action": "submit_for_finalization",
+                "proposal_id": proposal["proposal_id"],
+                "review_hash": proposal["review_hash"],
+            }
         if not proposal.get("draft_confirmation"):
             return {"stage": "draft_stale", "next_action": "prepare_blueprint"}
         return {
@@ -486,7 +499,9 @@ def design_progress(state):
     open_domains = proposal.get("open_design_domains", [])
     return {
         "stage": "decisions_required" if open_domains else "draft_review_required",
-        "next_action": "reply_batch" if open_domains else "finalize_workflow_design",
+        "next_action": "reply_batch" if open_domains else (
+            "prepare_workflow_submission" if proposal.get("workflow_submission") else "finalize_workflow_design"
+        ),
         "proposal_id": proposal["proposal_id"],
         "open_design_domains": open_domains,
     }
@@ -657,13 +672,19 @@ def finalize(
     review,
     draft_reply=None,
     shown_sections=None,
+    *,
+    workflow_submission=False,
 ):
+    if workflow_submission and (draft_reply is not None or shown_sections is not None):
+        fail("工作流校閱請先準備完整流程，再轉交這一版的實際確認。")
+
     def edit(_db, state):
         current = state.get("blueprint_proposal", {})
         if (
             current.get("proposal_id") != draft_id
             or current.get("revision") != expected_revision
             or current.get("status") != "design_review_required"
+            or bool(current.get("workflow_submission")) != workflow_submission
             or current.get("draft_design", {}).get("presentation_version") != PRESENTATION_VERSION
         ):
             fail("請先展示最新的工作流初稿，定稿須對應同一版本。")
@@ -674,25 +695,28 @@ def finalize(
         for name, label in (("rules", "業務規則"), ("success", "成功條件"), ("cases", "驗收案例")):
             if not current["decisions"].get(name):
                 fail("定稿缺少" + label + "，請先補入初稿。")
-        reply = (
-            draft_reply.strip().rstrip("。！.!").strip().casefold()
-            if isinstance(draft_reply, str)
-            else ""
-        )
-        if reply not in {"初稿可進入定稿", "確認初稿", "同意進入定稿", "approve draft"}:
-            fail("請先在對話展示同一版初稿，並轉交使用者明確同意進入定稿的實際回覆。")
-        require_shown_sections(current, shown_sections)
+        confirmation = {"workflow_submission": True}
+        if not workflow_submission:
+            reply = (
+                draft_reply.strip().rstrip("。！.!").strip().casefold()
+                if isinstance(draft_reply, str)
+                else ""
+            )
+            if reply not in {"初稿可進入定稿", "確認初稿", "同意進入定稿", "approve draft"}:
+                fail("請先在對話展示同一版初稿，並轉交使用者明確同意進入定稿的實際回覆。")
+            require_shown_sections(current, shown_sections)
+            confirmation = {"draft_confirmation": {
+                "draft_id": draft_id,
+                "revision": expected_revision,
+                "user_text": draft_reply,
+                "shown_sections": shown_sections,
+            }}
         graph, presentation, proof = final_presentation(studio.repository, current, review)
         final = {
             **current,
             "status": "ready_for_confirmation",
             "draft_id": draft_id,
-            "draft_confirmation": {
-                "draft_id": draft_id,
-                "revision": expected_revision,
-                "user_text": draft_reply,
-                "shown_sections": shown_sections,
-            },
+            **confirmation,
             "graph": graph,
             "design_review": presentation,
             "review_hash": proof,
@@ -712,7 +736,8 @@ def finalize(
         project_id,
         expected_revision,
         request_id,
-        ["finalize_workflow_design", draft_id, review, draft_reply, shown_sections],
+        ["prepare_workflow_submission" if workflow_submission else "finalize_workflow_design",
+         draft_id, review, draft_reply, shown_sections],
         edit,
     )
     return updated["blueprint_proposal"]

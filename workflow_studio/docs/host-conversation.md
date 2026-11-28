@@ -1,6 +1,37 @@
 # 在對話內設計工作流
 
-在桌面對話說「建立工作流」即可開始。Studio 整理來源及實際回覆，宿主先擬好一份可以直接刪改的初稿。初稿與定稿的所有預填都在對話中展示並請使用者確認。要求安裝時，先逐項展示文字驗收案例，預選先安裝新流程並在實際執行時驗收，使用者可改選合成試做。底座驗證工具和同一份候選套件，收據會顯示實際選擇與實測範圍。
+## 工作流設計與定稿入口
+
+開發版底座提供 `workflow_design` MCP 工具及 `workflow-design` CLI。使用者在同一則宿主對話描述需求、確認流程並送交定稿。底座沿同一 `work_id` 完成工具與資料接線、資格及隔離驗證，交付可執行的 `workflow_id@version`。使用者原本要求安裝時，底座再接續同一版本的安裝。
+
+### 宿主如何連線
+
+| 宿主 | 本機入口 |
+| --- | --- |
+| Codex | 將底座 `mcp-stdio` 配置為 MCP 伺服器。參數指定目標工作區 |
+| Claude Code | 使用 stdio MCP。可用 `claude mcp add-json --scope local` 設定所選專案的本機入口 |
+| Claude Desktop 上的本機 Cowork | 在 Claude Desktop 設定本機 MCP，從裝置上的工作會話啟用。工作流資料與路徑限定在該 MCP 的工作區 |
+
+本機套件須備妥同批發行的 Studio、底座及 `mcp` 選用依賴。`workflow-design host_contract` 提供當地伺服器命令、工具來源、Graph 校閱及定稿送交範例。宿主與版本的實測範圍見原始碼樹的 `docs/specs/workflow-design-finalization/verification.md`。 [Claude Code MCP](https://code.claude.com/docs/en/mcp) · [Cowork 本機與遠端 MCP](https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp)
+
+### 在同一則對話完成
+
+1. 呼叫 `host_contract`，用 `start` 建立工作，採 `presentation=conversation`。保存底座回傳的工作 ID 與版次。
+2. 用 `questions` 取得需要釐清的題目，從宿主選擇題、是非題或文字方塊收下實際答覆。宿主缺少對應元件時，接受同一則對話中的選項名稱、是非答覆或文字。
+3. 用 `prepare` 草擬流程，再以 `review` 準備確認內容。工具選擇與案例用實際回覆保存。逐項展示 `review_sections`，透過 `review_section` 讀取較長章節，保存範圍指紋。
+4. 問「是否送交工作流定稿」並等待實際回答。依 `submit_for_finalization_example` 填入目前工作版次、提案和已展示章節的指紋。肯定用 `decision=approve` 和 `value=true`，拒絕用 `decision=decline` 和 `value=false`。將題目識別及範圍置於 `answers`，照錄使用者原話。只有實際答覆才能送交確認。
+5. 用 `status` 取回實際進度。需要補件時以 `resolve` 沿原工作提交具名證據。補齊 Adapter 或工具環境後，可用 `resolve` 的 `refresh_environment` 送入目前缺口、範圍指紋與補強版次，沿用原本的流程確認。試做程序停止且顯示 `next_action=advance` 時，使用目前版次和新請求 ID 繼續原工作。顯示「工作流已定稿」後，以 `plan_workflow` 和 `submit_workflow` 執行指定版本。佇列 Worker 沿用底座的 `queue-worker`。
+6. 使用者要求分享時，用 `preview_share` 取得內容清單、目的位置及分享範圍指紋，展示後以 `export_share` 送交本次實際確認及同意帶出之技能名稱。接收端以 `import_share` 讀取同一 ZIP，再依自己的工具、權限與環境重新驗證。
+
+### 對話範例
+
+使用者說「把每次輸入存成原文與大寫兩份結果」。宿主先用文字題請使用者填寫測試輸入，例如 `Gear`。若原請求包含安裝，且有待驗收的案例，宿主用選擇題詢問「先用合成案例試做」或「首次實際執行時驗收」。展示輸出預期 `Gear` 和 `GEAR` 後，用是非題取得本版的送交決定。宿主可以在同一則對話接收這三種答案的純文字回覆。
+
+定稿成功後，使用者可以說「用這版執行 `Gear`」、「安裝這一版」或「把這版匯出分享」。原請求已有安裝授權時，查看同一工作的安裝收據。後續才決定安裝時，先用 `preview_install` 展示目標工作區、版本及目前安裝狀態，取得明確同意後用 `install` 送交當版範圍指紋和實際答覆。安裝受阻時仍可指定版本執行。排除阻礙後用 `advance` 接續安裝同一個建置。將分享檔交給另一工作區安裝時，接收端用 `intent=install` 匯入並驗證。
+
+## 既有藍圖匯出與安裝入口
+
+以下操作適用於舊版訪談、既有藍圖及明確要求沿用舊版匯出時。Studio 整理來源和已保存的實際回覆。安裝前展示文字驗收案例，使用者可選首次實際執行驗收或合成試做。收據會顯示實際選擇與實測範圍。
 
 在 Codex 或 Claude Code 開啟 `workflow_studio/`，先讀 `AGENTS.md`，用一句話說明要完成的任務。
 宿主負責草擬、提問及呈現修正。RK-NEXT 的 Studio 專案保存來源、回答與版本，供下次對話續編。

@@ -1,0 +1,679 @@
+"""Coordinate Studio review, binding, and executable delivery in one local job."""
+
+import base64
+import hashlib
+import re
+import sys
+from datetime import UTC, datetime
+
+from ..runtime import FlowError, digest
+from ..studio import studio_request
+from . import installer
+from .completion_store import CompletionStore
+from .finalized_versions import get_version, publish, release_reservation, reserve
+from .source import require
+from .workflow_questions import collect_answers, reviewed_questions
+
+
+WORK_ID = re.compile(r"design_[a-f0-9]{32}")
+STUDIO_WRITES = {
+    "prepare": "prepare_workflow_draft",
+    "review": "prepare_workflow_submission",
+    "reply": "reply_batch",
+    "attach": "attach",
+}
+
+
+def _host_contract(workspace):
+    from ..graph.capabilities import capability_observation
+
+    tools, observed = capability_observation(workspace.root)
+    text = {"type": "string"}
+    fields = ("source_id", "server", "version", "provider_tool", "input_schema", "output_schema",
+              "available", "allowed", "permissions", "side_effect", "receipt_id")
+    return {
+        "server": {
+            "name": "routinekeel", "transport": "stdio", "command": sys.executable,
+            "args": ["-m", "flow_base", "--workspace", str(workspace.root), "mcp-stdio"],
+        },
+        "question_types": ["choice", "yes_no", "text"], "fallback": "chat_text",
+        "reply_source": "actual_user_message",
+        "conversation_presentation": "Pass presentation=conversation when starting a host-guided job.",
+        "operations": {
+            "start": "name, task, intent (build or install), presentation, request_id",
+            "questions": "work_id, optional domains",
+            "reply": "text response with question_id, domain, and the actual user_text",
+            "prepare": "workflow graph and draft decisions",
+            "review": "step decisions, tool locations, skills, variables, and execution policy",
+            "review_section": "read a complete section by work_id, section, and offset before showing its hash",
+            "answer": "question_id, scope_hash, value, and actual user_text",
+            "submit_for_finalization": "Use submit_for_finalization_example with current review values and the actual reply.",
+            "status": "work_id",
+            "resolve": "work_id, finalization_revision, action, and required scoped evidence. Use refresh_environment after repairing a tool or adapter prerequisite.",
+            "preview_install": "work_id for the finalized release and its installation scope",
+            "install": "work_id, expected_revision, request_id, preview scope_hash, and actual installation approval",
+            "preview_share": "work_id and destination ZIP inside the selected workspace",
+            "export_share": "work_id, work revision, preview scope_hash, approved_skills, and actual user_text",
+            "import_share": "archive inside the receiving workspace, intent, and request_id",
+        },
+        "tool_observation": observed,
+        "configured_tools": [
+            {"name": name, **{key: row[key] for key in fields if key in row}}
+            for name, row in sorted(tools.items())
+        ],
+        "host_only_tools": "The connected host provides its authorized tools and returns evidence.",
+        "prepare_example": {
+            "expected_revision": 1, "request_id": "prepare-text-example",
+            "graph": {
+                "blueprint_schema_version": 2,
+                "workflow": {"id": "example_text", "goal": "回傳輸入文字", "revision": 1, "version": "1.0.0"},
+                "inputs": {"text": text},
+                "nodes": [{
+                    "id": "copy", "kind": "task", "capability": "text.copy", "capability_version": "1",
+                    "inputs": {"source": {"source": "input://text", "port": text}},
+                    "outputs": {"result": text}, "permissions": [], "side_effect": "none",
+                }],
+                "outputs": {"result": "artifact://copy/result"}, "provenance": {},
+                "quality_contract": {
+                    "success_criteria": ["回傳輸入文字"],
+                    "golden_cases": [{"inputs": {"text": "範例"}, "expected": {"result": "範例"}}],
+                },
+            },
+            "design": {"rules": "保留原文"},
+        },
+        "review_fields": {
+            "policy": {"mode": "deliver_then_refine", "scope": "驗收範圍",
+                       "critical_steps": {"copy": {"machine": [{
+                           "id": "fixture", "output": "result", "evaluator": "equals", "expected": "範例",
+                       }]}}},
+            "skills": {}, "glossary": {}, "tool_locations": {"copy": "local_runtime"},
+            "step_decisions": {"copy": {"purpose": "回傳文字", "completion": "有具名 result",
+                                       "critical": True, "rationale": "驗收原文"}},
+            "variables": "依當前草稿 draft_design.variables 逐項填寫。",
+        },
+        "submit_for_finalization_example": {
+            "operation": "submit_for_finalization",
+            "work_id": "<work_id from review>",
+            "payload": {
+                "expected_revision": 3,
+                "request_id": "submit-workflow-example",
+                "proposal_id": "<proposal.proposal_id>",
+                "review_hash": "<proposal.review_hash>",
+                "shown_sections": {
+                    "scope": "<scope SHA-256>", "process": "<process SHA-256>",
+                    "implementation": "<implementation SHA-256>", "acceptance": "<acceptance SHA-256>",
+                },
+                "decision": "approve",
+                "user_text": "<actual user reply>",
+                "answers": [{
+                    "question_id": "<current yes_no question_id>", "scope_hash": "<current question scope_hash>",
+                    "value": True, "user_text": "<actual user reply>",
+                }],
+            },
+        },
+        "submission_instructions": (
+            "Copy the revision from the current review and show all current sections before submitting their SHA-256 values. "
+            "Use decision=approve with a true yes_no answer or decision=decline with a false yes_no answer. "
+            "Put question_id and scope_hash only inside answers entries. Include actual replies to pending choice questions "
+            "using their selected option IDs, or record those replies first with answer. Never treat example text as a reply."
+        ),
+    }
+
+
+def _save(store, current, changes, request_id, request_hash):
+    return store.save({
+        **current, **changes,
+        "revision": current.get("revision", 0) + 1,
+        "updated_at": datetime.now(UTC).isoformat(),
+    }, request_id, request_hash)
+
+
+def _public(state):
+    public = {key: value for key, value in state.items()
+              if key not in {"source_id", "completion_request", "completion_id"}}
+    if "finalized" in public:
+        public["finalized"] = {key: value for key, value in public["finalized"].items() if key != "draft_id"}
+    if state.get("presentation") == "conversation":
+        proposal = state.get("proposal")
+        if proposal and state["status"] in {"drafting", "needs_review"}:
+            sections = {}
+            is_final_review = "design_review" in proposal
+            remaining = 16000 if is_final_review else 0
+            for name, section in proposal["review_sections"].items():
+                text = section["display_text"]
+                length = len(text.encode("utf-8"))
+                row = {key: section[key] for key in ("title", "sha256")}
+                if length <= remaining:
+                    row["display_text"] = text
+                    remaining -= length
+                else:
+                    row["read_operation"] = "review_section"
+                sections[name] = row
+            public["proposal"] = {
+                key: proposal[key] for key in (
+                    "proposal_id", "review_hash", "revision", "skill_sources", "open_design_domains",
+                    "build_preflight", "build_preflight_guidance",
+                ) if key in proposal
+            }
+            public["proposal"]["review_sections"] = sections
+            if is_final_review:
+                public["proposal"]["final_diagram"] = proposal["design_review"]["final_diagram"]
+            else:
+                public["proposal"]["draft_design"] = {
+                    key: proposal["draft_design"][key]
+                    for key in ("diagram", "steps", "variables", "tools", "research_requests", "next_questions")
+                }
+        elif proposal:
+            public.pop("proposal")
+    return public
+
+
+def _start_completion(service, state):
+    from .completion import completion
+    from ..evolution.proposals import from_design
+
+    reserve(service.workspace, state["version_reference"], state["work_id"])
+    origin = {"workflow_design_id": state["work_id"], "confirmed_choices": state["confirmed_choices"]}
+    previous = CompletionStore(service.workspace.runtime).observe(state["completion_id"])
+    if previous is not None and previous["draft_id"] == state["source_id"]:
+        return service.blueprint_completion("status", state["completion_id"])
+    from_design(service, state)
+    if previous is not None:
+        preview = service.blueprint_completion("preview_revision", state["completion_id"], {
+            "draft_id": state["source_id"],
+        })
+        return completion(service, "submit", state["completion_id"], {
+            "action": "adopt_revision", "draft_id": state["source_id"], "scope_hash": preview["scope_hash"],
+            "user_text": state["confirmation_text"], "request_id": digest([state["work_id"], state["source_id"]]),
+            "expected_revision": previous["revision"],
+        }, origin=origin)
+    return completion(service, "start", payload={
+        "draft_id": state["source_id"],
+        "request_id": state["completion_request"],
+        "intent": state["intent"],
+    }, origin=origin)
+
+
+def _view(service, store, state, completion=None, *, observing=False):
+    view = _public(state)
+    if not state.get("source_id"):
+        return view
+    try:
+        if completion is None:
+            completion = service.blueprint_completion("status", state["completion_id"])
+    except FlowError as exc:
+        if store.observe(state["completion_id"]) is not None:
+            raise
+        return {**view, "next_action": "advance", "message": str(exc)}
+    if completion["draft_id"] != state["source_id"]:
+        return {**view, "next_action": "advance"}
+    install_blocked = completion["status"] == "install_blocked" or (
+        completion["status"] == "needs_input" and completion.get("trial", {}).get("phase") == "install"
+        and completion.get("candidate", {}).get("status") == "verified"
+    )
+    if state["status"] == "finalizing" and (
+        install_blocked or completion["status"] in {"verified", "installed", "needs_update"}
+    ):
+        if observing:
+            with service.workspace.runtime.state_lock("workflow-design:" + state["work_id"], timeout=10):
+                return _view(service, store, store.read(state["work_id"], read_only=True))
+        version = publish(service.workspace, completion, state["work_id"], check_live=not install_blocked)
+        state = _save(store, state, {"status": "finalized", "finalized": version},
+                      f"internal:version:{version['build_id']}", digest(version))
+        view = _public(state)
+    evidence = {
+        key: completion[key] for key in (
+            "status", "revision", "gaps", "binding_plan", "binding_progress", "case_review",
+            "case_strategy", "trial_progress", "installation", "update", "adapter_development", "host_dispatch",
+        ) if key in completion
+    }
+    if state.get("rollback"):
+        evidence.update(status="rolled_back", rollback=state["rollback"])
+    elif state["status"] == "finalized" and (install_blocked or (
+        state.get("installation_approval") and completion["status"] in {"verified", "installing"}
+    )):
+        view["next_action"] = "advance"
+    if completion["status"] == "verified":
+        evidence["installation"] = {"status": "pending" if state.get("installation_approval") else "not_requested"}
+    if state["status"] == "finalizing" and evidence.get("trial_progress", {}).get("worker_alive") is False:
+        view["next_action"] = "advance"
+    return {**view, "finalization": evidence}
+
+
+def _preview_install(service, state):
+    require(state["status"] == "finalized" and not state.get("rollback"), "請先指定要安裝的定稿版本。")
+    version = state["finalized"]
+    current = service.workspace.discover(read_only=True).get(version["workflow_id"])
+    scope = {
+        "workspace": str(service.workspace.root), "reference": version["reference"],
+        "archive_sha256": version["archive_sha256"],
+        "installed": {"version": current.manifest.version, "fingerprint": current.fingerprint} if current else None,
+    }
+    return {"work_id": state["work_id"], "revision": state["revision"], **scope,
+            "scope_hash": digest([state["work_id"], scope])}
+
+
+def _request_install(service, store, state, body, request_id, request_hash):
+    from .completion_delivery import install_workflow_design
+
+    preview = _preview_install(service, state)
+    require(set(body) == {"scope_hash", "user_text"} and isinstance(body["user_text"], str)
+            and 0 < len(body["user_text"].strip()) <= 4000, "請提交這次安裝的實際核准。")
+    answer = body["user_text"].strip().rstrip("。！.!").strip().casefold()
+    require(answer in {"是", "yes", "安裝", "確認安裝", "同意安裝", "請安裝", "是，安裝", "install this version"},
+            "請提供使用者明確同意安裝此版本的實際答覆。")
+    if body["scope_hash"] != preview["scope_hash"]:
+        raise FlowError("REVISION_CONFLICT", "安裝範圍已變更，請重新預覽。")
+    approval = {**body, "reference": preview["reference"], "archive_sha256": preview["archive_sha256"]}
+    state = _save(store, state, {"installation_approval": approval}, request_id, request_hash)
+    return _view(service, store, state, install_workflow_design(service, store, state))
+
+
+def _operate_completion(service, state, work_id, operation, request_id):
+    store = CompletionStore(service.workspace.runtime)
+    completion = store.find(state["completion_id"])
+    if completion is None or completion["draft_id"] != state["source_id"]:
+        return _start_completion(service, state) if operation in {"advance", "resume"} else None
+    if operation == "advance":
+        if completion["status"] == "install_blocked" or (
+            completion["status"] == "needs_input" and completion.get("trial", {}).get("phase") == "install"
+        ) or (state.get("installation_approval") and completion["status"] in {"verified", "installing"}):
+            from .completion_delivery import install_workflow_design
+
+            return install_workflow_design(service, store, state)
+        if completion["status"] in {"installed", "needs_update", "verified"}:
+            return service.blueprint_completion("status", state["completion_id"])
+    return service.blueprint_completion(operation, state["completion_id"], {
+        "request_id": digest([work_id, request_id]), "expected_revision": completion["revision"],
+    })
+
+
+def _manage(service, store, state, operation, request_id, request_hash):
+    status = state["status"]
+    if operation == "restore":
+        require(status == "archived", "只有已封存的工作可以解除封存。")
+        return _view(service, store, _save(store, state, {
+            "status": state["archived_status"],
+        }, request_id, request_hash))
+    allowed = {
+        "pause": {"drafting", "needs_review", "finalizing"},
+        "resume": {"paused"},
+        "cancel": {"drafting", "needs_review", "finalizing", "paused"},
+        "archive": {"cancelled", "paused", "finalized"},
+    }
+    require(status in allowed[operation], "目前狀態無法執行這項管理操作。")
+    underlying = None
+    if operation != "archive" and state.get("source_id"):
+        underlying = _operate_completion(service, state, state["work_id"], operation, request_id)
+    target = {"pause": "paused", "resume": state.get("resume_status"), "cancel": "cancelled",
+              "archive": "archived"}[operation]
+    if operation == "cancel" and state.get("version_reference"):
+        release_reservation(service.workspace, state["version_reference"], state["work_id"])
+    transition = {"status": target}
+    if operation == "pause":
+        transition["resume_status"] = status
+    if operation == "archive":
+        transition["archived_status"] = status
+    state = _save(store, state, transition, request_id, request_hash)
+    return _view(service, store, state, underlying)
+
+
+def _rollback_update(service, store, state, body, request_id, request_hash):
+    from ..evolution import change
+    from .completion_update import update_details
+
+    require(state["status"] == "finalized" and not state.get("rollback")
+            and set(body) == {"scope_hash", "user_text"} and isinstance(body["user_text"], str)
+            and body["user_text"].strip(), "請明確確認這個已採用版本的回退。")
+    completion = store.read(state["completion_id"])
+    update = update_details(service, completion, completion["update_plan"])
+    require(update.get("design_work_id") == state["work_id"] and update["phase"] == "active"
+            and update["scope_hash"] == body["scope_hash"], "回退內容或正式版本已變更。")
+    rolled_back = change(service, update["proposal_id"], update["revision"], "rollback", {
+        "user_text": body["user_text"], "request_id": digest([state["work_id"], request_id]),
+    })
+    state = _save(store, state, {"rollback": {
+        "status": rolled_back["phase"], "update_id": rolled_back["update_id"],
+        "reference": state["version_reference"],
+    }}, request_id, request_hash)
+    return _view(service, store, state, completion)
+
+
+def _base_design(service, reference):
+    existing = get_version(service.workspace, reference)
+    if existing:
+        graph = service.install_workflow(draft_id=existing["draft_id"])["source"]["graph"]
+        base_hash = existing["draft_id"]
+    else:
+        from ..graph.installed import installed_graph
+
+        original = installed_graph(service.workspace.root, reference)
+        graph, base_hash = original["graph"], original["blueprint_sha256"]
+    previous_review = graph.get("provenance", {}).get("design_review", {}).get("details")
+    graph = {
+        **graph, "provenance": {},
+        "quality_contract": {
+            name: value for name, value in graph["quality_contract"].items() if name != "execution_review"
+        },
+    }
+    return {"reference": reference, "source_sha256": base_hash, "graph": graph,
+            **({"previous_review": previous_review} if previous_review else {})}
+
+
+def _prepare_revision(service, store, state, body, request_id, request_hash):
+    completion = store.read(state["completion_id"])
+    require(completion["status"] == "needs_input" and completion["draft_id"] == state["source_id"],
+            "只有目前受阻的定稿工作可以修訂流程。")
+    before = service.install_workflow(draft_id=state["source_id"])["source"]["graph"]
+    graph = body.get("graph")
+    require(isinstance(graph, dict) and isinstance(graph.get("workflow"), dict), "請提交修改後的流程內容。")
+    workflow = graph["workflow"]
+    original = before["workflow"]
+    require(workflow.get("id") == original["id"] and workflow.get("version") == original["version"]
+            and type(workflow.get("revision")) is int and workflow["revision"] > original["revision"],
+            "修訂未完成定稿的流程須提高修訂序號，並保留工作流識別及原版本號。")
+    changed = [key for key in sorted(graph.keys() | before.keys())
+               if key != "provenance" and graph.get(key) != before.get(key)]
+    lineage = {"base_source_hash": state["source_id"], "improvement_id": digest([state["work_id"], request_id])}
+    return _studio_write(service, store, {
+        **state, "status": "drafting", "revision_changes": changed,
+    }, "prepare", {**body, "lineage": lineage}, request_id, request_hash)
+
+
+def _studio_write(service, store, state, operation, body, request_id, request_hash):
+    require(state["status"] in {"drafting", "needs_review"}, "此設計已送交定稿。")
+    params = {
+        **body,
+        "project_id": state["project_id"],
+        "expected_revision": state["studio_revision"],
+        "request_id": request_id,
+    }
+    if operation == "review":
+        params["draft_id"] = state["proposal"]["proposal_id"]
+    if operation == "prepare" and state.get("base_version") and not state.get("revision_changes"):
+        base = state["base_version"]
+        prepared = body.get("graph")
+        require(isinstance(prepared, dict) and isinstance(prepared.get("workflow"), dict),
+                "改版須提供可校閱的工作流。")
+        workflow = prepared["workflow"]
+        prior = base["graph"]["workflow"]
+        version = workflow.get("version")
+        require(workflow.get("id") == prior["id"]
+                and type(workflow.get("revision")) is int and workflow["revision"] > prior["revision"]
+                and isinstance(version, str) and re.fullmatch(r"\d+\.\d+\.\d+", version)
+                and tuple(map(int, version.split("."))) > tuple(map(int, prior["version"].split("."))),
+                "從已定稿版本改版時須保留工作流識別並提高版本和修訂。")
+        params["lineage"] = {"base_source_hash": base["source_sha256"], "improvement_id": digest(state["work_id"])}
+    outcome = studio_request(service.workspace.root, STUDIO_WRITES[operation], params)
+    updates = {
+        "status": "needs_review" if operation == "review" else "drafting",
+        "studio_revision": outcome.get("revision", state["studio_revision"] + 1),
+        "proposal": outcome if operation in {"prepare", "review"} else None,
+    }
+    if operation == "prepare":
+        updates["workflow_id"] = outcome["graph"]["workflow"]["id"]
+    if operation == "review":
+        questions = reviewed_questions(service.workspace, state, outcome)
+        prior = state.get("answers", {})
+        updates["questions"] = questions
+        updates["answers"] = {
+            row["key"]: prior[row["key"]]
+            for row in questions
+            if row["key"] in prior and prior[row["key"]]["scope_hash"] == row["scope_hash"]
+        }
+    else:
+        updates["questions"] = []
+    if operation == "attach":
+        updates["latest_attachment"] = outcome
+    return _public(_save(store, state, updates, request_id, request_hash))
+
+
+def _import_share(service, store, work_id, body, request_id, request_hash):
+    from pathlib import Path
+
+    from ..outputs import reject_links
+    from .workflow_share import audit_import
+
+    require(set(body) <= {"archive", "intent", "archive_sha256"}
+            and isinstance(body.get("archive"), str) and body["archive"].strip(), "請指定要移轉的工作流 ZIP。")
+    intent = body.get("intent", "build")
+    require(intent in ("build", "install"), "移轉意圖無效。")
+    supplied = Path(body["archive"]).expanduser()
+    supplied = supplied if supplied.is_absolute() else service.workspace.root / supplied
+    reject_links(supplied)
+    archive = service._path(supplied, allow_external=False)
+    manifest, raw, shared_hash = audit_import(service, archive)
+    require("archive_sha256" not in body or body["archive_sha256"] == shared_hash,
+            "分享 ZIP 與指定的指紋不符。")
+    if intent == "install" and manifest.id in service.workspace.discover(read_only=True):
+        raise FlowError("WORKFLOW_SHARE_UPDATE_REQUIRED", "此工作區已裝有同名流程，請沿用正式更新流程比較及採用。")
+    source_id = installer.recover_embedded_draft(service.workspace, raw, hashlib.sha256(raw).hexdigest())
+    completion_request = f"workflow-finalization:{work_id}"
+    state = _save(store, {"work_id": work_id}, {
+        "status": "finalizing", "intent": intent, "presentation": "conversation", "workflow_id": manifest.id,
+        "version_reference": f"{manifest.id}@{manifest.version}", "source_id": source_id,
+        "completion_request": completion_request, "completion_id": "completion_" + digest(completion_request)[:32],
+        "confirmed_choices": [], "imported_archive_sha256": shared_hash,
+    }, request_id, request_hash)
+    return _view(service, store, state, _start_completion(service, state))
+
+
+def workflow_design(service, operation, work_id=None, payload=None):
+    """Operate through the same contract for CLI and MCP hosts."""
+    require(isinstance(operation, str), "設計操作名稱無效。")
+    require(payload is None or isinstance(payload, dict), "設計請求須為物件。")
+    body = dict(payload or {})
+    runtime = service.workspace.runtime
+    store = CompletionStore(runtime)
+    if operation == "host_contract":
+        require(work_id is None and not body, "宿主契約查詢不需提供工作或額外參數。")
+        return _host_contract(service.workspace)
+    if operation == "find":
+        require(work_id is None and set(body) <= {"workflow_id", "include_archived"}
+                and (body.get("workflow_id") is None or isinstance(body["workflow_id"], str))
+                and type(body.get("include_archived", False)) is bool, "工作流設計查詢參數不符。")
+        fields = ("work_id", "workflow_id", "status", "revision", "intent", "project_id", "updated_at")
+        return {"works": [
+            {key: item.get(key) for key in fields}
+            for item in store.designs(body.get("workflow_id"), archived=body.get("include_archived", False))
+        ]}
+    request_id = body.pop("request_id", None)
+    expected = body.pop("expected_revision", None)
+    observing = operation in {"status", "questions", "history", "review_section", "preview_share", "preview_install"}
+    require(observing or (
+        isinstance(request_id, str) and request_id.strip() and len(request_id) <= 96
+        and not request_id.startswith("internal:")
+    ), "請提供設計請求識別碼。")
+    if operation in {"start", "import_share"}:
+        require(work_id is None and expected is None, "建立設計工作由底座分配識別碼。")
+        work_id = "design_" + digest(request_id)[:32]
+    require(isinstance(work_id, str) and WORK_ID.fullmatch(work_id), "設計工作識別碼無效。")
+    request_hash = digest([operation, expected, body])
+
+    if operation == "status":
+        require(not body, "狀態查詢只接受設計工作識別碼。")
+        state = store.observe(work_id)
+        require(state is not None, "找不到這項工作流設計。")
+        return _view(service, store, state, observing=True)
+
+    with runtime.state_lock("workflow-design:" + work_id, timeout=10):
+        state = store.observe(work_id)
+        if state is None and operation == "import_share":
+            runtime.initialize()
+        if observing:
+            require(state is not None, "找不到這項工作流設計。")
+            if operation == "preview_install":
+                require(not body, "安裝預覽只接受定稿工作識別碼。")
+                return _preview_install(service, state)
+            if operation == "preview_share":
+                from .workflow_share import preview_share
+
+                return preview_share(service, state, body)
+            if operation == "review_section":
+                name = body.get("section")
+                offset = body.get("offset", 0)
+                require(set(body) <= {"section", "offset"} and isinstance(name, str)
+                        and type(offset) is int and offset >= 0, "校閱章節查詢參數不符。")
+                sections = (state.get("proposal") or {}).get("review_sections", {})
+                require(name in sections, "找不到本版的校閱章節。")
+                record = sections[name]
+                text = record["display_text"]
+                stop = min(offset + 4000, len(text))
+                return {
+                    "work_id": work_id, "revision": state["revision"], "section": name,
+                    "title": record["title"], "sha256": record["sha256"], "text": text[offset:stop],
+                    "next_offset": stop if stop < len(text) else None,
+                }
+            if operation == "questions":
+                require(set(body) <= {"domains"}, "問題查詢參數不符。")
+                if state["status"] == "needs_review":
+                    return {"work_id": work_id, "revision": state["revision"], "questions": state["questions"],
+                            "answers": state["answers"]}
+                if not state.get("project_id"):
+                    return {"work_id": work_id, "revision": state["revision"], "questions": []}
+                questions = studio_request(service.workspace.root, "next_batch", {
+                    **body, "project_id": state["project_id"],
+                })
+                return {**questions, "work_id": work_id, "studio_revision": questions["revision"],
+                        "revision": state["revision"],
+                        "questions": [{**item, "kind": "text"} for item in questions["questions"]]}
+            require(not body, "狀態查詢只接受設計工作識別碼。")
+            return [_public(item) for item in store.history(work_id)]
+
+        if state is not None:
+            replay = store.replay(work_id, request_id, request_hash)
+            if replay is not None:
+                return _view(service, store, state) if operation in {"submit_for_finalization", "import_share", "install"} else _public(replay)
+        if operation == "import_share":
+            require(state is None, "這項移轉工作已存在。")
+            return _import_share(service, store, work_id, body, request_id, request_hash)
+        if operation == "start":
+            require(state is None, "設計工作已存在。")
+            require(set(body) <= {"name", "task", "intent", "from_version", "presentation"},
+                    "請提供工作流名稱與需求。")
+            intent = body.pop("intent", "build")
+            require(intent in ("build", "install"), "定稿意圖無效。")
+            presentation = body.pop("presentation", "technical")
+            require(presentation in ("technical", "conversation"), "設計回覆格式無效。")
+            reference = body.pop("from_version", None)
+            base = None
+            if reference is not None:
+                require(isinstance(reference, str) and "@" in reference, "請指定要改版的工作流版本。")
+                base = _base_design(service, reference)
+                body.setdefault("name", base["graph"]["workflow"]["id"])
+                body.setdefault("task", base["graph"]["workflow"]["goal"])
+            require({"name", "task"} == set(body), "請提供工作流名稱與需求。")
+            # Editing a draft needs the state schema and does not recover workflow Runs.
+            runtime.initialize(recover_runs=False)
+            project = studio_request(service.workspace.root, "create", {**body, "request_id": work_id})
+            return _public(_save(store, {"work_id": work_id}, {
+                "intent": intent, "presentation": presentation, "status": "drafting", "project_id": project["project_id"],
+                "studio_revision": project["revision"],
+                **({"base_version": base, "workflow_id": base["graph"]["workflow"]["id"]} if base else {}),
+            }, request_id, request_hash))
+
+        require(state is not None, "找不到這項工作流設計。")
+        if type(expected) is not int or state["revision"] != expected:
+            raise FlowError("REVISION_CONFLICT", "設計工作已更新，請先取得目前版次。")
+        if operation == "export_share":
+            from .workflow_share import export_share
+
+            return export_share(service, state, body, request_id, request_hash)
+        if operation == "install":
+            return _request_install(service, store, state, body, request_id, request_hash)
+        if operation in {"pause", "resume", "cancel", "archive", "restore"}:
+            require(not body, "工作管理只接受工作識別碼、請求與版次。")
+            return _manage(service, store, state, operation, request_id, request_hash)
+        if operation == "rollback_update":
+            return _rollback_update(service, store, state, body, request_id, request_hash)
+        if operation == "revise":
+            require(state["status"] == "finalizing" and state.get("source_id") and state.get("project_id"),
+                    "請指定可使用 Studio 修訂的定稿工作。")
+            return _prepare_revision(service, store, state, body, request_id, request_hash)
+        if operation in STUDIO_WRITES:
+            require("project_id" not in body, "設計專案由原工作決定。")
+            if operation == "review":
+                require(set(body) == {"review"} and state.get("proposal"), "請先準備工作流草稿。")
+            return _studio_write(service, store, state, operation, body, request_id, request_hash)
+        if operation == "answer":
+            require(state["status"] == "needs_review" and set(body) == {"answers"},
+                    "請先呈現待確認題目，再提交實際回覆。")
+            answers = collect_answers(state, state.get("answers", {}), body["answers"])
+            return _public(_save(store, state, {"answers": answers}, request_id, request_hash))
+        if operation == "submit_for_finalization":
+            answers = body.pop("answers", None)
+            require(state["status"] == "needs_review", "請先展示目前的完整流程並保存實際回覆。")
+            if set(body) != {
+                "decision", "proposal_id", "review_hash", "shown_sections", "user_text",
+            }:
+                raise FlowError("INVALID_CONFIGURATION", "定稿欄位不符，題目識別碼與範圍須放在 answers。",
+                                submission_error="payload_fields")
+            if body["decision"] not in ("approve", "decline"):
+                raise FlowError("INVALID_CONFIGURATION", "定稿 decision 須為 approve 或 decline。",
+                                submission_error="decision")
+            recorded = state.get("answers", {})
+            if answers not in (None, []):
+                recorded = collect_answers(state, recorded, answers)
+            final_reply = recorded.get("submit_for_finalization")
+            if final_reply and final_reply["value"] != (body["decision"] == "approve"):
+                raise FlowError("REVISION_CONFLICT", "送交決定與已保存的回覆不同，請先更新答案。")
+            questions = [row for row in state["questions"] if row["kind"] == "choice"]
+            if body["decision"] == "approve":
+                require(all(row["key"] in recorded for row in questions),
+                        "請在送交定稿前完成本版工具及驗收方式的選擇。")
+            approved = studio_request(service.workspace.root, "confirm_workflow_submission", {
+                **body, "project_id": state["project_id"], "expected_revision": state["studio_revision"],
+                "request_id": request_id,
+            })
+            if approved["status"] == "declined":
+                return _public(_save(store, state, {
+                    "status": "drafting", "proposal": None, "studio_revision": approved["revision"],
+                    "questions": [], "answers": recorded,
+                }, request_id, request_hash))
+            source_id = installer.recover_embedded_draft(
+                service.workspace, base64.b64decode(approved["archive_data"], validate=True), approved["sha256"],
+                graph_hash=approved.get("graph_sha256"),
+            )
+            completion_request = f"workflow-finalization:{work_id}"
+            workflow = state["proposal"]["graph"]["workflow"]
+            choices = []
+            for row in questions:
+                answer = recorded[row["key"]]
+                choice = {**answer, "key": row["key"]}
+                if "cases_hash" in row:
+                    choice["cases_hash"] = row["cases_hash"]
+                else:
+                    selected = next(option for option in row["options"] if option["id"] == answer["value"])
+                    choice["selection_hash"] = digest([row["contract"], selected])
+                    choice["title"] = selected["title"]
+                choices.append(choice)
+            state = _save(store, state, {
+                "status": "finalizing", "source_id": source_id,
+                "completion_request": completion_request,
+                "completion_id": "completion_" + digest(completion_request)[:32],
+                "version_reference": f"{workflow['id']}@{workflow['version']}",
+                "studio_revision": approved["revision"],
+                "answers": recorded, "confirmed_choices": choices,
+                "confirmation_text": body["user_text"],
+            }, request_id, request_hash)
+            return _view(service, store, state, _start_completion(service, state))
+        if operation == "resolve":
+            require(state.get("source_id") and isinstance(body.get("action"), str), "請指定工作定稿的補件動作。")
+            revision = body.pop("finalization_revision", None)
+            require(type(revision) is int, "請使用目前定稿階段的版次提交補件。")
+            completion_operation = "submit"
+            if body["action"] == "refresh_environment":
+                require(set(body) == {"action", "gap_id", "scope_hash"}, "環境重驗只接受目前缺口與範圍。")
+                body.pop("action")
+                completion_operation = "recheck"
+            result = service.blueprint_completion(completion_operation, state["completion_id"], {
+                **body, "request_id": digest([work_id, request_id]), "expected_revision": revision,
+            })
+            return _view(service, store, state, result)
+        if operation == "advance":
+            require(state.get("source_id") and state["status"] in {"finalizing", "finalized"},
+                    "請先送交工作流定稿或恢復目前工作。")
+            require(not body, "定稿續作只接受工作識別碼、請求與版次。")
+            result = _operate_completion(service, state, work_id, operation, request_id)
+            return _view(service, store, state, result)
+        raise FlowError("INVALID_CONFIGURATION", "未支援的工作流設計操作。")

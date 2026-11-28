@@ -106,7 +106,7 @@ def plan_probe_catalog(workspace, task_id, destination):
         module = task.manifest.python_module
         if not module.startswith("rk_bp_"):
             return {}
-        with zipfile.ZipFile(task.folder / task.manifest.package) as wheel:
+        with zipfile.ZipFile(task.package_folder / task.manifest.package) as wheel:
             item = wheel.getinfo(module + "/tool-signatures.json")
             if item.file_size > 2 * 1024**2:
                 return {}

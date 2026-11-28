@@ -88,7 +88,7 @@ def case_review(rows, gaps, *, deferred=False):
         location = row["location"]
         intent = row["intent"]
         description = intent if isinstance(intent, dict) else {}
-        name = description.get("name") or f"驗收案例 {number}"
+        name = description.get("name") or description.get("title") or f"驗收案例 {number}"
         expected = description.get("expected", intent if isinstance(intent, str) else None)
         gap = pending.get(location)
         if deferred:

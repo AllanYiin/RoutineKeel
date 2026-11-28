@@ -1,5 +1,19 @@
 # 一鍵啟動工作清單
 
+## 工作流設計與定稿整併
+
+- [x] Stage 0 固化舊流程回歸、資料回復及冷暖量測基線。
+- [x] Stage 1 由同一筆工作交付首個可執行版本。
+- [x] Stage 2 在宿主對話中先確認工具取捨。
+- [x] Stage 3 續作、版本比較、採用及回退。
+- [x] Stage 4 驗證本階段的 Codex 與 Claude Code 宿主路徑。
+- [x] Stage 5 從已定稿版本匯出分享並驗證移轉。
+- [x] Stage 6 整合、回歸、邊界和效率驗證。
+- [x] Stage 7 操作文件及本機交付。
+- [ ] 後續實機驗收 Cowork 定稿與執行、原生 macOS 裝包與執行。
+
+[分階段計畫](../docs/specs/workflow-design-finalization/implementation-plan.md) · [驗證紀錄](../docs/specs/workflow-design-finalization/verification.md)
+
 ## 通用工具鏈補全
 
 - [x] Stage 0 固定底座、Studio、封包與資料復原基線。

@@ -176,11 +176,18 @@ def design_preflight(proposal, workspace):
         "build_gaps": readiness["build_gaps"],
         "binding_environment": readiness["binding_environment"],
     }
+    workflow_submission = proposal.get("workflow_submission")
+    if workflow_submission:
+        from .blueprints.workflow_questions import preview_tools
+
+        result["tools"] = preview_tools(workspace, graph, readiness)
     lines = ["\n\n### 建置階段預檢（目前環境）"]
     if result["status"] == "ready":
         lines.append("預檢通過。候選套件建置後，仍須載入臨時工作區實跑驗收案例。")
     else:
         lines.append(
+            "目前環境有待處理項目。確認會改變成果或授權的取捨後送交，底座會沿原工作補齊。"
+            if workflow_submission else
             "目前環境的建置預檢有待處理項目。請照常校閱和匯出已確認的藍圖，"
             "再於目標工作區解析工具或補齊建置案例，通過後才能試做候選包。"
         )
@@ -188,11 +195,18 @@ def design_preflight(proposal, workspace):
             context = gap.get("node") or (f"案例 {gap['case']}" if "case" in gap else "建置")
             lines.append(f"- {context}｜{gap['reason']}")
     proposal["build_preflight"] = result
-    proposal["build_preflight_guidance"] = {
-        "scope": "candidate_trial",
-        "completion_tool": "blueprint_completion",
-        "message": "依目前定稿與確認狀態繼續設計。藍圖匯出後由底座接手補強與試做。",
-    }
+    if workflow_submission:
+        proposal["build_preflight_guidance"] = {
+            "scope": "workflow_finalization",
+            "completion_tool": "workflow_design",
+            "message": "在同一件工作確認流程並送交定稿，由底座接續綁定與驗證。",
+        }
+    else:
+        proposal["build_preflight_guidance"] = {
+            "scope": "candidate_trial",
+            "completion_tool": "blueprint_completion",
+            "message": "依目前定稿與確認狀態繼續設計。藍圖匯出後由底座接手補強與試做。",
+        }
     proposal["display_text"] += "\n".join(lines)
 
 
@@ -249,11 +263,14 @@ def studio_request(workspace, operation, params):
             raise FlowError(response["error"]["code"], response["error"]["message"])
         if returncode == 0:
             result = response["result"]
-            if operation in {"prepare_blueprint", "finalize_workflow_design"}:
+            if operation in {
+                "prepare_blueprint", "finalize_workflow_design",
+                "prepare_workflow_draft", "prepare_workflow_submission",
+            }:
                 design_preflight(result, workspace)
             if operation in {"get", "status"} and result.get("design_progress", {}).get(
                 "stage"
-            ) in {"draft_review_required", "decisions_required", "final_review_required"}:
+            ) in {"draft_review_required", "decisions_required", "final_review_required", "workflow_review_required"}:
                 design_preflight(result["blueprint_proposal"], workspace)
             return result
     except subprocess.TimeoutExpired as exc:

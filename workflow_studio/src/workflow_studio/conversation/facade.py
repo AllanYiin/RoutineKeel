@@ -394,7 +394,11 @@ def dispatch(studio, workspace, action, params, *, runtime_python=None):
     if action == "finalize_workflow_design":
         from .design_review import finalize
 
-        return finalize(studio, pid, **p)
+        return finalize(studio, pid, **p, workflow_submission=False)
+    if action == "prepare_workflow_submission":
+        from .design_review import finalize
+
+        return finalize(studio, pid, **p, workflow_submission=True)
     if action == "compose_pattern":
         from ..patterns.composer import compose_project
 
@@ -411,15 +415,21 @@ def dispatch(studio, workspace, action, params, *, runtime_python=None):
         return studio.sources.get(pid, p["source_id"]).manifest
     if action == "search_document":
         return studio.sources.search_document(pid, **p)
-    if action in {"prepare_blueprint", "export_blueprint", "get_blueprint"}:
+    if action == "confirm_workflow_submission":
         from . import blueprints
 
-        if action == "prepare_blueprint":
+        return blueprints.export(studio, workspace, pid, **p, runtime_python=runtime_python,
+                                 workflow_submission=True)
+    if action in {"prepare_blueprint", "prepare_workflow_draft", "export_blueprint", "get_blueprint"}:
+        from . import blueprints
+
+        if action in {"prepare_blueprint", "prepare_workflow_draft"}:
             if {"_pattern_compositions", "_pattern_rehearsal"} & p.keys():
                 raise StudioError("INPUT_INVALID", "請透過已確認的 Pattern 合成入口建立來源證據。")
-            return blueprints.prepare(studio, pid, **p)
+            return blueprints.prepare(studio, pid, **p, workflow_submission=action == "prepare_workflow_draft")
         if action == "export_blueprint":
-            return blueprints.export(studio, workspace, pid, **p, runtime_python=runtime_python)
+            return blueprints.export(studio, workspace, pid, **p, runtime_python=runtime_python,
+                                     workflow_submission=False)
         for state in reversed(studio.interviews.history(pid)):
             revision = state.get("blueprint_revision")
             if revision and revision["sha256"] == p["sha256"]:

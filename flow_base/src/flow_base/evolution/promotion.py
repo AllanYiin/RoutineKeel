@@ -105,6 +105,13 @@ def check_promotion(workspace, plan, files):
         and live.manifest.id == state["workflow_id"],
         "更新核准與候選或正式版不符",
     )
+    if state.get("design_work_id"):
+        from ..blueprints.completion_store import CompletionStore
+
+        work = CompletionStore(workspace.runtime).read(state["design_work_id"])
+        require(work.get("source_id") == state["candidate_key"] and work.get("confirmation_text")
+                and work["status"] in {"finalized", "finalizing"},
+                "工作流定稿確認與待採用的候選不符。")
     with closing(workspace.runtime.connect()) as db:
         for evidence in state["evidence"]:
             row = db.execute(

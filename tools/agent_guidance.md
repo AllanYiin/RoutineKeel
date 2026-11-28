@@ -44,7 +44,11 @@ sh "$workspace/flow_base/start.sh" run --task "$task_name" --input "$input_file"
 
 使用者雙擊 run_app.* 是互動入口；Agent 自動執行使用上述非互動 CLI，不開無人操作的 chat。長工作保留既有程序並查看該 run 日誌，不因工具短暫等待逾時重複啟動同一工作。
 
-## 把藍圖補強成可安裝工作流
+## 在對話定稿工作流
+
+以 `workflow-design host_contract` 或 MCP `workflow_design` 的 `host_contract` 取得當前操作契約。保留原 `work_id`，展示流程、工具取捨和驗收例子，使用宿主問答或純文字收取實際答案。一次確認送交後由底座完成綁定、建置及隔離驗證。定稿後可指定 `workflow_id@version` 執行。原請求包含安裝時，底座接續並保存安裝收據。匯出分享時先展示 ZIP 的內容和存放位置，取得確認後再匯出。詳細操作見 `user-guide.md`。
+
+## 舊版藍圖補強與安裝
 
 使用者問及試做時，應說明底座先讀取設計藍圖、建置候選工作流，再將候選工作流載入臨時工作區執行驗收案例。通過後才可依同一份收據安裝到正式工作區，供日常調用。
 

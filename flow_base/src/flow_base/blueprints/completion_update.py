@@ -39,11 +39,13 @@ def update_details(service, work, plan):
         body = {
             "action": action,
             "proposal_id": proposal["proposal_id"],
-            "session_id": proposal["session_id"],
             "revision": proposal["revision"],
             "phase": proposal["phase"],
             "comparison_hash": proposal.get("comparison_hash"),
             "comparison": comparison,
+            **({"session_id": proposal["session_id"]} if "session_id" in proposal else {
+                "design_work_id": proposal["design_work_id"], "case_kind": "change_cases",
+            }),
         }
     elif work["blueprint_schema_version"] == 1:
         body = {"action": "activate_update", "plan_hash": plan["plan_hash"]}
@@ -53,6 +55,17 @@ def update_details(service, work, plan):
             "reason": "請從正式工作流的執行回饋建立修訂提案，並匯出該提案關聯的候選藍圖。",
         }
     return {**body, "scope_hash": digest([work["draft_id"], plan["plan_hash"], body])}
+
+
+def _evolve(service, details, action, payload):
+    request = {
+        **payload, "proposal_id": details["proposal_id"], "expected_revision": details["revision"],
+    }
+    if details.get("design_work_id"):
+        from ..evolution import change
+
+        return change(service, details["proposal_id"], details["revision"], action, request)
+    return service.workflow_evolution(details["session_id"], action, request)
 
 
 def submit_update(service, work, payload):
@@ -70,17 +83,9 @@ def submit_update(service, work, payload):
     if details["action"] == "compare_update":
         comparison = payload.get("comparison")
         require(isinstance(comparison, dict), "請提供回歸缺陷案例與獨立未見資料。")
-        service.workflow_evolution(
-            details["session_id"],
-            "compare",
-            {
-                **comparison,
-                "proposal_id": details["proposal_id"],
-                "expected_revision": details["revision"],
-                "request_id": payload["request_id"],
-                "completion_work_id": work["work_id"],
-            },
-        )
+        _evolve(service, details, "compare", {
+            **comparison, "request_id": payload["request_id"], "completion_work_id": work["work_id"],
+        })
         return {**work, "update": update_details(service, work, plan)}
 
     answer = payload.get("user_text")
@@ -92,17 +97,10 @@ def submit_update(service, work, payload):
         if details["phase"] == "active":
             result = _evolution_state(service, work)
         else:
-            result = service.workflow_evolution(
-                details["session_id"],
-                "activate",
-                {
-                    "proposal_id": details["proposal_id"],
-                    "expected_revision": details["revision"],
-                    "request_id": payload["request_id"],
-                    "user_text": answer,
-                    "comparison_hash": details["comparison_hash"],
-                },
-            )
+            result = _evolve(service, details, "activate", {
+                "request_id": payload["request_id"], "user_text": answer,
+                "comparison_hash": details["comparison_hash"],
+            })
         install = {
             "status": "updated",
             "update_id": result["update_id"],

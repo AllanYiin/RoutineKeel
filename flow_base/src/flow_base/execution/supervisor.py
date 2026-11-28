@@ -148,11 +148,13 @@ def start_detached(workspace, task, workflow, source, output=None, *, overrides=
         output = choose_output(runtime, task, source, output)
         job_id, _, _ = _execution_identity(runtime, task, source, output)
         run_id = runtime.start_run(task.flow_id, source, output, job_id=job_id,
-                                   spec_hash=spec_hash, idempotency_key=idempotency_key)
+                                   spec_hash=spec_hash, idempotency_key=idempotency_key,
+                                   revision_fingerprint=task.fingerprint, revision_version=task.manifest.version)
     else:
         run_id, output, spec_hash = reserve_workflow_run(runtime, task, workflow, source, output,
                                                         offline=offline, idempotency_key=idempotency_key)
-    specification = {'schema_version': 1, 'task': task.manifest.id, 'source': str(Path(source).resolve()),
+    specification = {'schema_version': 1, 'task': getattr(task, "version_reference", task.manifest.id),
+                     'source': str(Path(source).resolve()),
                      'output': str(Path(output).resolve()), 'overrides': overrides or {},
                      'offline': offline, 'spec_hash': spec_hash}
     folder = runtime.home / 'run_specs'

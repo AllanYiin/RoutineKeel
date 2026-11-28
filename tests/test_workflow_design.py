@@ -1,0 +1,833 @@
+"""Exercise the new design lifecycle through the ordinary local entries."""
+
+import asyncio
+import copy
+import json
+from concurrent.futures import ThreadPoolExecutor
+from time import monotonic, sleep
+
+import pytest
+
+from flow_base.core.service import WorkflowService
+from flow_base.runtime import FlowError
+from test_graph_builder import data_graph
+from test_mcp_stdio import call, client_for
+from test_workspace import cli
+
+
+def test_design_start_initializes_schema_without_recovering_other_runs(tmp_path, monkeypatch):
+    from flow_base.core.lifecycle import RunStore
+    from flow_base.storage import delivery
+
+    calls = []
+    monkeypatch.setattr(delivery, "recover_graph_previews", lambda runtime: calls.append("previews"))
+    monkeypatch.setattr(RunStore, "reconcile", lambda store, matches: calls.append("runs"))
+    service = WorkflowService(tmp_path)
+
+    state = service.workflow_design("start", payload={
+        "name": "本機流程", "task": "回傳文字", "request_id": "start-design",
+    })
+
+    assert state["status"] == "drafting"
+    assert service.workflow_design("status", state["work_id"])["revision"] == 1
+    assert calls == []
+
+    service.workspace.initialize()
+    assert calls == ["previews", "runs"]
+
+
+def test_ready_tool_preview_keeps_bindings_without_preparing_options(tmp_path, monkeypatch):
+    from flow_base.blueprints import workflow_questions
+
+    def unexpected_options(*_args):
+        pytest.fail("a ready graph has no tool gaps to describe")
+
+    monkeypatch.setattr(workflow_questions.binding_options, "describe", unexpected_options)
+    binding = {"provider": "builtin", "tool": "text.upper", "version": "1.0.0"}
+    readiness = {"gaps": [], "bindings": {"transform": binding}}
+    assert workflow_questions.preview_tools(tmp_path, {}, readiness) == {
+        "tool_selection": [], "research_required": [], "automatic_work": [],
+        "available_bindings": {"transform": binding},
+    }
+
+
+def _shown(proposal):
+    return {key: section["sha256"] for key, section in proposal["review_sections"].items()}
+
+
+def _draft(service, workflow_design_review, intent, *, graph=None, failing_case=False):
+    state = service.workflow_design("start", payload={
+        "name": "本機流程", "task": "保留原文與大寫", "intent": intent, "request_id": "new-work",
+    })
+    graph = graph or data_graph()
+    graph["quality_contract"]["success_criteria"] = ["保留原文及產生大寫"]
+    if failing_case:
+        graph["quality_contract"]["golden_cases"][0]["expected"]["upper"] = "WRONG"
+    questions = service.workflow_design("questions", state["work_id"], {"domains": ["goal"]})
+    goal = questions["questions"][0]
+    assert goal["domain"] == "goal" and goal["kind"] == "text"
+    state = service.workflow_design("reply", state["work_id"], {
+        "expected_revision": questions["revision"], "request_id": "goal-text",
+        "user_text": graph["workflow"]["goal"],
+        "replies": [{"domain": "goal", "question_id": goal["question_id"]}],
+    })
+    state = service.workflow_design("prepare", state["work_id"], {
+        "graph": graph, "design": {"rules": "保留原文"},
+        "expected_revision": state["revision"], "request_id": "prepare",
+    })
+    assert "初稿可進入定稿" not in state["proposal"]["display_text"]
+    return service.workflow_design("review", state["work_id"], {
+        "review": workflow_design_review(state["proposal"]),
+        "expected_revision": state["revision"], "request_id": "review",
+    })
+
+
+def _approval(state):
+    proposal = state["proposal"]
+    answers = [{
+        "question_id": item["question_id"], "scope_hash": item["scope_hash"],
+        "value": "synthetic_trial", "user_text": "先用合成案例試做再安裝",
+    } for item in state["questions"] if item["key"] == "case_strategy"]
+    return {
+        "decision": "approve", "user_text": "是，送交工作流定稿",
+        "shown_sections": _shown(proposal), "proposal_id": proposal["proposal_id"],
+        "review_hash": proposal["review_hash"], "request_id": "confirm",
+        "expected_revision": state["revision"],
+        "answers": answers,
+    }
+
+
+def _wait(service, work_id, *, recover_worker=False):
+    # An isolated candidate may use the full 300-second verifier window.
+    deadline = monotonic() + 330
+    attempt = 0
+    while monotonic() < deadline:
+        state = service.workflow_design("status", work_id)
+        if state["status"] == "finalized" or state["finalization"]["status"] == "needs_input":
+            return state
+        if recover_worker and state.get("next_action") == "advance":
+            attempt += 1
+            _change(service, state, "advance", f"recover-worker-{attempt}")
+        sleep(0.1)
+    pytest.fail(f"定稿未進入結束狀態：{state}")
+
+
+def _change(service, state, operation, request_id=None, **payload):
+    return service.workflow_design(operation, state["work_id"], {
+        "request_id": request_id or operation, "expected_revision": state["revision"], **payload,
+    })
+
+
+@pytest.mark.parametrize("intent", ["build", "install"])
+def test_design_submission_delivers_runnable_version(tmp_path, workflow_design_review, intent):
+    service = WorkflowService(tmp_path)
+    state = _draft(service, workflow_design_review, intent)
+    work_id = state["work_id"]
+    assert "送交工作流定稿" in state["proposal"]["display_text"]
+    assert state["proposal"]["build_preflight_guidance"]["completion_tool"] == "workflow_design"
+    with pytest.raises(FlowError, match="缺少"):
+        service.workflow_design("submit_for_finalization", work_id, {**_approval(state), "shown_sections": {}})
+    accepted = service.workflow_design("submit_for_finalization", work_id, _approval(state))
+    assert accepted["work_id"] == work_id
+    assert accepted["status"] == "finalizing"
+    finished = _wait(WorkflowService(tmp_path), work_id)
+    assert finished["status"] == "finalized", finished
+    assert finished["finalized"]["reference"] == "graph_copy@1.0.0"
+    version_task = service.workspace.task(finished["finalized"]["reference"], read_only=True)
+    assert {file.name for file in version_task.package_folder.iterdir()} == {version_task.manifest.package}
+    if intent == "install":
+        assert finished["finalization"]["case_strategy"]["mode"] == "synthetic_trial"
+    assert not (tmp_path / "blueprints").exists()
+    assert bool(service.list_workflows()) is (intent == "install")
+    source = tmp_path / "input.json"
+    source.write_text(json.dumps({"inputs": {"text": "reply"}}), encoding="utf-8")
+    argv = ("workflow-design", "status", "--work-id", work_id)
+    assert cli(tmp_path, *argv)["result"]["finalized"] == finished["finalized"]
+    run = service.run_workflow_sync({"task": finished["finalized"]["reference"], "source": source})
+    assert run["blueprint"]["outputs"] == {"original": "reply", "upper": "REPLY"}
+    assert service.get_run_status(run["run_id"])["execution_status"] == "succeeded"
+    assert service.workflow_design("submit_for_finalization", work_id, _approval(state)) == finished
+
+    if intent == "build":
+        async def queue_from_host():
+            async with client_for(tmp_path) as client:
+                read = await call(client, "workflow_design", operation="status", work_id=work_id)
+                assert read["result"]["finalized"] == finished["finalized"]
+                preview = await call(client, "plan_workflow", workflow_id="graph_copy@1.0.0",
+                                     source=str(source))
+                assert preview["ok"], preview
+                plan = preview["result"]["plan"]
+                next_action = plan["next_actions"][0]
+                call_args = next_action["arguments"]
+                assert call_args["workflow_id"] == "graph_copy@1.0.0"
+                return (await call(client, next_action["tool"], **call_args))["result"]["execution_id"]
+
+        execution = asyncio.run(queue_from_host())
+        cli(tmp_path, "queue-worker", "--once")
+        assert service.get_workflow_status(execution)["status"] == "succeeded"
+        assert not service.list_workflows()
+
+    wheel = version_task.package_folder / version_task.manifest.package
+    with wheel.open("ab") as output:
+        output.write(b"modified runtime wheel")
+    with pytest.raises(FlowError, match="檔案已變更"):
+        service.workspace.task(finished["finalized"]["reference"], read_only=True)
+
+
+def test_failed_finalization_keeps_the_same_work_without_a_version(tmp_path, workflow_design_review):
+    service = WorkflowService(tmp_path)
+    state = _draft(service, workflow_design_review, "install", failing_case=True)
+    work_id = state["work_id"]
+    service.workflow_design("submit_for_finalization", work_id, _approval(state))
+    outcome = _wait(service, work_id)
+    assert outcome["work_id"] == work_id
+    assert outcome["finalization"]["status"] == "needs_input"
+    assert outcome["finalization"]["gaps"]
+    assert "finalized" not in outcome and not service.list_workflows()
+    with pytest.raises(FlowError) as exc:
+        service.workspace.task("graph_copy@1.0.0")
+    assert exc.value.code == "TASK_UNKNOWN"
+
+
+def test_environment_recheck_keeps_the_confirmed_work_and_honors_gap_scope(tmp_path, workflow_design_review):
+    service = WorkflowService(tmp_path)
+    graph = data_graph()
+    copy_step = next(node for node in graph["nodes"] if node["id"] == "copy")
+    copy_step["capability"] = "fixture.unavailable"
+    draft = _draft(service, workflow_design_review, "build", graph=graph)
+    service.workflow_design("submit_for_finalization", draft["work_id"], _approval(draft))
+    blocked = _wait(service, draft["work_id"])
+    gap = next(row for row in blocked["finalization"]["gaps"] if row["location"] == "copy")
+    payload = {"action": "refresh_environment", "finalization_revision": blocked["finalization"]["revision"],
+               "gap_id": gap["id"], "scope_hash": gap["scope_hash"]}
+    with pytest.raises(FlowError) as exc:
+        _change(service, blocked, "resolve", **{**payload, "scope_hash": "stale"})
+    assert exc.value.code == "REVISION_CONFLICT"
+    refreshed = _change(service, blocked, "resolve", **payload)
+    assert refreshed["work_id"] == draft["work_id"] and refreshed["status"] == "finalizing"
+    assert refreshed["finalization"]["revision"] > payload["finalization_revision"]
+    assert _change(service, blocked, "resolve", **payload) == refreshed
+
+
+def test_local_write_qualification_requires_a_selected_offline_write_scope():
+    from flow_base.graph.portable import automatic_probe
+
+    candidate = {"allowed": True, "locus": "local_runtime", "cost_micro_usd": 0,
+                 "permission_scope": ["output.write"]}
+    binding = {"network": False, "side_effect": "local_write"}
+    assert not automatic_probe(candidate, binding)
+    assert automatic_probe(candidate, binding, allow_local_write=True)
+    assert not automatic_probe(candidate, {**binding, "network": True}, allow_local_write=True)
+    assert not automatic_probe(candidate, {**binding, "side_effect": "external"}, allow_local_write=True)
+
+
+def test_local_write_probe_supplies_runtime_checkpoint_in_an_isolated_workspace(tmp_path, monkeypatch):
+    from flow_base.blueprints.sessions import Assets
+    from flow_base.graph import adapter_probe
+    from flow_base.workspace import Workspace
+
+    original = Workspace(tmp_path)
+    source = tmp_path / "fixture.txt"
+    source.write_text("isolated fixture", encoding="utf-8")
+    token = Assets(original.runtime).store(source)
+    probes = []
+
+    def adapter(_binding, _node, inputs, _parameters, *, workspace, checkpoint_dir):
+        trial = Workspace(workspace)
+        session = checkpoint_dir.parent.parent
+        assert session.parent == trial.runtime.home / "blueprint_jobs"
+        assert json.loads((session / "state.json").read_bytes())["run_id"].startswith("run_")
+        assert Assets(trial.runtime).resolve(inputs["asset"]).read_text() == "isolated fixture"
+        checkpoint_dir.mkdir(parents=True)
+        (checkpoint_dir / "log.txt").write_text("fixture delivery")
+        probes.append(trial.root)
+        return {"written": True}
+
+    monkeypatch.setattr(adapter_probe, "execute_local", adapter)
+    observation = adapter_probe.measure_local({"workspace": str(tmp_path), "binding": {"side_effect": "local_write"},
+        "node": {"parameters": {}}, "cases": [{"id": "log", "inputs": {"asset": token},
+        "expected_error": None, "expected": {"written": True}}]})
+    assert observation["behavior"]["status"] == "PASS"
+    qualified, = probes
+    assert qualified != tmp_path and not qualified.exists()
+    assert not (original.runtime.home / "blueprint_jobs").exists()
+
+
+def test_case_strategy_and_confirmation_accept_partial_native_replies(tmp_path, workflow_design_review):
+    service = WorkflowService(tmp_path)
+    state = _draft(service, workflow_design_review, "install")
+    work_id = state["work_id"]
+    questions = service.workflow_design("questions", work_id)["questions"]
+    choice, confirmation = questions
+    assert (choice["kind"], confirmation["kind"]) == ("choice", "yes_no")
+    assert choice["recommended_id"] == "observe_runtime" and choice["cases"]
+    no_choice = {**_approval(state), "answers": []}
+    with pytest.raises(FlowError, match="本版工具及驗收方式"):
+        service.workflow_design("submit_for_finalization", work_id, no_choice)
+    selected = {
+        "question_id": choice["question_id"], "scope_hash": choice["scope_hash"],
+        "value": "observe_runtime", "user_text": "先安裝，於實際執行時驗收",
+    }
+    params = {"request_id": "accept-strategy", "expected_revision": state["revision"]}
+    with pytest.raises(FlowError, match="範圍已變更"):
+        service.workflow_design("answer", work_id, {**params, "answers": [{**selected, "scope_hash": "stale"}]})
+    state = service.workflow_design("answer", work_id, {**params, "answers": [selected]})
+    assert list(state["answers"]) == ["case_strategy"]
+    no = {
+        "question_id": confirmation["question_id"], "scope_hash": confirmation["scope_hash"],
+        "value": False, "user_text": "否",
+    }
+    with pytest.raises(FlowError, match="已保存的回覆不同"):
+        service.workflow_design("submit_for_finalization", work_id, {**_approval(state), "answers": [no]})
+    yes = {**no, "value": True, "user_text": "是"}
+    service.workflow_design("submit_for_finalization", work_id, {**_approval(state), "answers": [yes]})
+    finished = _wait(service, work_id)
+    assert finished["status"] == "finalized"
+    assert finished["finalization"]["installation"]["case_acceptance"]["status"] == "pending_real_runs"
+
+
+def test_negative_reply_keeps_draft_and_does_not_start_a_candidate(tmp_path, workflow_design_review):
+    service = WorkflowService(tmp_path)
+    state = _draft(service, workflow_design_review, "build")
+    (question,) = state["questions"]
+    result = service.workflow_design("submit_for_finalization", state["work_id"], {
+        **_approval(state), "decision": "decline", "user_text": "否", "answers": [{
+            "question_id": question["question_id"], "scope_hash": question["scope_hash"],
+            "value": False, "user_text": "否", "message_ref": "host/decline",
+        }],
+    })
+    assert result["project_id"] == state["project_id"] and result["work_id"] == state["work_id"]
+    assert result["status"] == "drafting" and "finalization" not in result
+    assert result["answers"]["submit_for_finalization"]["message_ref"] == "host/decline"
+    assert not (tmp_path / "share_states" / "blueprint_drafts").exists()
+
+
+def test_host_contract_example_and_paginated_review_use_the_same_scope(tmp_path):
+    service = WorkflowService(tmp_path)
+    contract = service.workflow_design("host_contract")
+    assert contract["question_types"] == ["choice", "yes_no", "text"]
+    assert contract["server"]["args"][-1] == "mcp-stdio"
+    draft_input = contract["prepare_example"]
+    start = service.workflow_design("start", payload={
+        "name": "範例", "task": "回傳輸入文字", "presentation": "conversation", "request_id": "host-contract",
+    })
+    draft = service.workflow_design("prepare", start["work_id"], draft_input)
+    assert "graph" not in draft["proposal"] and len(json.dumps(draft).encode()) < 16000
+    review = contract["review_fields"]
+    review["variables"] = {
+        key: {"kind": value["suggested_kind"]}
+        for key, value in draft["proposal"]["draft_design"]["variables"].items()
+    }
+    reviewed = service.workflow_design("review", start["work_id"], {
+        "expected_revision": draft["revision"], "request_id": "test-contract-review", "review": review,
+    })
+    for name, section in reviewed["proposal"]["review_sections"].items():
+        page = service.workflow_design("review_section", start["work_id"], {"section": name})
+        assert page["sha256"] == section["sha256"]
+        assert page["text"] and page["revision"] == reviewed["revision"]
+
+    submission = contract["submit_for_finalization_example"]
+    submission["work_id"] = start["work_id"]
+    question = reviewed["questions"][0]
+    payload = submission["payload"]
+    payload.update(
+        expected_revision=reviewed["revision"], proposal_id=reviewed["proposal"]["proposal_id"],
+        review_hash=reviewed["proposal"]["review_hash"], shown_sections=_shown(reviewed["proposal"]),
+        decision="decline", user_text="否",
+    )
+    payload["answers"][0].update(question_id=question["question_id"], scope_hash=question["scope_hash"],
+                                 value=False, user_text="否")
+
+    async def check_submission_contract():
+        async with client_for(tmp_path) as client:
+            for changes, message in (({"question_id": question["question_id"]}, "須放在 answers"),
+                                     ({"decision": "yes"}, "須為 approve 或 decline")):
+                rejected = await call(client, "workflow_design", **{**submission, "payload": {**payload, **changes}})
+                assert rejected["error"]["code"] == "INVALID_CONFIGURATION"
+                assert message in rejected["error"]["message"]
+                status = await call(client, "workflow_design", operation="status", work_id=start["work_id"])
+                assert status["result"]["revision"] == reviewed["revision"]
+                assert status["result"]["answers"] == {}
+            result = await call(client, "workflow_design", **submission)
+            assert result["ok"], result
+            assert result["result"]["status"] == "drafting"
+            assert result["result"]["answers"]["submit_for_finalization"]["user_text"] == "否"
+
+    asyncio.run(check_submission_contract())
+
+
+def test_plain_text_cli_design_runs_and_exports_the_finalized_workflow(tmp_path, workflow_design_review):
+    from itertools import count
+    from types import SimpleNamespace
+
+    payload_ids = count()
+
+    def design(operation, work_id=None, payload=None):
+        args = ["workflow-design", operation]
+        if work_id:
+            args.extend(("--work-id", work_id))
+        if payload is not None:
+            path = tmp_path / f"request-{next(payload_ids)}.json"
+            path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+            args.extend(("--payload", path))
+        return cli(tmp_path, *args)["result"]
+
+    assert design("host_contract")["fallback"] == "chat_text"
+    state = _draft(SimpleNamespace(workflow_design=design), workflow_design_review, "install")
+    selected = _approval(state)
+    yes = next(question for question in state["questions"] if question["kind"] == "yes_no")
+    selected["answers"].append({"question_id": yes["question_id"], "scope_hash": yes["scope_hash"],
+                                "value": True, "user_text": "是，送交工作流定稿"})
+    work_id = state["work_id"]
+    design("submit_for_finalization", work_id, selected)
+    deadline = monotonic() + 330
+    while monotonic() < deadline:
+        state = design("status", work_id)
+        if state["status"] == "finalized" or state["finalization"]["status"] == "needs_input":
+            break
+        sleep(0.2)
+    assert state["status"] == "finalized", state
+    assert state["finalization"]["status"] == "installed"
+    assert state["answers"]["submit_for_finalization"]["user_text"] == "是，送交工作流定稿"
+
+    source = tmp_path / "text.json"
+    source.write_text(json.dumps({"inputs": {"text": "plain text"}}), encoding="utf-8")
+    version = state["finalized"]["reference"]
+    assert not cli(tmp_path, "plan", "--task", version, "--input", source)["result"]["blocked"]
+    run = cli(tmp_path, "run", "--task", version, "--input", source)["result"]
+    assert run["blueprint"]["outputs"] == {"original": "plain text", "upper": "PLAIN TEXT"}
+    assert not (tmp_path / "blueprints").exists()
+
+    preview = design("preview_share", work_id, {"destination": "shares/workflow.zip"})
+    receipt = design("export_share", work_id, {"destination": "shares/workflow.zip", "scope_hash": preview["scope_hash"],
+                     "expected_revision": state["revision"], "request_id": "share-from-cli", "user_text": "確認匯出分享",
+                     "approved_skills": []})
+    assert receipt["status"] == "exported" and (tmp_path / "shares/workflow.zip").is_file()
+
+
+def test_share_round_trip_revalidates_in_receiving_workspace(tmp_path, workflow_design_review):
+    from zipfile import ZipFile
+
+    sender = tmp_path / "sender"
+    receiver = tmp_path / "receiver"
+    sender.mkdir()
+    receiver.mkdir()
+    service = WorkflowService(sender)
+    def make_review(proposal):
+        return workflow_design_review(proposal, workspace=sender)
+
+    draft = _draft(service, make_review, "build")
+    request = {"destination": "shares/workflow.zip"}
+    with pytest.raises(FlowError, match="定稿通過"):
+        service.workflow_design("preview_share", draft["work_id"], request)
+    accepted = service.workflow_design("submit_for_finalization", draft["work_id"], _approval(draft))
+    state = _wait(service, accepted["work_id"])
+    assert state["status"] == "finalized"
+    with pytest.raises(FlowError):
+        service.workflow_design("preview_share", state["work_id"], {"destination": "../other.zip"})
+    with pytest.raises(FlowError):
+        service.workflow_design("preview_share", state["work_id"], {"destination": "share_states/workflow.zip"})
+
+    shown = service.workflow_design("preview_share", state["work_id"], request)
+    assert "flow.json" in {member["name"] for member in shown["members"]}
+    assert not (sender / "shares").exists()
+    approval = {**request, "scope_hash": shown["scope_hash"], "approved_skills": [], "user_text": "確認匯出分享"}
+    with pytest.raises(FlowError, match="明確同意"):
+        _change(service, state, "export_share", "decline-share", **{**approval, "user_text": "不要匯出"})
+    with pytest.raises(FlowError, match="重新預覽"):
+        _change(service, state, "export_share", "bad-share", **{**approval, "scope_hash": "stale"})
+    receipt = _change(service, state, "export_share", "export-one", **approval)
+    assert receipt["status"] == "exported" and receipt["archive_sha256"] == shown["archive_sha256"]
+    assert _change(service, state, "export_share", "export-one", **approval) == receipt
+    with pytest.raises(FlowError, match="已有檔案"):
+        _change(service, state, "export_share", "export-two", **approval)
+
+    path = receiver / "workflow.zip"
+    path.write_bytes((sender / request["destination"]).read_bytes())
+    with ZipFile(path) as package, ZipFile(receiver / "unsafe.zip", "w") as altered:
+        ir = json.loads(package.read("graph_copy/workflow.ir.json"))
+        assert not {"project_id", "proposal_id", "interview_revision"} & ir["provenance"].keys()
+        for name in package.namelist():
+            body = b'{"api_key":"fixture"}' if name.endswith("/settings.example.json") else package.read(name)
+            altered.writestr(name, body)
+    target = WorkflowService(receiver)
+    with pytest.raises(FlowError) as exc:
+        target.workflow_design("import_share", payload={"archive": "unsafe.zip", "request_id": "unsafe"})
+    assert exc.value.code == "WORKFLOW_SHARE_BLOCKED"
+
+    async def receive():
+        async with client_for(receiver) as host:
+            response = await call(host, "workflow_design", operation="import_share", payload={
+                "archive": "workflow.zip", "archive_sha256": receipt["archive_sha256"], "request_id": "receive",
+            })
+            assert response["ok"], response
+            return response["result"]
+
+    submitted = asyncio.run(receive())
+    incoming = _wait(target, submitted["work_id"], recover_worker=True)
+    assert incoming["status"] == "finalized"
+    assert incoming["finalized"]["reference"] == shown["workflow"]
+    assert incoming["imported_archive_sha256"] == receipt["archive_sha256"]
+    assert not target.list_workflows()
+    source = receiver / "input.json"
+    source.write_text('{"inputs":{"text":"移轉 sample"}}', encoding="utf-8")
+    result = target.run_workflow_sync({"task": shown["workflow"], "source": source})
+    assert result["blueprint"]["outputs"] == {"original": "移轉 sample", "upper": "移轉 SAMPLE"}
+
+
+@pytest.mark.parametrize(("member", "data"), [
+    ("parameters.json", b'{"api_key":"fixture"}'),
+    ("report.md", b"Contact: private@example.invalid"),
+    ("notes.txt", b"Read /home/person/data"),
+    ("assets/model.dat", b"\x00opaque"),
+])
+def test_share_rejects_private_or_opaque_members(member, data):
+    from flow_base.blueprints.workflow_share import _audit
+
+    with pytest.raises(FlowError) as exc:
+        _audit(member, data)
+    assert exc.value.code == "WORKFLOW_SHARE_BLOCKED"
+
+
+@pytest.mark.parametrize("private", [False, True])
+def test_share_checks_declared_content_inside_skill_archive(private):
+    import hashlib
+    import io
+    from zipfile import ZipFile
+
+    from flow_base.blueprints.workflow_share import _source_members, _zip_source
+
+    skill = b"# Review notes\nCheck the output."
+    blob = io.BytesIO()
+    with ZipFile(blob, "w") as archive:
+        archive.writestr("SKILL.md", skill)
+        archive.writestr("notes.md", b"Use x@example.invalid" if private else b"Use public fixture notes.")
+    files = {"skills/notes/SKILL.md": skill, "skills/notes/bundle.zip": blob.getvalue()}
+    graph = data_graph()
+    graph["provenance"]["skill_files"] = {name: hashlib.sha256(data).hexdigest() for name, data in files.items()}
+    source = _zip_source({**files, "blueprint.json": json.dumps(graph).encode()})
+    if private:
+        with pytest.raises(FlowError) as exc:
+            _source_members(source, remove_history=False)
+        assert exc.value.code == "WORKFLOW_SHARE_BLOCKED"
+        assert exc.value.details["member"] == "skills/notes/notes.md"
+    else:
+        _, allowed = _source_members(source, remove_history=False)
+        assert sorted(item["member"] for item in allowed["notes"]) == sorted(files)
+
+def test_workflow_design_reopens_after_archive_and_rejects_stale_work(tmp_path, workflow_design_review):
+    service = WorkflowService(tmp_path)
+    state = _draft(service, workflow_design_review, "build")
+    paused = _change(service, state, "pause")
+    assert _change(WorkflowService(tmp_path), state, "pause") == paused
+    with pytest.raises(FlowError) as exc:
+        _change(service, state, "cancel")
+    assert exc.value.code == "REVISION_CONFLICT"
+    archived = _change(service, paused, "archive")
+    assert not service.workflow_design("find", payload={"workflow_id": "graph_copy"})["works"]
+    result = service.workflow_design("find", payload={"workflow_id": "graph_copy", "include_archived": True})
+    assert result["works"][0]["status"] == "archived"
+    restored = _change(service, archived, "restore")
+    resumed = _change(service, restored, "resume")
+    assert resumed["status"] == "needs_review" and resumed["proposal"] == state["proposal"]
+    assert resumed["work_id"] == state["work_id"]
+    history = service.workflow_design("history", state["work_id"])
+    assert [item["revision"] for item in history] == list(range(1, len(history) + 1))
+
+
+def test_revision_after_trial_failure_reuses_the_design_job(tmp_path, workflow_design_review):
+    service = WorkflowService(tmp_path)
+    state = _draft(service, workflow_design_review, "build", failing_case=True)
+    service.workflow_design("submit_for_finalization", state["work_id"], _approval(state))
+    blocked = _wait(service, state["work_id"])
+    assert blocked["finalization"]["status"] == "needs_input"
+
+    graph = data_graph()
+    graph["workflow"]["revision"] = 2
+    graph["quality_contract"]["success_criteria"] = ["保留原文及產生大寫"]
+    draft = _change(service, blocked, "revise", graph=graph, design={"rules": "保留原文"})
+    assert "quality_contract" in draft["revision_changes"]
+    review = _change(service, draft, "review", "review-v2", review=workflow_design_review(draft["proposal"]))
+    ready = service.workflow_design("submit_for_finalization", state["work_id"], {
+        **_approval(review), "request_id": "confirm-v2",
+    })
+    finished = _wait(service, ready["work_id"])
+    assert finished["status"] == "finalized" and ready["work_id"] == state["work_id"]
+    assert finished["finalized"]["reference"] == "graph_copy@1.0.0"
+    assert not service.list_workflows()
+
+
+def test_confirmation_resumes_when_client_exits_before_worker_start(tmp_path, workflow_design_review, monkeypatch):
+    from flow_base.blueprints import workflow_design
+
+    service = WorkflowService(tmp_path)
+    state = _draft(service, workflow_design_review, "build")
+    work_id = state["work_id"]
+    submit = _approval(state)
+
+    def interrupt(*_args):
+        raise RuntimeError("client exited after durable confirmation")
+
+    with monkeypatch.context() as scope:
+        scope.setattr(workflow_design, "_start_completion", interrupt)
+        with pytest.raises(RuntimeError, match="after durable confirmation"):
+            service.workflow_design("submit_for_finalization", work_id, submit)
+
+    reopened = WorkflowService(tmp_path)
+    waiting = reopened.workflow_design("submit_for_finalization", work_id, submit)
+    assert waiting["status"] == "finalizing" and waiting["next_action"] == "advance"
+    with monkeypatch.context() as scope:
+        scope.setattr(reopened.workspace.runtime, "initialize", interrupt)
+        assert reopened.workflow_design("status", work_id) == waiting
+    queued = _change(reopened, waiting, "advance")
+    finished = _wait(reopened, queued["work_id"])
+    assert finished["status"] == "finalized" and finished["work_id"] == work_id
+    same = _change(reopened, finished, "advance", "repeat-advance")
+    assert same["finalized"] == finished["finalized"]
+
+
+def test_confirmed_studio_archive_replays_after_the_internal_handoff_stops(tmp_path, workflow_design_review, monkeypatch):
+    from flow_base.blueprints import installer
+
+    service = WorkflowService(tmp_path)
+    state = _draft(service, workflow_design_review, "build")
+    work_id = state["work_id"]
+    approval = _approval(state)
+
+    def interrupt(*_args, **_kwargs):
+        raise RuntimeError("Studio committed before the internal handoff stopped")
+
+    with monkeypatch.context() as scope:
+        scope.setattr(installer, "recover_embedded_draft", interrupt)
+        with pytest.raises(RuntimeError, match="Studio committed"):
+            service.workflow_design("submit_for_finalization", work_id, approval)
+
+    reopened = WorkflowService(tmp_path)
+    assert reopened.workflow_design("status", work_id)["revision"] == state["revision"]
+    reopened.workflow_design("submit_for_finalization", work_id, approval)
+    finished = _wait(reopened, work_id)
+    assert finished["finalized"]["reference"] == "graph_copy@1.0.0"
+    assert not (tmp_path / "blueprints").exists()
+
+
+def test_two_hosts_cannot_write_the_same_design_revision(tmp_path, workflow_design_review):
+    original = WorkflowService(tmp_path)
+    state = _draft(original, workflow_design_review, "build")
+
+    def pause(request_id):
+        try:
+            return _change(WorkflowService(tmp_path), state, "pause", request_id)["status"]
+        except FlowError as error:
+            return error.code
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        outcomes = list(pool.map(pause, ("codex-pause", "claude-pause")))
+    assert sorted(outcomes) == ["REVISION_CONFLICT", "paused"]
+    current = original.workflow_design("status", state["work_id"])
+    assert current["revision"] == state["revision"] + 1
+
+
+def test_version_reservation_cannot_be_released_by_another_work(tmp_path):
+    from flow_base.blueprints.finalized_versions import get_version, release_reservation, reserve
+
+    workspace = WorkflowService(tmp_path).workspace
+    reference = "graph_copy@1.0.0"
+    reserve(workspace, reference, "first")
+    reserve(workspace, reference, "first")
+    release_reservation(workspace, reference, "second")
+    assert get_version(workspace, reference) is None
+    with pytest.raises(FlowError) as exc:
+        reserve(workspace, reference, "second")
+    assert exc.value.code == "REVISION_CONFLICT"
+    release_reservation(workspace, reference, "first")
+    reserve(workspace, reference, "second")
+
+
+def test_installed_version_revision_compares_adopts_and_rolls_back(tmp_path, workflow_design_review):
+    service = WorkflowService(tmp_path)
+    original = _draft(service, workflow_design_review, "install")
+    service.workflow_design("submit_for_finalization", original["work_id"], _approval(original))
+    assert _wait(service, original["work_id"])["status"] == "finalized"
+    start = service.workflow_design("start", payload={
+        "from_version": "graph_copy@1.0.0", "intent": "install", "request_id": "open-revision",
+    })
+    graph = copy.deepcopy(start["base_version"]["graph"])
+    graph["workflow"].update(version="1.1.0", revision=2)
+    draft = _change(service, start, "prepare", graph=graph, design={"rules": "保留原文"})
+    review = _change(service, draft, "review", review=workflow_design_review(draft["proposal"]))
+    submitted = service.workflow_design("submit_for_finalization", review["work_id"], _approval(review))
+    candidate = _wait(service, submitted["work_id"])
+    assert candidate["finalized"]["reference"] == "graph_copy@1.1.0"
+    assert service.describe_workflow("graph_copy")["version"] == "1.0.0"
+
+    def case(text):
+        return {"inputs": {"text": text}, "expected": {"original": text, "upper": text.upper()}}
+
+    holdout = tmp_path / "held.json"
+    holdout.write_text(json.dumps([case("independent")]), encoding="utf-8")
+    update = candidate["finalization"]["update"]
+    assert update["action"] == "compare_update" and update["design_work_id"] == submitted["work_id"]
+    compared = _change(service, candidate, "resolve", "compare-new-workflow", action="compare_update",
+                       scope_hash=update["scope_hash"], finalization_revision=candidate["finalization"]["revision"],
+                       comparison={"change_cases": [case("revised")], "holdout_file": str(holdout),
+                                   "holdout_origin": "獨立測試案例", "unseen_by_proposer": True})
+    assert compared["finalization"]["update"]["action"] == "activate_update"
+    assert service.describe_workflow("graph_copy")["version"] == "1.0.0"
+    updated = _change(service, compared, "resolve", "approve-new-workflow", action="activate_update",
+                      scope_hash=compared["finalization"]["update"]["scope_hash"],
+                      finalization_revision=compared["finalization"]["revision"],
+                      user_text="採用已比較的正式版本")
+    assert updated["finalization"]["installation"]["status"] == "updated"
+    assert service.describe_workflow("graph_copy")["version"] == "1.1.0"
+    rolled_back = _change(service, updated, "rollback_update",
+                         scope_hash=updated["finalization"]["update"]["scope_hash"], user_text="回退此版本")
+    assert rolled_back["finalization"]["status"] == "rolled_back"
+    assert service.describe_workflow("graph_copy")["version"] == "1.0.0"
+
+
+@pytest.mark.parametrize("change", ["unchanged", "expanded", "removed", "changed_plan"])
+def test_preflight_tool_choice_survives_single_submission(tmp_path, workflow_design_review, change):
+    service = WorkflowService(tmp_path)
+    graph = data_graph()
+    graph["nodes"][0]["capability"] = "equipment.prepare-mail"
+    guide = tmp_path / "blueprints" / "binding-guides" / "graph_copy.json"
+    guide.parent.mkdir(parents=True)
+    guidance = {
+        "workflow": "graph_copy", "version": 1, "capabilities": {"equipment.prepare-mail": {"options": [
+            {"title": "本機郵件實作", "approach": "local_implementation", "plan": "建立 HTML 通知內容"},
+            {"title": "Outlook 外掛", "approach": "host_tool", "plan": "HTML 草稿，純文字直寄"},
+        ]}},
+    }
+    guide.write_text(json.dumps(guidance, ensure_ascii=False), encoding="utf-8")
+    state = _draft(service, workflow_design_review, "build", graph=graph)
+    work_id = state["work_id"]
+    pick, last = state["questions"]
+    assert pick["key"] == "tool:upper" and last["kind"] == "yes_no"
+    option = next(row for row in pick["options"] if row["title"] == "Outlook 外掛")
+    assert option["plan"] == "HTML 草稿，純文字直寄"
+    options = guidance["capabilities"]["equipment.prepare-mail"]["options"]
+    if change == "expanded":
+        options.append({"title": "第二種本機方案", "approach": "local_implementation", "plan": "輸出文字"})
+    elif change == "removed":
+        options.pop()
+    elif change == "changed_plan":
+        options[-1]["plan"] = "草稿及直寄皆使用純文字"
+    guide.write_text(json.dumps(guidance, ensure_ascii=False), encoding="utf-8")
+    answers = [
+        {"question_id": pick["question_id"], "scope_hash": pick["scope_hash"],
+         "value": option["id"], "user_text": "採用 Outlook 外掛，草稿保留 HTML，直寄用純文字"},
+        {"question_id": last["question_id"], "scope_hash": last["scope_hash"], "value": True,
+         "user_text": "送交工作流定稿"},
+    ]
+    result = service.workflow_design("submit_for_finalization", work_id, {
+        **_approval(state), "answers": answers,
+    })
+    if change in {"removed", "changed_plan"}:
+        gap = next(gap for gap in result["finalization"]["gaps"] if gap["code"] == "WORKFLOW_REVIEW_CHANGED")
+        assert gap["previous"] == "Outlook 外掛"
+        assert gap["location"] == pick["key"]
+        assert gap["actions"] == ["select_bindings"]
+        plan = result["finalization"]["binding_plan"]
+        if change == "removed":
+            (alternate,) = plan["automatic_work"]
+            assert gap["available"] == ["本機郵件實作"]
+            replacement = next(row for row in alternate["options"] if row["title"] == "本機郵件實作")
+            reply = "改採本機郵件實作"
+        else:
+            (alternate,) = plan["tool_selection"]
+            assert alternate["selection"] is None
+            replacement = next(row for row in alternate["options"] if row["title"] == option["title"])
+            assert replacement["id"] != option["id"]
+            assert replacement["plan"] == "草稿及直寄皆使用純文字"
+            assert option["title"] in gap["available"]
+            reply = "同意 Outlook 草稿及直寄皆使用純文字"
+        resumed = service.workflow_design("resolve", work_id, {
+            "action": "select_bindings", "request_id": "choose-after-drift",
+            "expected_revision": result["revision"], "finalization_revision": result["finalization"]["revision"],
+            "user_text": reply,
+            "selections": [{
+                "gap_id": alternate["gap_id"], "scope_hash": alternate["scope_hash"],
+                "option_id": replacement["id"],
+            }],
+        })
+        assert resumed["work_id"] == work_id
+        assert all(item["code"] != "WORKFLOW_REVIEW_CHANGED" for item in resumed["finalization"]["gaps"])
+    else:
+        (next_work,) = result["finalization"]["binding_plan"]["automatic_work"]
+        assert next_work["selection"]["option_id"] == option["id"]
+        assert next_work["selection"]["next_action"] == "observe_host_tool"
+    assert result["work_id"] == work_id and result["finalization"]["status"] == "needs_input"
+    assert not list((tmp_path / "blueprints").glob("**/*.zip"))
+def test_blocked_install_keeps_the_verified_version_runnable(tmp_path, workflow_design_review):
+    service = WorkflowService(tmp_path)
+    graph = data_graph()
+    graph["workflow"]["id"] = "graph-copy_v2"
+    state = _draft(service, workflow_design_review, "install", graph=graph)
+    occupied = tmp_path / graph["workflow"]["id"]
+    occupied.mkdir()
+    service.workflow_design("submit_for_finalization", state["work_id"], _approval(state))
+    blocked = _wait(service, state["work_id"])
+    assert blocked["status"] == "finalized"
+    assert blocked["finalization"]["installation"]["status"] == "blocked"
+    assert blocked["next_action"] == "advance"
+    assert not service.list_workflows()
+
+    source = tmp_path / "input.json"
+    source.write_text(json.dumps({"inputs": {"text": "ready"}}), encoding="utf-8")
+    version = blocked["finalized"]
+    assert version["reference"] == "graph-copy_v2@1.0.0"
+    proof, = service.workspace.runtime.home.glob(f"blueprint_drafts/*/builds/{version['build_id']}/verification.json")
+    evidence = json.loads(proof.read_bytes())["evidence"]
+    assert evidence["plan_execution"] == "isolated_trial" and evidence["artifact_archive"]
+    results = proof.parent / evidence["cases"][0]["artifacts"] / "results.json"
+    observed = results.read_bytes()
+    results.unlink()
+    service.workspace.task(version["reference"], read_only=True)
+    assert not results.exists()
+    run = service.run_workflow_sync({"task": version["reference"], "source": source})
+    assert run["blueprint"]["outputs"] == {"original": "ready", "upper": "READY"}
+
+    occupied.rmdir()
+    installed = _change(WorkflowService(tmp_path), blocked, "advance", "retry-install")
+    assert results.read_bytes() == observed
+    assert installed["finalized"] == version
+    assert installed["finalization"]["installation"]["build_id"] == version["build_id"]
+    assert installed["finalization"]["status"] == "installed"
+    assert len(service.list_workflows()) == 1
+
+
+def test_finalized_workflow_can_install_later_with_current_scope(tmp_path, workflow_design_review, monkeypatch):
+    from flow_base.blueprints import completion_delivery
+
+    service = WorkflowService(tmp_path)
+    state = _draft(service, workflow_design_review, "build")
+    work_id = state["work_id"]
+    service.workflow_design("submit_for_finalization", work_id, _approval(state))
+    finalized = _wait(service, work_id)
+    assert finalized["finalization"]["installation"]["status"] == "not_requested"
+    preview = cli(tmp_path, "workflow-design", "preview_install", "--work-id", work_id)["result"]
+    assert preview["reference"] == finalized["finalized"]["reference"]
+    with pytest.raises(FlowError, match="明確同意"):
+        _change(service, finalized, "install", scope_hash=preview["scope_hash"], user_text="否")
+    with pytest.raises(FlowError, match="範圍已變更"):
+        _change(service, finalized, "install", scope_hash="stale", user_text="是")
+    assert not service.list_workflows()
+
+    def interrupt(*_args):
+        raise RuntimeError("client exited after installation approval")
+
+    approval = {"scope_hash": preview["scope_hash"], "user_text": "是"}
+    with monkeypatch.context() as scope:
+        scope.setattr(completion_delivery, "install_workflow_design", interrupt)
+        with pytest.raises(RuntimeError, match="after installation approval"):
+            _change(service, finalized, "install", **approval)
+
+    reopened = WorkflowService(tmp_path)
+    pending = _change(reopened, finalized, "install", **approval)
+    assert pending["next_action"] == "advance"
+    assert pending["finalization"]["installation"]["status"] == "pending"
+    installed = _change(reopened, pending, "advance")
+    assert installed["finalized"] == finalized["finalized"]
+    assert installed["finalization"]["installation"]["status"] == "installed"
+    assert _change(reopened, finalized, "install", **approval) == installed
+    assert len(service.list_workflows()) == 1

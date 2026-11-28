@@ -139,6 +139,12 @@ class Workspace:
         return result
 
     def task(self, name, *, read_only=False):
+        if isinstance(name, str) and "@" in name:
+            from .blueprints.finalized_versions import task_for_reference
+
+            versioned = task_for_reference(self, name, read_only=read_only)
+            if versioned is not None:
+                return versioned
         tasks = self.discover(read_only=read_only)
         for task in tasks.values():
             if task.flow_id == name:
@@ -226,9 +232,11 @@ class Task:
                 finally:
                     if staging.exists():
                         shutil.rmtree(staging)
-        if m.id and m.python_module == 'rk_bp_' + m.id:
-            from .blueprints.adapter import ADAPTER_SOURCE, BlueprintAdapter
-            if files.get(m.python_module + '/adapter.py') == ADAPTER_SOURCE and files.get(m.python_module + '/__init__.py') == b'':
+        if m.id and m.python_module.startswith('rk_bp_'):
+            from .blueprints.adapter import ADAPTER_SOURCE, BlueprintAdapter, workflow_module
+            if (m.python_module == workflow_module(m.id)
+                    and files.get(m.python_module + '/adapter.py') == ADAPTER_SOURCE
+                    and files.get(m.python_module + '/__init__.py') == b''):
                 # Data-only blueprint revisions have no wheel module to retain in sys.modules.
                 self._adapter = BlueprintAdapter(root / m.python_module)
                 return self._adapter

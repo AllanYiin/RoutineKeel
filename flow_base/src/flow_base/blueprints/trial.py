@@ -2,11 +2,12 @@
 
 import shutil
 import sys
-from contextlib import suppress
+from contextlib import nullcontext, suppress
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from ..outputs import reject_links
-from ..runtime import atomic_json, digest, read_json
+from ..runtime import atomic_json, digest, disposable_trial_writes, read_json
 from .sessions import ASSET, Session, check_asset_file
 from .source import require
 
@@ -73,7 +74,17 @@ def _write_progress(path, snapshot):
             atomic_json(path, snapshot)
 
 
-def exercise(root, workflow, measurements=None, progress=None, progress_path=None):
+def _plan_in_isolated_trial(root, workflow, source):
+    from ..core.plan_probe import probe
+
+    # The verified Graph adapter is data-only. Keep the read-only planner and
+    # its extraction directory, using the already isolated verifier process.
+    with TemporaryDirectory(prefix="plan-", dir=root) as temporary:
+        return probe({"workspace": str(root), "task": workflow, "source": str(source), "offline": True},
+                     temporary, include_submission=False)["plan"]
+
+
+def exercise(root, workflow, measurements=None, progress=None, progress_path=None, *, plan_in_trial=False):
     from ..core.service import WorkflowService
 
     service = WorkflowService(root)
@@ -89,16 +100,17 @@ def exercise(root, workflow, measurements=None, progress=None, progress_path=Non
         )
         atomic_json(request, {"inputs": case["inputs"], "config": case.get("config", {})})
         options = {"task": workflow, "source": request, "offline": True}
-        planned = service.plan_workflow(options)
-        require(not planned.plan["blocked"], "候選包計畫無法執行")
+        plan = _plan_in_isolated_trial(root, workflow, request) if plan_in_trial else service.plan_workflow(options).plan
+        require(not plan["blocked"], "候選包計畫無法執行")
         if index == 0:
             # Every case plans and runs the same installed candidate. Prepare and
             # explicitly verify its environment once, then let each plan recheck its bindings.
-            require(
-                service.prepare_workflow(workflow, offline=True)["ok"]
-                and service.verify_workflow(workflow)["ok"],
-                "環境或流程驗證失敗",
-            )
+            if plan_in_trial:
+                setup = service.launch_prepare(workflow, offline=True)
+                require(setup["prepared"]["ok"] and setup["verified"]["ok"], "環境或流程驗證失敗")
+            else:
+                require(service.prepare_workflow(workflow, offline=True)["ok"]
+                        and service.verify_workflow(workflow)["ok"], "環境或流程驗證失敗")
         report = service.run_workflow_sync(options)
         if progress is not None:
             progress["phase"] = "exercise"
@@ -238,7 +250,8 @@ def exercise(root, workflow, measurements=None, progress=None, progress_path=Non
                 "simulated_host_and_review": mocks,
             }
         )
-    return {"passed": True, "cases": results, "provider_calls": 0}
+    return {"passed": True, "cases": results, "provider_calls": 0,
+            **({"plan_execution": "isolated_trial"} if plan_in_trial else {})}
 
 
 if __name__ == "__main__":
@@ -258,7 +271,14 @@ if __name__ == "__main__":
             )
             result = {"passed": True, "runtime_load": "PASS", "cases": [], "provider_calls": 0}
         else:
-            result = exercise(trial, task, measurements, progress, progress_path)
+            plan_in_trial = sys.argv[4:] == ["--plan-in-trial"]
+            # The installer also uses a short temporary prefix on Windows. Progress,
+            # evidence, and the final result remain outside the scratch-write scope.
+            disk_writes = (disposable_trial_writes(trial)
+                           if plan_in_trial and trial.parent.name.startswith(("rk-trial-", ".rk-"))
+                           else nullcontext())
+            with disk_writes:
+                result = exercise(trial, task, measurements, progress, progress_path, plan_in_trial=plan_in_trial)
         atomic_json(trial / "result.json", result)
     except Exception as exc:  # noqa: BLE001 -- the verifier subprocess must report any candidate failure as a failed trial
         atomic_json(trial / "result.json", {

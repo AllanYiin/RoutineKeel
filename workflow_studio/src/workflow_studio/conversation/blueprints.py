@@ -1,5 +1,6 @@
 """Freeze an approved design, check it with the installed importer, then deliver inert bytes."""
 
+import base64
 import hashlib
 import io
 import json
@@ -141,6 +142,7 @@ def prepare(
     *,
     _pattern_compositions=None,
     _pattern_rehearsal=None,
+    workflow_submission=False,
 ):
     design = {} if design is None else design
     skills = [] if skills is None else skills
@@ -258,6 +260,7 @@ def prepare(
         }
         proposed = {
             **revision_source,
+            **({"workflow_submission": True} if workflow_submission else {}),
             "graph": canonical,
             "decisions": summary,
             "confirmed": confirmed,
@@ -290,7 +293,7 @@ def prepare(
         expected_revision,
         request_id,
         {
-            "action": "blueprint_preview",
+            "action": "workflow_draft" if workflow_submission else "blueprint_preview",
             "graph": canonical,
             "design": design,
             "skills": skills,
@@ -380,15 +383,20 @@ def export(
     shown_sections=None,
     *,
     runtime_python=None,
+    workflow_submission=False,
 ):
     if not isinstance(user_text, str) or not user_text.strip():
         fail("請先在對話確認目前顯示的藍圖摘要。")
 
+    approved_bytes = None
+
     def edit(db, state):
+        nonlocal approved_bytes
         proposal = state.get("blueprint_proposal", {})
         if (
             proposal.get("proposal_id") != proposal_id
             or proposal.get("revision") != expected_revision
+            or bool(proposal.get("workflow_submission")) != workflow_submission
         ):
             fail("摘要已過期，請重新預覽。")
         if decision == "decline":
@@ -409,10 +417,16 @@ def export(
             or review_hash != proposal.get("review_hash")
         ):
             fail("須先顯示完整定稿，並確認該版的定稿指紋。")
-        if not proposal.get("draft_confirmation"):
+        if not workflow_submission and not proposal.get("draft_confirmation"):
             fail("這份定稿缺少初稿校閱回覆，請重新預覽並校閱初稿。")
         reply = user_text.strip().rstrip("。！.!").strip().casefold()
-        if reply not in {
+        if workflow_submission:
+            if reply not in {
+                "是", "yes", "送交工作流定稿", "是，送交工作流定稿", "確認送交工作流定稿",
+                "同意送交工作流定稿", "請送交工作流定稿", "submit for finalization",
+            }:
+                fail("請轉交使用者對本版流程明確送交工作流定稿的實際答覆。")
+        elif reply not in {
             "確認定稿並匯出",
             "同意定稿並匯出",
             "同意匯出",
@@ -469,8 +483,11 @@ def export(
             "details": proposal["design_review"],
         }
         raw = archive_bytes(graph, files)
-        check_import(raw, graph, workspace, runtime_python=runtime_python)
-        state["blueprint_revision"] = {
+        if workflow_submission:
+            approved_bytes = raw
+        else:
+            check_import(raw, graph, workspace, runtime_python=runtime_python)
+        state["workflow_submission" if workflow_submission else "blueprint_revision"] = {
             "graph": graph,
             "sha256": hashlib.sha256(raw).hexdigest(),
             "revision": expected_revision + 1,
@@ -489,14 +506,14 @@ def export(
                     revision=expected_revision + 1,
                 )
         state["stale_cases"] = []
-        state["phase"] = "exported"
+        state["phase"] = "workflow_confirmed" if workflow_submission else "exported"
 
     state = studio.interviews._change(
         project_id,
         expected_revision,
         request_id,
         {
-            "action": "export",
+            "action": "submit_for_finalization" if workflow_submission else "export",
             "proposal_id": proposal_id,
             "user_text": user_text,
             "decision": decision,
@@ -507,15 +524,34 @@ def export(
     )
     if decision == "decline":
         return {"status": "declined", "project_id": project_id, "revision": state["revision"]}
+    if workflow_submission:
+        revision = state["workflow_submission"]
+        # A replay has no in-memory archive, so it revalidates the historical source.
+        raw = approved_bytes if approved_bytes is not None else approved_archive(studio, revision, project_id)
+        return {
+            "status": "workflow_confirmed",
+            "project_id": project_id,
+            "revision": revision["revision"],
+            "workflow_id": revision["graph"]["workflow"]["id"],
+            "sha256": revision["sha256"],
+            "graph_sha256": digest(revision["graph"]),
+            "archive_data": base64.b64encode(raw).decode("ascii"),
+        }
     return deliver(studio, workspace, state["blueprint_revision"], project_id)
 
 
-def deliver(studio, workspace, revision, project_id):
+def approved_archive(studio, revision, project_id):
     graph = revision["graph"]
     files, _ = skill_contents(studio, project_id, revision["selections"])
     raw = archive_bytes(graph, files)
     if hashlib.sha256(raw).hexdigest() != revision["sha256"]:
         fail("歷史來源與匯出版本指紋不一致。")
+    return raw
+
+
+def deliver(studio, workspace, revision, project_id):
+    raw = approved_archive(studio, revision, project_id)
+    graph = revision["graph"]
     path = materialize(workspace, graph["workflow"]["id"], raw)
     return {
         "status": "exported",

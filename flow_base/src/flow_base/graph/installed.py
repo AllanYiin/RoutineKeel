@@ -7,7 +7,7 @@ import zipfile
 from routinekeel_contracts.errors import StudioError
 from routinekeel_contracts.package import verify_package
 
-from ..blueprints.adapter import ADAPTER_SOURCE
+from ..blueprints.adapter import ADAPTER_SOURCE, workflow_module
 from ..runtime import FlowError, digest, sha256
 from ..workspace import Workspace
 from .source import inspect_graph
@@ -23,7 +23,7 @@ def installed_graph(workspace, workflow_ref, *, include_source=False):
         raise FlowError("CONTRACT_MISMATCH", "目前安裝的工作流識別碼或版本與擷取來源不同。")
     module = manifest.python_module
     path = task.folder / manifest.package
-    if module != f"rk_bp_{workflow_id}":
+    if module != workflow_module(workflow_id):
         raise FlowError("GRAPH_UNSUPPORTED", "此版本沒有可擷取的已安裝 Graph v2。")
     if not path.is_file() or path.is_symlink() or sha256(path) != manifest.sha256:
         raise FlowError("TASK_INTEGRITY", "已安裝流程包的完整性檢查未通過。")

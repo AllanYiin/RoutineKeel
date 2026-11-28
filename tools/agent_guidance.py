@@ -3,7 +3,7 @@ from pathlib import Path
 
 WORKSPACE_GUIDE = '''# flow_base 工作區的 Agent 入口
 
-使用 workflow_studio 設計並匯出藍圖，再透過 flow_base 轉換、安裝及執行。已安裝流程位於 workflows/。全包中的 examples/workflows/ 存放待安裝的範例 ZIP。使用者要求執行任務時，先讀 flow_base/AGENTS.md，再讀目標流程的 AGENTS.md、flow.json 與 README.md，使用底座 CLI 執行。
+新建、續編或改版時，從 `workflow_design` 取得宿主契約，在對話內確認並送交工作流定稿。底座沿同一工作完成綁定和驗證，交付可執行版本。正式安裝依原請求接續，分享 ZIP 按需匯出。已安裝流程位於 workflows/，範例套件位於 examples/workflows/。使用者要求執行已安裝流程時，先讀 flow_base/AGENTS.md 及目標流程的 AGENTS.md、flow.json 和 README.md，再使用底座 CLI 執行。
 
 收到轉換藍圖的請求時，先走 flow_base 的 blueprint_completion。初檢出現缺口就用同一 work_id 接續補強。底座和宿主先查本機、可重用技能和已配置模型，彙整可勾選的解法與建議預設。技術接線及案例由宿主準備，依 flow_base/AGENTS.md 處理取捨、必要素材和授權。
 

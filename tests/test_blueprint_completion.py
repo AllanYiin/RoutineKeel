@@ -37,6 +37,148 @@ def wait_completion(
     )
 
 
+def test_disposable_trial_keeps_evidence_and_parent_writes_durable(tmp_path, monkeypatch):
+    from contextlib import closing
+
+    from flow_base import runtime
+    from flow_base.blueprints.installer import _copy_trial_artifact
+    from flow_base.observability.events import EventRecorder
+
+    synchronized = []
+    monkeypatch.setattr(runtime.os, "fsync", synchronized.append)
+    workspace = tmp_path / "rk-trial-test" / "workspace"
+    recorder = EventRecorder(None, "run-test", workspace / "share_logs" / "run-test")
+    trial_state = workspace / "share_states"
+    parent_state = tmp_path / "share_states"
+    trial_state.mkdir(parents=True)
+    parent_state.mkdir()
+    trial_runtime = runtime.Runtime(trial_state)
+    parent_runtime = runtime.Runtime(parent_state)
+    with closing(parent_runtime.connect()) as db:
+        parent_synchronous = db.execute("PRAGMA synchronous").fetchone()[0]
+    with runtime.disposable_trial_writes(workspace):
+        with closing(trial_runtime.connect()) as db:
+            assert db.execute("PRAGMA synchronous").fetchone()[0] == 1
+        with closing(parent_runtime.connect()) as db:
+            assert db.execute("PRAGMA synchronous").fetchone()[0] == parent_synchronous
+        scratch_state = workspace / "share_states" / "session.json"
+        runtime.atomic_json(scratch_state, {"status": "working"})
+        recorder.record("run.started")
+        recorder.append_legacy({"event": "run.started"})
+        assert runtime.read_json(scratch_state) == {"status": "working"}
+        assert json.loads((recorder.logdir / "flight.jsonl").read_bytes())["name"] == "run.started"
+        assert json.loads((recorder.logdir / "events.jsonl").read_bytes())["event"] == "run.started"
+        case_output = workspace / "completed-0" / "artifacts" / "report.json"
+        runtime.atomic_json(workspace / "input-0.json", {"text": "fixture"})
+        runtime.atomic_json(case_output, {"result": "FIXTURE"})
+        assert runtime.read_json(case_output) == {"result": "FIXTURE"}
+        assert synchronized == []
+
+        runtime.atomic_json(workspace / "evidence" / "observations.json", [])
+        runtime.atomic_json(tmp_path / "share_states" / "trial-progress.json", {"phase": "compare"})
+        assert len(synchronized) == 2
+
+    runtime.atomic_json(workspace / "result.json", {"passed": True})
+    recorder.record("run.finished")
+    assert len(synchronized) == 5
+    retained = tmp_path / "build" / "trials" / "report.json"
+    _copy_trial_artifact(case_output, retained)
+    assert len(synchronized) == 6 and retained.read_bytes() == case_output.read_bytes()
+
+
+def test_ready_preflight_reuses_verified_source_and_skips_extra_tool_offers(tmp_path, monkeypatch):
+    from flow_base.blueprints import binding_options, completion, host_preparation
+    from test_graph_builder import import_graph
+
+    service, key, _ = import_graph(tmp_path, data_graph())
+
+    def repeated_work(*_args, **_kwargs):
+        pytest.fail("a ready graph should not load a separate draft or request more tool offers")
+
+    monkeypatch.setattr(service, "install_workflow", repeated_work)
+    monkeypatch.setattr(host_preparation, "capability_observation", repeated_work)
+    monkeypatch.setattr(binding_options, "describe", repeated_work)
+    result = completion._preflight(service, {
+        "work_id": "ready-demo", "draft_id": key, "blueprint_schema_version": 2,
+        "workflow_id": "graph_copy", "offline": False, "intent": "install",
+    })
+
+    assert result["status"] == "ready_for_trial" and result["gaps"] == []
+    assert result["adapter_development"] == []
+    assert result["case_review"]["requires_selection"] is True
+
+
+def test_trial_evidence_archive_repairs_view_on_authorized_write(tmp_path):
+    from flow_base.blueprints.trial_evidence import EVIDENCE_ARCHIVE, retain_trial_evidence, verify_trial_evidence
+
+    source = tmp_path / "evidence" / "case-1"
+    source.mkdir(parents=True)
+    (source / "observations.json").write_bytes(b"[{}]")
+    build = tmp_path / "build"
+    build.mkdir()
+    receipt = retain_trial_evidence(source.parent, build)
+    view = build / "trials" / "case-1" / "observations.json"
+    assert view.read_bytes() == b"[{}]"
+
+    view.unlink()
+    verify_trial_evidence(build, receipt)
+    assert not view.exists()
+    verify_trial_evidence(build, receipt, repair=True)
+    assert view.read_bytes() == b"[{}]"
+
+    archive = build / EVIDENCE_ARCHIVE
+    raw = archive.read_bytes()
+    archive.write_bytes(raw[:-1] + bytes([raw[-1] ^ 1]))
+    with pytest.raises(FlowError, match="指紋"):
+        verify_trial_evidence(build, receipt, repair=True)
+    assert view.read_bytes() == b"[{}]"
+
+
+def test_ready_synthetic_strategy_reuses_case_review_only_in_the_startup_request(tmp_path, monkeypatch):
+    from flow_base.blueprints import completion
+    from flow_base.runtime import digest
+    from test_graph_builder import import_graph
+
+    service, key, _ = import_graph(tmp_path, data_graph())
+    live = completion._preflight(service, {
+        "work_id": "ready-demo", "draft_id": key, "blueprint_schema_version": 2,
+        "workflow_id": "graph_copy", "offline": True, "intent": "install",
+    })
+    review = live["case_review"]
+    answer = {
+        "key": "case_strategy", "value": "synthetic_trial", "user_text": "採用合成試做",
+        "cases_hash": digest([row["intent"] for row in live["case_coverage"]]),
+    }
+    expected = completion._set_case_strategy(
+        service, live, answer["value"], review["scope_hash"], answer["user_text"],
+    )
+    preflight = completion._preflight
+    calls = []
+
+    def tracked_preflight(*args, **kwargs):
+        calls.append(True)
+        return preflight(*args, **kwargs)
+
+    monkeypatch.setattr(completion, "_preflight", tracked_preflight)
+    accepted = completion._apply_workflow_choices(
+        service, live, {"confirmed_choices": [answer]}, reuse_review=True,
+    )
+    assert calls == []
+    for field in ("case_review", "case_strategy", "capability_fingerprint", "status", "gaps"):
+        assert accepted[field] == expected[field]
+
+    deferred = completion._apply_workflow_choices(service, live, {"confirmed_choices": [
+        {**answer, "value": "observe_runtime"},
+    ]}, reuse_review=True)
+    assert calls == [True] and deferred["case_strategy"]["mode"] == "observe_runtime"
+
+    changed = completion._apply_workflow_choices(service, live, {"confirmed_choices": [
+        {**answer, "cases_hash": "0" * 64},
+    ]}, reuse_review=True)
+    assert calls == [True, True]
+    assert any(gap["code"] == "WORKFLOW_REVIEW_CHANGED" for gap in changed["gaps"])
+
+
 def test_isolated_trial_without_result_records_exit_and_restarts_only_once(tmp_path, monkeypatch):
     from types import SimpleNamespace
 
@@ -861,14 +1003,27 @@ def test_trial_failure_returns_a_scoped_repair_action_and_resumes(tmp_path):
     assert fixed["candidate"]["build_id"] != failure["trial"]["build_id"]
 
 
-def test_invalid_source_is_replaceable_in_same_job(tmp_path):
+def test_invalid_source_is_replaceable_in_same_job(tmp_path, monkeypatch):
     broken = tmp_path / "broken.zip"
     broken.write_text("bad zip", encoding="utf-8")
     service = WorkflowService(tmp_path)
-    initial = service.blueprint_completion(
-        "start", payload={"archive": broken.name, "request_id": "bad-source"}
-    )
+    start_request = {"archive": broken.name, "request_id": "bad-source"}
+    initial = service.blueprint_completion("start", payload=start_request)
     assert initial["status"] == "needs_source" and initial["draft_id"] is None
+
+    runtime = service.workspace.runtime
+    initialize = runtime.initialize
+    initialized = []
+
+    def count_initialization():
+        initialized.append(True)
+        initialize()
+
+    with monkeypatch.context() as scope:
+        scope.setattr(runtime, "initialize", count_initialization)
+        assert service.blueprint_completion("start", payload=start_request) == initial
+    assert initialized == [True]
+
     new = gap_archive(tmp_path / "replacement.zip")
     repaired = service.blueprint_completion(
         "submit",

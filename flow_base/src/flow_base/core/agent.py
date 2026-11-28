@@ -26,7 +26,7 @@ def describe(task):
     }
     if not m.python_module.startswith("rk_bp_"):
         return info
-    wheel = task.folder / m.package
+    wheel = task.package_folder / m.package
     reject_links(wheel)
     try:
         if sha256(wheel) != m.sha256:

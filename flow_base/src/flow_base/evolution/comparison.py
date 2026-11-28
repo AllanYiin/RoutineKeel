@@ -159,20 +159,24 @@ def compare(service, folder, state, baseline, params):
     )
     old = _regression_cases(workspace, baseline, old_coverage)
     new = _regression_cases(workspace, source["graph"], new_coverage)
-    evidence_ids = {event["feedback_id"] for event in state["evidence"]}
-    defect_cases = params["defect_cases"]
-    require(
-        isinstance(defect_cases, list)
-        and all(
-            isinstance(case, dict) and case.get("feedback_id") in evidence_ids
-            for case in defect_cases
-        ),
-        "缺陷案例須指向本提案的實際回饋",
-    )
-    defects = unique(
-        [{k: v for k, v in case.items() if k != "feedback_id"} for case in defect_cases]
-    )
-    require(defects, "請提供對應本次回饋的新缺陷案例")
+    if state.get("design_work_id"):
+        defects = unique(params.get("change_cases"))
+        require(defects, "請提供本次流程變更的獨立驗收案例。")
+    else:
+        evidence_ids = {event["feedback_id"] for event in state["evidence"]}
+        defect_cases = params["defect_cases"]
+        require(
+            isinstance(defect_cases, list)
+            and all(
+                isinstance(case, dict) and case.get("feedback_id") in evidence_ids
+                for case in defect_cases
+            ),
+            "缺陷案例須指向本提案的實際回饋",
+        )
+        defects = unique(
+            [{k: v for k, v in case.items() if k != "feedback_id"} for case in defect_cases]
+        )
+        require(defects, "請提供對應本次回饋的新缺陷案例")
     selected = service._path(params["holdout_file"], allow_external=False)
     reject_links(selected)
     require(

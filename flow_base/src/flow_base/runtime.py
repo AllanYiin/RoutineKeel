@@ -21,6 +21,35 @@ from filelock import FileLock, Timeout
 from . import __version__
 
 
+_DISPOSABLE_TRIAL_ROOT = ContextVar("disposable_trial_root", default=None)
+
+
+@contextmanager
+def disposable_trial_writes(workspace: Path):
+    """Flush case scratch files without syncing them before the verifier exits."""
+    root = workspace.resolve()
+    scope = _DISPOSABLE_TRIAL_ROOT.set(root)
+    try:
+        yield
+    finally:
+        _DISPOSABLE_TRIAL_ROOT.reset(scope)
+
+
+def sync_file(file, path: Path):
+    """Persist writes outside trial scratch, including its retained evidence."""
+    file.flush()
+    root = _DISPOSABLE_TRIAL_ROOT.get()
+    if root is not None:
+        try:
+            logical = path.absolute().relative_to(root)
+            resolved = path.resolve().relative_to(root)
+            if all(relative.parts and relative.parts[0] != "evidence" for relative in (logical, resolved)):
+                return
+        except (OSError, RuntimeError, ValueError):
+            pass
+    os.fsync(file.fileno())
+
+
 class FlowError(Exception):
     def __init__(self, code: str, message: str, **details):
         super().__init__(message)
@@ -61,8 +90,7 @@ def atomic_bytes(path: Path, value: bytes):
     try:
         with os.fdopen(fd, "wb") as f:
             f.write(value)
-            f.flush()
-            os.fsync(f.fileno())
+            sync_file(f, Path(temp))
         os.replace(temp, path)
     finally:
         if os.path.exists(temp):
@@ -75,8 +103,7 @@ def atomic_copy(source: Path, target: Path):
     try:
         with source.open("rb") as src, os.fdopen(fd, "wb") as dst:
             shutil.copyfileobj(src, dst, length=1024 * 1024)
-            dst.flush()
-            os.fsync(dst.fileno())
+            sync_file(dst, Path(name))
         os.replace(name, target)
     finally:
         if os.path.exists(name):
@@ -209,7 +236,7 @@ class Runtime:
             raise FlowError('USAGE_REQUEST_ID', 'A stable request ID is required')
         reporter.token_receipt(request_id, usage, pending=pending)
 
-    def initialize(self):
+    def initialize(self, *, recover_runs=True):
         self.home.mkdir(parents=True, exist_ok=True)
         # Journal mode belongs to the database. Serialize the initial transition
         # across processes; ordinary connections must not try to change it.
@@ -221,6 +248,8 @@ class Runtime:
                 migrate(db, database, existed=existed)
                 if db.execute("PRAGMA journal_mode").fetchone()[0] != "wal":
                     db.execute("PRAGMA journal_mode=WAL")
+            if not recover_runs:
+                return
             from .core.lifecycle import RunStore
             from .execution.supervisor import identity_matches
             from .storage.delivery import recover_graph_previews
@@ -248,9 +277,18 @@ class Runtime:
         db.row_factory = sqlite3.Row
         db.execute("PRAGMA busy_timeout=30000")
         db.execute("PRAGMA foreign_keys=ON")
+        trial_root = _DISPOSABLE_TRIAL_ROOT.get()
+        if trial_root is not None:
+            try:
+                trial_database = (self.home / "state.sqlite3").resolve()
+            except (OSError, RuntimeError):
+                pass
+            else:
+                if trial_database == trial_root / "share_states" / "state.sqlite3":
+                    db.execute("PRAGMA synchronous=NORMAL")
         return db
 
-    def register_flow(self, task_id, version, fingerprint, title):
+    def register_flow(self, task_id, version, fingerprint, title, *, preserve_existing=False):
         self.initialize()
         with self.connect() as db:
             db.execute('BEGIN IMMEDIATE')
@@ -258,8 +296,9 @@ class Runtime:
             now = time.time()
             if row:
                 flow_id = row['flow_id']
-                db.execute('UPDATE flows SET version=?,fingerprint=?,title=?,updated=? WHERE flow_id=?',
-                           (version, fingerprint, title, now, flow_id))
+                if not preserve_existing:
+                    db.execute('UPDATE flows SET version=?,fingerprint=?,title=?,updated=? WHERE flow_id=?',
+                               (version, fingerprint, title, now, flow_id))
             else:
                 flow_id = 'flow_' + digest({'task_id': task_id})[:32]
                 db.execute('INSERT INTO flows VALUES(?,?,?,?,?,?,?)',
@@ -315,8 +354,14 @@ class Runtime:
     @contextmanager
     def lock(self, key, timeout=1):
         self.initialize()
+        with self.state_lock(key, timeout):
+            yield
+
+    @contextmanager
+    def state_lock(self, key, timeout=1):
+        """Serialize local state changes without recovering unrelated Runs."""
         path = self.home / "locks" / (digest(key) + ".lock")
-        path.parent.mkdir(exist_ok=True)
+        path.parent.mkdir(parents=True, exist_ok=True)
         try:
             with FileLock(path, timeout=timeout):
                 yield

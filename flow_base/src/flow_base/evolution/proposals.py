@@ -44,6 +44,41 @@ def require_active_feedback(db, event):
     )
 
 
+def from_design(service, work):
+    """Register an intentional design revision without inventing a Run or feedback."""
+    from ..blueprints.installer import recover_embedded_draft
+    from ..graph.installed import installed_graph
+
+    workspace = service.workspace
+    active = workspace.discover(read_only=True).get(work["workflow_id"])
+    if active is None or work["intent"] != "install":
+        return
+    base = work.get("base_version")
+    active_ref = f"{active.manifest.id}@{active.manifest.version}"
+    require(base is not None and base["reference"] == active_ref,
+            "更新已安裝流程須從目前正式版本開始設計。")
+    original = installed_graph(workspace.root, active_ref, include_source=True)
+    require(original["blueprint_sha256"] == base["source_sha256"], "正式版本設計指紋已變更。")
+    recover_embedded_draft(workspace, original["source"], base["source_sha256"])
+    identity = digest(work["work_id"])
+    graph = service.install_workflow(draft_id=work["source_id"])["source"]["graph"]
+    body = {
+        "proposal_id": identity, "design_work_id": work["work_id"], "evidence": [],
+        "workflow_id": active.manifest.id, "base_version": active.manifest.version,
+        "base_wheel_hash": active.manifest.sha256, "base_source_hash": base["source_sha256"],
+        "base_graph": original["graph"], "category": "goal", "candidate_key": work["source_id"],
+        "candidate_version": graph["workflow"]["version"],
+    }
+    folder = root(workspace.runtime, identity)
+    with workspace.runtime.lock("evolution:" + identity):
+        if folder.exists():
+            state = current(folder)
+            require(all(state.get(key) == value for key, value in body.items()),
+                    "工作流修訂的正式版本或已確認候選已變更。")
+            return
+        append(folder, body, "exported")
+
+
 def proposed(service, session_id, feedback_ids, category, hypothesis, impact, risk, request_id):
     from ..graph.session import GraphSession
 

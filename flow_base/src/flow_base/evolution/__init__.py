@@ -28,7 +28,10 @@ def change(service, identity, expected_revision, action, params):
         task = service.workspace.task(state["workflow_id"], read_only=True)
         from ..graph.session import GraphSession
 
-        baseline = read_json(GraphSession(runtime, state["session_id"]).path)["plan"]["graph"]
+        baseline = (
+            state["base_graph"] if state.get("design_work_id") else
+            read_json(GraphSession(runtime, state["session_id"]).path)["plan"]["graph"]
+        )
         if action == "reject":
             require(
                 state["phase"]

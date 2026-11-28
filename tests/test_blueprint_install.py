@@ -182,6 +182,53 @@ def test_required_validation_blocks_build_and_preserves_draft(tmp_path, monkeypa
     assert not service.workspace.discover(read_only=True)
 
 
+@pytest.mark.parametrize("invalid", ["ir", "wheel-record"])
+def test_required_integrity_checks_block_build_and_allow_same_draft_retry(tmp_path, monkeypatch, invalid):
+    from flow_base.blueprints import installer
+
+    service = WorkflowService(tmp_path)
+    draft = service.install_workflow(archive=blueprint(tmp_path / "input.zip"))["draft_id"]
+    options = {"draft_id": draft, "resolution": resolution(), "cases": [case()]}
+    with monkeypatch.context() as damaged:
+        if invalid == "ir":
+            make_ir = installer.studio_ir
+
+            def invalid_ir(source, plan):
+                ir, registry = make_ir(source, plan)
+                return {**ir, "ir_version": "invalid"}, registry
+
+            damaged.setattr(installer, "studio_ir", invalid_ir)
+        else:
+            write_wheel = installer.write_wheel
+
+            def invalid_record(path, *args, **kwargs):
+                write_wheel(path, *args, **kwargs)
+                with zipfile.ZipFile(path) as archive:
+                    members = [(entry, archive.read(entry)) for entry in archive.infolist()]
+                with zipfile.ZipFile(path, "w") as archive:
+                    for entry, data in members:
+                        if entry.filename.endswith(".dist-info/RECORD"):
+                            data = data.replace(b"sha256=", b"sha256=invalid", 1)
+                        archive.writestr(entry, data)
+
+            damaged.setattr(installer, "write_wheel", invalid_record)
+        with pytest.raises(FlowError):
+            service.install_workflow(**options)
+
+    build_folder = installer.draft_dir(service.workspace, draft) / "builds"
+    (receipt_path,) = build_folder.glob("*/verification.json")
+    receipt = json.loads(receipt_path.read_bytes())
+    assert receipt["status"] == "blocked" and receipt["validation"]["status"] == "FAIL"
+    reason = {"ir": "IR_SCHEMA_INVALID", "wheel-record": "CONTRACT_MISMATCH"}[invalid]
+    assert receipt["validation"]["reason"] == reason
+    assert "install_hash" not in receipt and not service.workspace.discover(read_only=True)
+
+    repaired = service.install_workflow(**options)
+    assert repaired["draft_id"] == draft and repaired["status"] == "verified"
+    assert repaired["build_id"] != receipt["build_id"]
+    assert apply(service, draft, repaired)["status"] == "installed"
+
+
 def test_install_requires_current_validator_even_after_passing_trial(tmp_path, monkeypatch):
     service, draft, built = candidate(tmp_path)
     assert built["validation"] == {"policy_version": "blueprint-ir-record/1", "status": "PASS"}

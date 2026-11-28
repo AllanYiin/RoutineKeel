@@ -36,10 +36,10 @@ class ReadOnlyRuntime(Runtime):
     def _blocked(self, *_args, **_kwargs):
         raise FlowError('PLAN_SIDE_EFFECT', 'plan 只允許唯讀查詢，不可準備環境或執行 Worker')
 
-    register_flow = start_run = update_run = remember = prepare_profile = worker = lock = _blocked
+    register_flow = start_run = update_run = remember = prepare_profile = worker = lock = state_lock = _blocked
 
 
-def probe(request, temporary):
+def probe(request, temporary, *, include_submission=True):
     from ..engine import _execution_identity, _execution_spec_hash, plan
     from ..outputs import choose_output
 
@@ -54,6 +54,8 @@ def probe(request, temporary):
     source = Path(request['source']) if request.get('source') else None
     output = Path(request['output']) if request.get('output') else None
     result = plan(workspace.runtime, task, workflow, source, output)
+    if not include_submission:
+        return {'plan': result}
     from .agent import describe
     result["invocation"]=describe(task)
     resolved_output = choose_output(workspace.runtime, task, source, output)
@@ -65,7 +67,7 @@ def probe(request, temporary):
     blockers = result.get("blocked") or []
     hard_blocked = any(item.get("recoverable_bindings") is not True for item in blockers)
     result["next_actions"]=([] if hard_blocked or not fingerprint else
-        [{"tool":"submit_workflow","arguments":{"workflow_id":task.manifest.id,"source":str(source),
+        [{"tool":"submit_workflow","arguments":{"workflow_id":getattr(task, "version_reference", task.manifest.id),"source":str(source),
           "output":str(output) if output else None,"overrides":request.get("overrides") or {},
           "offline":bool(request.get("offline")),"execution_spec_hash":fingerprint}}])
     return {'plan': result, 'execution_spec_hash': fingerprint,

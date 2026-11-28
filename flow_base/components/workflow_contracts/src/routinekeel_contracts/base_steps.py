@@ -1,6 +1,7 @@
 """Versioned Flow Base steps available to Blueprint v2 authors."""
 
 from copy import deepcopy
+from functools import cache
 from typing import Annotated, Literal
 
 from pydantic import Field, ValidationError, model_validator
@@ -158,55 +159,47 @@ PARAMETERS = {
 }
 
 
+@cache
+def _catalog():
+    return {
+        "version": VERSION,
+        "boundaries": {
+            name: {"title": title, "version": VERSION, "inputs": inputs, "outputs": outputs}
+            for name, (title, inputs, outputs) in BOUNDARIES.items()
+        },
+        "tasks": {
+            name: {
+                "title": title,
+                "version": "1",
+                "inputs": inputs,
+                "outputs": outputs,
+                **({"parameter_schema": PARAMETERS[name].model_json_schema()} if name in PARAMETERS else {}),
+                **({"review_schema": ModelReview.model_json_schema()} if name in {JUDGE, CRITIC} else {}),
+            }
+            for name, (title, inputs, outputs) in TASKS.items()
+        },
+    }
+
+
 def catalog():
-    return deepcopy(
-        {
-            "version": VERSION,
-            "boundaries": {
-                name: {
-                    "title": title,
-                    "version": VERSION,
-                    "inputs": inputs,
-                    "outputs": outputs,
-                }
-                for name, (title, inputs, outputs) in BOUNDARIES.items()
-            },
-            "tasks": {
-                name: {
-                    "title": title,
-                    "version": "1",
-                    "inputs": inputs,
-                    "outputs": outputs,
-                    **(
-                        {"parameter_schema": PARAMETERS[name].model_json_schema()}
-                        if name in PARAMETERS
-                        else {}
-                    ),
-                    **(
-                        {"review_schema": ModelReview.model_json_schema()}
-                        if name in {JUDGE, CRITIC}
-                        else {}
-                    ),
-                }
-                for name, (title, inputs, outputs) in TASKS.items()
-            },
-        }
-    )
+    return deepcopy(_catalog())
 
 
 def design_steps(graph):
     from .execution_review import step_paths
 
-    known = catalog()
-    return {
-        "version": VERSION,
-        "boundaries": known["boundaries"],
-        "tasks": {
-            path: {"capability": node.capability, **known["tasks"][node.capability]}
-            for path, node in step_paths(graph)
-            if isinstance(node, Task) and node.capability in TASKS
+    known = _catalog()
+    return deepcopy(
+        {
+            "version": VERSION,
+            "boundaries": known["boundaries"],
+            "tasks": {
+                path: {"capability": node.capability, **known["tasks"][node.capability]}
+                for path, node in step_paths(graph)
+                if isinstance(node, Task) and node.capability in TASKS
+            },
         },
-    }
+    )
 
 
 def task_node(

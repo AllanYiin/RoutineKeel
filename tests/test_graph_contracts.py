@@ -9,12 +9,21 @@ from flow_base.core.service import WorkflowService
 from flow_base.graph.source import inspect_graph
 from flow_base.runtime import FlowError
 from jsonschema import Draft202012Validator
+from routinekeel_contracts.base_steps import RECONCILE_PLAN, catalog
 from routinekeel_contracts.graph import Blueprint
 from test_blueprint_install import blueprint, write_source
 
 
 def example():
     return json.loads((Path(__file__).parent / "fixtures/graph_v2/route.json").read_bytes())
+
+
+def test_step_catalog_keeps_a_separate_copy_of_static_schemas():
+    first = catalog()
+    baseline = catalog()
+    first["tasks"][RECONCILE_PLAN]["parameter_schema"]["properties"].clear()
+    first["boundaries"]["base.input.check"]["inputs"].clear()
+    assert catalog() == baseline
 
 
 def test_schema_order_and_import_in_another_session(tmp_path):

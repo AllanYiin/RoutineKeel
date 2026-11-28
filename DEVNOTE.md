@@ -2,49 +2,128 @@
 
 ## SNAPSHOT — 當前狀態
 
-最後更新：2026-11-27T04:37+08:00
+最後更新：2026-11-29T04:31+08:00
 交接狀態：verified
 
 ### 目標與授權範圍
 
-完成能力與工具綁定 Stage 0–8 的開發、驗收及本機交付，並驗證課程字幕逐段辨識與斷點續跑。
+依工作流設計與定稿整併計畫完成 Stage 0–7。宿主對話交付已驗證的可執行工作流，分享按需匯出。
 
 ### 目前進度
 
-Stage 0–8 本機交付完成。最新候選為 dist/candidate-binding-stage8-local/release。Windows 與 WSL 從新解壓環境完成正式 CLI 的藍圖試做、安裝及執行。正式課程工作區仍用原綁定。
+Stage 0–7 本機驗收與交付結案。Windows／WSL 80 對、16 組效率通過，設備通知 20/20，Codex 與 Claude Code 的對話、終端問答、執行及交接通過。版本鎖候選完成雙平台裝包及同版工具契約核對。
 
 ### 下一步
 
-本機交付範圍已完成。正式字幕換綁、新版 CUDA 或長片驗收另依裝置確認、素材與正式工作區授權處理。
+本階段已結案。後續實機驗收保留 Cowork 原會話定稿與執行，以及原生 macOS 裝包與執行。兩項依使用者決定移到本階段之外。
 
 ### DECISIONS
 
-- Studio 匯出使用宿主傳入的底座 Python，未指定時按工作區既有 Runtime 選擇規則定位。
-- 候選隔離環境只準備一次，每案仍個別計畫、核對綁定、執行及比對成果。Windows 部分整合測具的等待上限延為 120 秒，原驗收斷言仍適用。
-- 課程字幕 0.5.2 從 ZIP 逐段讀取並保存原工作檢查點，重試復用相符區段。正式試做選擇仍可使用 observe_runtime。
-- 正式發布與私人工作區的套件更換需其適用授權。本次交付為本機候選。
+- 宿主一次確認後沿同一工作和建置完成定稿與安裝，分享 ZIP 依請求產生。
+- 連線與逐次啟動 Studio 使用同模式配對並分別回報。
+- 新候選僅在隔離 Graph 試做使用較少暫存同步與 SQLite NORMAL。保留證據、程序外進度及正式 Run 採正式路徑的持久化。
+- Windows 獨立 Studio 遇 PyPI 逾時，沿同一解壓目錄重試通過。CLI 在 MCP 依賴安裝完畢後沿原工作續驗通過。
+- Cowork 只核對原工作並提供送交 JSON，由使用者在原會話送出。
+- 使用者核准耐久證據候選 Windows 宿主連線文字冷啟動 19.308% 計為本次效率驗收通過。原門檻、樣本及其他判定照錄。
+- 使用者確認 Cowork 與原生 macOS 兩項實機工作留待後續，不列為本階段關閉條件。
 
 ### LANDMINES
 
-- macOS 原生、字幕新版 CUDA 與正式課程長片九項案例尚無本次驗收證據。
-- 回復底座需前版可驗證 SQLite 備份與相符套件。前版發行包在 dist/candidate-binding-stage1-combined/release，回復證據在 dist/binding-stage7/retest/local-restore。
+- Cowork 原工作第 3 版待答，原生 macOS 尚未實測。兩項均保留後續驗收。
 
 ### 證據索引
 
-- E:/PycharmProjects/RoutineKeel/docs/specs/capability-tool-binding/verification.md
-- E:/PycharmProjects/RoutineKeel/dist/candidate-binding-stage8-local/release/versions.json
-- E:/PycharmProjects/RoutineKeel/dist/binding-stage8/windows-local-delivery.json
-- E:/PycharmProjects/RoutineKeel/dist/binding-stage8/linux-local-delivery.json
-- E:/PycharmProjects/RoutineKeel/dist/binding-stage7/retest/stage7-matrix.json
-- E:/PycharmProjects/RoutineKeel/dist/binding-stage7/retest/asr-cpu-installed.json
-- E:/PycharmProjects/RoutineKeel/dist/binding-stage7/retest/local-restore/report.json
+- dist/workflow-design-finalization/stage7-windows-case-storage-host-phase-gap.json
+- dist/workflow-design-finalization/stage7-windows-case-storage-host-design-phases.json
+- dist/rkp/ready-tool-preview-unit.xml
+- dist/rkp/ready-preflight-unit.xml
+- dist/workflow-design-finalization/stage7-case-storage-paired-audit.json
+- dist/rkp/windows-trial-evidence-bundle-profile.json
+- dist/workflow-design-finalization/stage7-sdk-evidence-bundle-worker-loss-audit.json
+- dist/workflow-design-finalization/stage7-evidence-bundle-fingerprints.json
+- dist/rkeb/windows-installed.json
+- dist/rkeb/windows-packaged-lifecycle.xml
+- dist/rkeb/windows-packaged-event-retry-confirmed.xml
+- dist/rkeb/build-only-evidence-audit.json
+- dist/rkeb/packaged-sharing-evidence-audit.json
+- dist/workflow-design-finalization/stage7-evidence-bundle-paired-audit.json
+- dist/workflow-design-finalization/stage4-cowork/cowork-submit-2.json
+- dist/workflow-design-finalization/stage7-wsl-evidence-bundle-host-evidence-audit.json
+- dist/workflow-design-finalization/stage7-wsl-evidence-bundle-command-evidence-audit.json
+- dist/workflow-design-finalization/stage7-windows-evidence-bundle-host-paired.json
+- dist/workflow-design-finalization/stage7-windows-evidence-bundle-host-evidence-audit.json
+- dist/workflow-design-finalization/stage7-windows-evidence-bundle-command-evidence-live-audit.json
+- dist/workflow-design-finalization/stage7-wsl-version-lock-source.py
+- dist/workflow-design-finalization/stage7-windows-version-lock-audit.py
+- dist/workflow-design-finalization/stage7-evidence-bundle-windows-host-checks-retry.json
+- dist/workflow-design-finalization/stage7-version-lock-fingerprints.json
+- dist/workflow-design-finalization/stage7-wsl-version-lock-package.json
+- dist/workflow-design-finalization/stage7-sdk-version-lock-worker-loss-audit.json
+- dist/workflow-design-finalization/stage7-evidence-bundle-paired-audit.json
+- dist/workflow-design-finalization/stage7-evidence-bundle-efficiency-acceptance.json
+- dist/rkeb/equipment-controlled-delivery-audit.json
+- dist/workflow-design-finalization/stage7-windows-version-lock-audit.json
+- dist/rkvl/windows-installed.json
+- dist/rknative/rk-codex-binding-092vomyu/receipt.json
+- dist/rknative/claude-code-question-binding.json
+- dist/rknative/codex-terminal-screen-audit.json
+- dist/rknative/claude-terminal-screen-audit.json
+- dist/workflow-design-finalization/stage7-acceptance-closeout.json
+- dist/workflow-design-finalization/stage7-local-delivery-audit.json
+- dist/workflow-design-finalization/stage7-host-contract-delivery-audit.json
+- dist/workflow-design-finalization/stage7-version-lock-posix-launchers.json
 
 ### VALIDATION
 
-- Stage 7 Windows 整合 — PASS：安裝與回復 57 項、補件和模型額度 27 項逐案通過；六類工具另有 16 項工具回歸和 2 項 CPU 模型實跑通過。
-- Stage 7 WSL 整合 — PASS：55 項通過，2 項 Windows 專用情境已在 Windows 分流驗證。
-- Stage 7 套件回復與 ASR — PASS：以實裝 wheel 完成 SQLite v7→v8→v7；0.5.2 CPU 符合兩組資格並在隔離工作區安裝實跑。候選 IR 和 wheel RECORD 失配均被攔截。
-- Stage 8 發行包冷啟動與交付 — PASS：五個 ZIP 的 SHA-256 與內容校驗均通過。Windows 和 WSL 的兩種 Studio 佈局離線冷啟動，從空白 catalog 完成候選試做、安裝、plan、verify、run。整合 ZIP SHA-256 為 becb755e67619848de2542e6fbed49db24fe6862d1afd1c52de5cbbaad6bb207。
+- 設備完整案例、定稿與執行 — PASS：dist/rke/packaged-controlled-20.json 及 equipment-design-final-run.json，20/20、按版本 Run、實際外部通訊 0。
+- 交接續作候選 Windows 與 WSL — PASS：dist/rkr/windows-local-delivery.json、stage7-wsl-handoff-replay-package.json、stage7-wsl-handoff-boundary-matrix.xml。
+- 暫存寫入調整候選 WSL 兩種啟動及裝包回歸 — PASS：stage7-wsl-disposable-writes-package.json 有兩種啟動收據，retry.xml 的 44 項與 durability-boundary.xml 的 2 項全數通過。首次日誌測試缺附帶範例，在同一候選解壓範例 ZIP 後重跑通過。
+- Windows Codex、Claude Code 和交接 — PASS：dist/rkj/codex/report.json、claude/report.json、cross-host/report.json 及 stage7-windows-cross-host-audit.json。
+- WSL 宿主連線配對速度 — PASS：stage7-wsl-handoff-host-paired-benchmark.json，20 對，四組各縮短 25.309%、28.435%、30.223%、34.849%。
+- Windows、WSL 命令程序配對速度 — FAIL：stage7-windows-equipment-recheck-paired-benchmark.json、stage7-wsl-handoff-command-paired-benchmark.json。
+- Windows 宿主連線配對速度 — FAIL：stage7-windows-handoff-host-paired-benchmark.json，20 對均成功，四組耗時依序增加 1.485%、5.659%、1.252% 及縮短 0.198%。
+- Windows 設備試做初始化省略診斷 — PASS：dist/rkp/installed-trial-profile.json 的四次重播都成案，省略重複初始化無穩定速度收益，產品未採用。
+- Cowork 定稿與原生 macOS — NOT_RUN：Cowork 原工作第 3 版待答，原生 macOS 無實機收據。使用者同意留待後續。
+- 暫存寫入調整候選 Windows 啟動、版本與設備冒煙 — PASS：dist/rksd/windows-installed.json，兩種安裝的底座均 0.3.0；equipment-smoke-v2.json 有 draft_saved、submitted，外部通訊 0。
+- 暫存寫入調整候選 WSL 邊界、附件與串流 — PASS：stage7-wsl-disposable-writes-integrity-matrix.xml 32 項，包含實際兩項候選完整性測試；attachments-stream.xml 5 項、runtime-stream.xml 4 項。
+- Windows 源碼全套及並行日誌重跑 — FAIL：dist/rkp/win-scratch-durability-suite.xml 為 92 過、1 項並行日誌 FileLock 逾時；win-scratch-durability-suite-quiet-retry.xml 同項重現。
+- 暫存寫入候選 Windows 宿主連線效率 — FAIL：stage7-windows-disposable-writes-host-paired.json，20 對功能成功，四組耗時增幅 16.388%、20.584%、11.907%、11.368%。
+- Windows 並行事件鎖修正對照 — PASS：dist/rkp/event-lock-fix-windows.xml 包含同程序 100 項、兩程序共用鎖與逾時分類；前版已裝 wheel 仍重現（previous-wheel-event-concurrency.xml）。
+- 定稿執行目錄與暫存重驗精簡 — PASS：dist/rkp/windows-finalized-wheel-only-profile.json 同候選五次交替寫入；stage7-wsl-wheel-only-validation.xml、stage7-wsl-wheel-only-legacy-runtime.json、stage7-wsl-wheel-only-rollback.xml。完整速度門檻須在新建置重跑。
+- 暫存寫入候選 Windows 命令程序配對 — FAIL：stage7-windows-disposable-writes-command-paired.json，20 對功能成功，四組耗時增幅 11.160%、18.184%、9.890%、13.155%。
+- 暫存寫入候選 Windows 設備全案與獨立交付核對 — PASS：dist/rksd/equipment-controlled-20.json、equipment-controlled-delivery-audit.json，20/20、120 個實體輸出雜湊、0 外部通訊。
+- Windows 隔離案例暫存及 SQLite 診斷 — PASS：dist/rkp/windows-sqlite-trial-diagnostic.json，20 次輸出均吻合。兩項隔離調整在 WSL 源碼 7 項及 Windows 源碼 2 項通過。
+- 版本登錄候選裝包首輪 — FAIL：stage7-version-storage-install-summary.json。Windows Studio 依賴 DNS 失敗，WSL PyYAML 逾時。
+- 案例暫存候選 WSL 裝包驗證 — PASS：stage7-case-storage-fingerprints.json、stage7-wsl-case-storage-package.json。整合與獨立離線啟動均過，45 項定稿與日誌加 5 項耐久性與必要驗證。
+- 案例暫存候選 Windows 裝包後驗證 — PASS：dist/rksc/windows-installed.json；兩種離線啟動，windows-packaged-lifecycle.xml 6 通過、0 失敗、0 跳過。
+- 案例暫存候選 WSL 邊界、串流、中斷續作和分享 — PASS：stage7-wsl-case-storage-integrity-matrix.xml 32；attachments-stream.xml 5、runtime-stream.xml 4；stage7-sdk-case-storage-worker-loss.json 及 audit.json。
+- 記憶體套件驗證原型 — PASS：stage7-in-memory-package-prototype-proof.json，實際建置收據吻合，錯誤 RECORD 和修改 Graph 仍拒絕。尚未併入發行候選。
+- 案例暫存候選 Windows 宿主連線正式效率 — FAIL：stage7-windows-case-storage-host-paired.json、stage7-case-storage-paired-audit.json；20 對功能全過，四組耗時增幅 29.936%、28.757%、24.311%、22.595%。
+- 案例暫存候選 Windows 宿主連線驗收證據 — PASS：stage7-windows-case-storage-host-evidence-audit.json，20 對 30 組輸出與觀察紀錄一致。
+- 就緒工具預覽不重做缺口選項 — PASS：dist/rkp/ready-tool-preview-unit.xml；stage7-windows-case-storage-host-design-phases.json 記錄 40 個零能力缺口提案。已納入耐久證據候選。
+- Ready 預檢直接使用同一次驗證的案源 — PASS：dist/rkp/ready-preflight-unit.xml；正常就緒不再另讀草稿、再觀測宿主或生成缺口選項。已納入耐久證據候選。
+- 案例暫存候選 Windows 命令程序正式配對 — FAIL：stage7-windows-case-storage-command-paired.json；20 對功能全過，四組效能門檻未過。
+- 案例暫存候選 WSL 正式配對 — PASS：stage7-wsl-case-storage-host-paired.json、stage7-wsl-case-storage-command-paired.json；八組縮時 24.066% 至 47.674%。
+- 耐久證據封裝及同案預檢縮減 — PASS：dist/rkp/windows-trial-evidence-bundle-profile.json、synthetic-review-state.xml；WSL 源碼隔離 8 項全過。
+- 耐久證據候選 WSL 裝包及中斷續作 — PASS：stage7-wsl-evidence-bundle-package.json，46+9 項；stage7-sdk-evidence-bundle-worker-loss-audit.json 確認原建置、Run、5 個檢閱檔及分享 ZIP。
+- 耐久證據候選 Windows 裝包 — PASS：dist/rkeb/windows-installed.json、windows-packaged-lifecycle.xml、windows-packaged-event-retry-confirmed.xml。兩種離線啟動及八項回歸通過，首輪一項觀測逾時後沿相同發行包重驗。
+- 耐久證據候選 Windows 只定稿及分享往返 — PASS：dist/rkeb/build-only-evidence-audit.json、packaged-sharing-evidence-audit.json，原工作可執行且無新增安裝，七個分享套件檔核對，接收端重驗執行。
+- 耐久證據候選 WSL 兩種模式正式效率 — PASS：stage7-evidence-bundle-paired-audit.json；40 對、八組達 20% 縮時與 10% 增幅標準，縮時 24.347%–48.283%。
+- Cowork 送交格式及工作指紋 — PASS：stage4-cowork/cowork-submit-2.json 與隔離資料庫唯讀對照，第 3 版只待定稿，四個章節與題目指紋吻合；實際送交留在原會話驗證。
+- 耐久證據候選 WSL 配對確認與檔案 — PASS：stage7-wsl-evidence-bundle-host-evidence-audit.json、stage7-wsl-evidence-bundle-command-evidence-audit.json。40 對均一次確認且零中間匯出，60 組案例、180 個交付檔案與 300 個耐久證據成員核對。
+- 耐久證據候選 Windows 宿主連線確認與檔案 — PASS：stage7-windows-evidence-bundle-host-evidence-audit.json，20 對、30 組輸出、觀察與交付均吻合，整併流程一次確認、無中間匯出。
+- 耐久證據候選 Windows 逐次啟動效率 — PASS：stage7-windows-evidence-bundle-command-paired.json，20 對功能通過，縮時 21.500%–39.707%，四組通過兩項門檻。
+- 耐久證據候選 Windows 雙宿主及交接 — PASS：stage7-evidence-bundle-windows-host-checks-retry.json，沿同一發行包，Codex、Claude Code 與交接均過，確認一次、具名 Run 與分享雜湊。初驗有 Windows 沙箱路徑限制。
+- 設計初始化與版本鎖 WSL 源碼回歸 — PASS：stage7-wsl-version-lock-source.xml，9 項通過，含初建、遷移、定稿、分享、安裝及回退。
+- 版本鎖候選 WSL 裝包及中斷續作 — PASS：stage7-wsl-version-lock-package.json，整合與獨立離線啟動，56+41 項回歸；stage7-sdk-version-lock-worker-loss-audit.json 同工作建置、成功 Run、5 個檢閱檔及分享證據。
+- 耐久證據候選 Windows／WSL 效率驗收 — PASS：stage7-evidence-bundle-efficiency-acceptance.json。80 對與 16 組。15 組達原門檻，Windows 宿主連線文字冷啟動 19.308% 獲使用者核准本次視為通過。
+- 耐久證據候選 Windows 設備通知業務全案 — PASS：dist/rkeb/equipment-controlled-delivery-audit.json，20 案、120 個實體檔案、實際外部通訊 0。
+- 版本鎖候選的 Windows 單鎖與資料庫初始化診斷 — PASS：stage7-windows-version-lock-audit.json。單鎖中斷恢復通過，配對中位數增加 0.067 秒；初始化結構減少 0.009 秒。
+- 版本鎖候選 Windows 裝包 — PASS：dist/rkvl/windows-installed.json、windows-packaged-lifecycle.xml，兩種離線啟動及 11 項皆過。
+- Windows Codex 與 Claude Code 原生問答傳輸和資料綁定 — PASS：dist/rknative/rk-codex-binding-092vomyu/receipt.json、claude-code-question-binding.json。原生選擇及是非，純文字回覆，同題 ID、指紋、答案與 Studio 持久資料。這些收據涵蓋宿主協定，另有兩宿主終端畫面實測收據。
+- Windows Codex 與 Claude Code 原生終端問答畫面 — PASS：dist/rknative/codex-terminal-screen-audit.json、claude-terminal-screen-audit.json；隔離終端的題目、鍵盤答覆與同會話文字均核對。
+- 新版 WSL 兩種 POSIX 冷啟動與定稿工具契約 — PASS：stage7-version-lock-posix-launchers.json、stage7-host-contract-delivery-audit.json。
+- 本階段本機驗收與交付 — PASS：stage7-acceptance-closeout.json、stage7-local-delivery-audit.json。Cowork 與原生 macOS 留待後續。
 
 # HISTORY
 
@@ -893,3 +972,220 @@ CLI 與 Skill 完成隔離安裝及執行。字幕接回既有 faster-whisper Wo
 <!-- devnote-review:9561f1d5dbc0cf1976e16b54 -->
 
 修復 Studio 匯出重驗的 Runtime 選擇，實測 Windows 逾時邊界後重跑原案例。Stage 7 整合、效能、六類工具、補件、回復和字幕 CPU 驗收完成。Stage 8 以最終 ZIP 在 Windows 及 WSL 乾淨環境離線安裝及執行，保存操作指引、SHA 與前版回復證據。
+
+
+## [2026-11-27T12:38+08:00] 複核字幕續跑交接與效率規格基線
+
+<!-- devnote-review:feef0849cda833236ddb4442 -->
+
+複核 0.5.2 的 CPU 續跑、Windows／WSL 本機候選與 SQLite 回復證據。核對現行 Graph ZIP 路徑及傳統 Worker 的進度寫入差異。已盤點效率附件 117 條規則、16 組案例，使用者確認第一版自動準備及隔離驗證候選，正式採用須確認。
+
+
+## [2026-11-27T12:46+08:00] 工作流效率檢核與修正規格交付
+
+<!-- devnote-review:fdc8a9e8e89524764df91da6 -->
+
+交付技術版、白話版、Codex／Claude Code 分階段計畫及規則索引。規格機械查核通過。實作、效能與真實裝置驗收列入開發階段。
+
+
+## [2026-11-28T16:18+08:00] 工作流定稿整併 Stage 0 回歸與回復
+
+<!-- devnote-review:18cff80d12b78cb03bef8f1b -->
+
+固化 1800fc7 的既有測試及可校驗回復點。開始舊流程冷暖量測，尚未變更正式流程。
+
+
+## [2026-11-28T16:47+08:00] 工作流定稿整併 Stage 0–1 通過
+
+<!-- devnote-review:7170f269c40c90582fc3946d -->
+
+取得 20 次舊流程冷暖基線。接通宿主單次流程確認、既有候選驗證及已定稿版本的正常 CLI 與 MCP Run。Stage 2 回歸仍在執行。
+
+
+## [2026-11-28T16:58+08:00] 工作流定稿整併 Stage 2 通過
+
+<!-- devnote-review:c22842afb6eafd62939329bf -->
+
+11 項回歸涵蓋流程確認前的工具及驗收方式、三種題型、過期與拒絕答覆，以及工具變更的同工作續作。Stage 3 以實際回執確認版本採用與回退。
+
+
+## [2026-11-28T17:45+08:00] 跨宿主實測與 Cowork 重送範圍
+
+<!-- devnote-review:2db9060ef680de29055e321b -->
+
+核對封包的兩項 CLI 宿主實跑與個人設定精確還原。Cowork 待使用者用正確 JSON 提交原工作，未將此次拒絕登記成定稿。
+
+
+## [2026-11-28T18:05+08:00] 分享往返驗證與 Cowork 定稿契約核對
+
+<!-- devnote-review:e53ba2b1650ce2f02763a360 -->
+
+分享往返七項通過並驗證可沿原工作接續。唯讀核對 Cowork 第 3 版的定稿題與章節指紋。設備舊案例首次重播 19/20，草稿分類差異待調查。
+
+
+## [2026-11-28T18:32+08:00] 定稿與安裝分離、回歸及狀態觀測
+
+<!-- devnote-review:e1ee94a514e67936d41c8321 -->
+
+已驗證安裝位置衝突時仍能執行定稿版本，排除後沿原建置安裝；後續授權安裝在中斷後可續接。觀測未完成工作改用唯讀 SQLite，完成時仍依工作鎖核對再提交。WSL 修訂程式 24 項通過，效能與最終封包續驗。
+
+
+## [2026-11-28T19:25+08:00] 設備流程同工作定稿與 20 案完整 Runtime 驗證
+
+<!-- devnote-review:3de596a4ffc60d358aebdde0 -->
+
+完成設備合成資料 20 案的 Runtime 運行。整併入口沿一次確認及同一工作完成 13 項資格、定稿安裝和版號執行，沒有實際外部通知。補齊具範圍的環境重驗和本機寫入資格檢查點。最新 ZIP 已核對並通過 WSL 28 項，Windows 與速度閘門續驗。
+
+
+## [2026-11-28T19:35+08:00] 宿主連線的配對速度與定稿交接重送驗證
+
+<!-- devnote-review:64c8b10140f0beac0b7509a7 -->
+
+40 對 WSL 宿主連線量測全組達標。逐次啟動 Studio 程序的舊量測仍獨立保留。最新裝包驗證附件比例與串流，並確認 Studio 保存確認後中斷仍能重送原請求取得定稿。Windows 固定套件量測及 handoff-replay 候選重驗續做。
+
+
+## [2026-11-28T20:11+08:00] Windows 實際宿主交接及固定套件配對結果
+
+<!-- devnote-review:b330de11a07beaf80cb94cc1 -->
+
+最新候選在 Windows 真正跑通 Codex、Claude Code 及跨宿主交接。跨宿主續作換程序而沿用原工作和建置，保持一次送交。固定命令程序模式已完成 20 對且速度閘門未通過，另外啟動同候選的宿主連線模式配對。
+
+
+## [2026-11-28T22:09+08:00] Windows 宿主連線量測與 Cowork 送交契約核對
+
+<!-- devnote-review:1590c74e86824704d1fb0646 -->
+
+Windows 宿主連線四組皆未達縮短 20%，自動處理增幅符合上限。已安裝套件的設備試做重播顯示重複初始化省略無穩定收益。Cowork 原工作已唯讀核對修訂版、四章指紋與唯一的定稿題，送交待使用者操作。
+
+
+## [2026-11-28T22:22+08:00] 隔離試做寫入調整與 WSL 裝包回歸
+
+<!-- devnote-review:f40e876116c0156331b593d2 -->
+
+只在安裝器建立的隔離 Graph 驗證工作區，延後暫存狀態與日誌的磁碟同步。案例結果、驗收證據、進度與正式執行照常同步。新 ZIP 在 WSL 兩種啟動方式及裝包後 46 項回歸均通過。Windows 整體效率待正式配對驗證。
+
+
+## [2026-11-28T22:30+08:00] Windows 新候選啟動與設備案例重驗
+
+<!-- devnote-review:ad1ff897776dbc1a5055ff05 -->
+
+Windows 整合包與獨立 Studio 從新候選啟動，離線缺少的依賴使用先前核對過的快取從同一目錄續作。新版設備草稿與首次執行兩案經正常 Runtime、固定素材和模擬 Outlook 回執通過。WSL 新版裝包後的邊界矩陣、附件和串流亦通過。Windows 配對及設備 20 案依序等候前序測試完成。
+
+
+## [2026-11-28T22:42+08:00] 並行日誌鎖逾時重現與候選完整性注入驗證
+
+<!-- devnote-review:fb4e8498158e820e9d396136 -->
+
+Windows 93 項回歸有一項並行日誌逾時，單獨再現。Windows 原始碼新增同程序執行緒協調及明確逾時代碼，跨程序檔案鎖保留在同一 30 秒限額內。WSL 發行候選實際注入 IR 與 wheel RECORD 錯誤後按原草稿修復通過。
+
+
+## [2026-11-28T22:58+08:00] Windows 宿主配對結果與定稿登錄精簡
+
+<!-- devnote-review:045ba67537b692a2448da9a0 -->
+
+暫存寫入候選 Windows 宿主連線 20 對功能成功，但皆未達效率閘門。已提交事件指出安裝後的登錄階段額外耗時 1.462 至 2.162 秒。已精簡執行目錄及暫存重驗資料檔，保留完整候選 ZIP 及驗證；Windows 受控寫入與 WSL 舊版、分享與回退回歸通過。Windows 並行事件對照中前版仍失敗，源碼修正通過 3 項。
+
+
+## [2026-11-28T23:14+08:00] Windows 命令配對結果與版本精簡候選佇列
+
+<!-- devnote-review:faebaeac482799df7be71e3b -->
+
+Windows 命令程序 20 對功能成功，四組時間增加 9.890% 至 18.184%，僅通知冷符合自動處理增幅上限。新候選已核對並鎖定部署來源指紋，排在設備與 Windows SQLite 診斷後開始建置及兩平台裝包驗收。WSL SQLite 對照功能全過，Windows 可見性試驗確認 immutable 讀取可能落後未 checkpoint 的 WAL。
+
+
+## [2026-11-29T00:00+08:00] 設備完整交付驗證與案例暫存寫入候選
+
+<!-- devnote-review:010efc302a78056b919ee0c3 -->
+
+設備全案確認 20 個 Run、具名結果及 120 個交付檔案。Windows 隔離對照與 WSL 原型驗證使案例暫存和 SQLite NORMAL 安全限定到試做。版本登錄候選的 Windows DNS 和 WSL PyYAML 網路依賴使啟動失敗；新版保留 UV_OFFLINE 與驗證快取，WSL 裝包後 50 項通過。
+
+
+## [2026-11-29T00:08+08:00] 新版 Windows 裝包通過及同建置中斷續作驗證
+
+<!-- devnote-review:6103182ae147ce478319ac39 -->
+
+Windows 離線啟動及六項裝包後生命週期通過。新版 WSL 工具與隔離矩陣、附件與串流回歸通過；受控試做程序終止後第二條 MCP stdio 原建置續作，驗證執行與 ZIP。新候選兩平台的完整效率配對依序執行。
+
+
+## [2026-11-29T00:25+08:00] 試做尾段定位與記憶體套件驗證原型
+
+<!-- devnote-review:96528ee73f251c9073bbaaf4 -->
+
+Windows 文字配對實際觀測到最後案例進度至驗證收據的耗時增加，涵蓋比對、程序結束及證據保留。用同一有效候選驗證直接使用套件位元組的檢查，另注入錯誤 RECORD 和修改 Graph，確認仍正確拒絕。保存機器判定與後續計時程序。
+
+
+## [2026-11-29T00:39+08:00] Windows 宿主配對失敗與就緒工具預覽精簡
+
+<!-- devnote-review:3a59352242b18a314484ff06 -->
+
+正式宿主連線 20 對功能過，四組均未達效率門檻。即使假設整併試做尾段和版本登錄耗時為零仍不足 20%。按確認前提交版次比對，40 個就緒預覽存在重複的缺口選項工作，已省略該支線並保留原能力預檢。
+
+
+## [2026-11-29T00:47+08:00] 共用已驗證 Graph 與減少就緒預檢重複工作
+
+<!-- devnote-review:3cfffdd3298edcd3437a2205 -->
+
+底座能力解析後回傳原已驗證的 Graph 給補強預檢，公開報告格式維持。無能力缺口的預檢省去宿主準備及缺口選項分支，集中測試確認仍可送試做及呈現驗收選項。Windows 命令程序文字冷／暖資料已產生，完整效率報告待四組結束。
+
+
+## [2026-11-29T01:11+08:00] 跨平台正式量測與耐久試做證據候選
+
+<!-- devnote-review:64fe1693867cc8b86b8c0ac0 -->
+
+案例暫存候選兩平台正式配對完成，WSL 八組達標，Windows 八組未達。逐檔同步是 Windows 隔離剖析中較大成本；單一耐久封裝縮短 1.358／2.062 秒，同樣保留取證文件並可修復。已在下一候選接入封裝與同請求預檢重用。WSL 新版從 ZIP 啟動並 55 項通過，受控中斷沿同一建置完成。
+
+
+## [2026-11-29T01:27+08:00] 耐久證據候選裝包通過與 WSL 八組效率達標
+
+<!-- devnote-review:ba9f00d1f31ec056f85aaebd -->
+
+核對 Windows 首輪日誌測試 20 秒觀測逾時後留下 50 筆唯一事件。更新測試期限與子程序回收，原 ZIP 重跑通過，分別保留初驗與重驗。WSL 宿主連線和逐次啟動 Studio 各 20 對均達標。這次亦核對 Cowork 唯一待答題、章節與未使用請求識別碼，保留給使用者在原會話送交。
+
+
+## [2026-11-29T01:55+08:00] 核對一次定稿與零中間匯出的實測收據
+
+<!-- devnote-review:1fb8fe619febf1bdf31a4344 -->
+
+逐一核對 WSL 官方配對工作區的 Studio 修訂及本機輸出，舊流程兩次確認與一次中間匯出，整併流程一次確認與零中間匯出。兩路 60 組案例的輸出、觀察及 180 個交付檔案吻合，耐久證據封裝 300 個成員皆與檢閱檔一致。Windows 部分樣本通過同法驗證，排定最新候選原設備通知全案例重驗。
+
+
+## [2026-11-29T02:36+08:00] Windows 宿主連線效率初判與冷啟動改善
+
+<!-- devnote-review:47a9edc9c285ac8f4c466d05 -->
+
+同一候選的 Windows 宿主連線 20 對功能通過，文字冷啟動差 0.692 個百分點，其餘三組通過，四組均符合自動處理增幅上限。逐次啟動模式完成文字 10 對。已合併定稿版本的保留與登錄鎖，並讓新建草稿只初始化所需結構。版本鎖資料模擬的衝突與中斷重試通過，兩項實體回歸與縮時仍排程中。
+
+
+## [2026-11-29T03:11+08:00] 正式配對、雙宿主重驗與版本鎖候選
+
+<!-- devnote-review:eb1e2c06fe0ece64b28f9123 -->
+
+封存耐久證據候選 80 對正式配對及 Windows 雙宿主重驗收據。原 Codex 沙箱暫存路徑限制與 Claude 覆核路徑問題分開復驗。版本鎖候選已建置並核查三個修改模組，WSL 新包的離線啟動、56+41 項回歸及中斷續作均通過。Windows 配對與後續診斷已按順序排定。
+
+
+## [2026-11-29T03:20+08:00] 核准 Windows 冷啟動結果與設備全案通過
+
+<!-- devnote-review:366e3de5be76100a4fcd67c3 -->
+
+使用者同意 Windows 宿主連線文字冷啟動 19.308% 計為本次通過，原訂 20% 與原始樣本照錄。設備通知 20/20 通過並核對 120 個實體文件、實際外部通訊零。Windows 單鎖與初建診斷已實測，兩項各自的配對中位數為增 0.067 秒與省 0.009 秒。
+
+
+## [2026-11-29T03:35+08:00] Codex 與 Claude Code 問答綁定及新版 Windows 裝包
+
+<!-- devnote-review:a16b7d79f3b73becce5bd312 -->
+
+使用實際 Codex App Server 和 Claude Code AskUserQuestion 送回合成選擇、是非、純文字，再用已裝發行包 MCP 核對兩種回覆與兩宿主的題目、範圍及持久答覆一致。版本鎖候選 Windows 離線啟動與 11 項裝包回歸通過，附加計時已停止。
+
+
+## [2026-11-29T03:53+08:00] Codex 與 Claude Code 原生終端畫面通過
+
+<!-- devnote-review:1a3533545dbcf40f2ddfb63e -->
+
+兩個安裝中的 Windows 宿主在隔離終端實際顯示 RoutineKeel 編製的同版選擇題與是非題，從鍵盤提交後接收純文字。Codex 使用不留存的本機會話，Claude 由隔離會話原始事件補核字串格式回覆。已確認 Cowork 仍第 3 版待答。原生 macOS 無本機環境。
+
+
+## [2026-11-29T04:31+08:00] 工作流設計整併本機驗收結案
+
+<!-- devnote-review:227ecd0a8c2bd8c390704d9b -->
+
+核對兩份候選與套件收據、效率核准、設備案例、宿主及工具契約。依使用者決定，Cowork 與原生 macOS 保留為後續實機驗收，本階段予以結案。

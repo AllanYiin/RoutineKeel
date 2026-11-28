@@ -190,7 +190,7 @@ def _candidate(service, state):
         candidate = read_json(read)
         if candidate["status"] == "verified":
             installer.checked_candidate(
-                service.workspace, directory, candidate["install_hash"]
+                service.workspace, directory, candidate["install_hash"], repair_evidence=True
             )
             return candidate
         raise FlowError(
@@ -210,6 +210,7 @@ def _candidate(service, state):
         build_id=build_id,
         coverage=None if legacy else state["case_coverage"],
         offline=state["offline"],
+        plan_in_trial=bool((state.get("origin") or {}).get("workflow_design_id")),
         deferred_acceptance=(
             {
                 "approval_sha256": digest(state["case_strategy"]),
@@ -246,6 +247,10 @@ def _deliver(service, store, state, candidate):
     state = _record(store, state, status=status, candidate=candidate, trial=trial)
     if state["intent"] == "build":
         return
+    _install(service, store, state, candidate)
+
+
+def _install(service, store, state, candidate):
     try:
         result = service.install_workflow(
             draft_id=state["draft_id"],
@@ -264,11 +269,51 @@ def _deliver(service, store, state, candidate):
                 status="needs_update",
                 update_plan=plan,
                 update=update_details(service, state, plan),
+                **({"installation": {"status": "awaiting_update", "build_id": candidate["build_id"]}}
+                   if (state.get("origin") or {}).get("workflow_design_id") else {}),
             )
         else:
             _record(store, state, status="installed", installation=result)
     except (FlowError, OSError) as exc:
-        _fail(service, store, state, exc, phase="install")
+        if (state.get("origin") or {}).get("workflow_design_id"):
+            from ..diagnostics import redact
+
+            _record(store, state, status="install_blocked", installation={
+                "status": "blocked", "code": getattr(exc, "code", type(exc).__name__),
+                "message": redact(str(exc))[:1000], "build_id": candidate["build_id"],
+            })
+        else:
+            _fail(service, store, state, exc, phase="install")
+
+
+def install_workflow_design(service, store, design):
+    """Continue only the installation of the already verified design candidate."""
+    work_id = design["completion_id"]
+    runtime = service.workspace.runtime
+    with runtime.lock("blueprint-binding-drive:" + work_id, timeout=10):
+        with runtime.lock("blueprint-completion:" + work_id, timeout=10):
+            state = store.read(work_id)
+            candidate = state.get("candidate", {})
+            verified = design.get("finalized", candidate)
+            if ((state.get("origin") or {}).get("workflow_design_id") != design["work_id"]
+                    or state.get("draft_id") != design["source_id"]
+                    or candidate.get("status") != "verified"
+                    or any(candidate.get(key) != verified[key] for key in ("build_id", "install_hash", "archive_sha256"))):
+                raise FlowError("REVISION_CONFLICT", "安裝候選已變更，請重新讀取工作流版本。")
+            if state["status"] in {"installed", "needs_update"}:
+                return state
+            approval = design.get("installation_approval")
+            if state["intent"] != "install" and approval is None:
+                raise FlowError("INVALID_CONFIGURATION", "請先確認此版本的安裝。")
+            if state["status"] not in {"verified", "install_blocked", "installing"} and not (
+                state["status"] == "needs_input" and state.get("trial", {}).get("phase") == "install"
+            ):
+                raise FlowError("REVISION_CONFLICT", "目前的候選無法接續安裝。")
+            state = _record(store, state, intent="install", status="installing", gaps=[],
+                            trial={**state["trial"], "outcome": "verified"},
+                            installation={"status": "installing", "build_id": candidate["build_id"]})
+            _install(service, store, state, candidate)
+            return store.read(work_id)
 
 
 def _fail(service, store, state, exc, **details):

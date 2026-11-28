@@ -31,6 +31,10 @@ def parser():
     c = commands.add_parser('studio', help='桌面對話訪談、實際答覆與續編')
     c.add_argument('operation')
     c.add_argument('--payload', default='{}', help='操作參數 JSON')
+    c = commands.add_parser('workflow-design', help='在同一件工作設計、送交定稿並取得可執行版本')
+    c.add_argument('operation')
+    c.add_argument('--work-id')
+    c.add_argument('--payload', type=Path, help='操作參數 JSON 檔')
     c = commands.add_parser('queue-worker', help='另外啟動本機任務佇列 Worker；不由 MCP 派生')
     c.add_argument('--once', action='store_true', help='處理一件工作後退出；沒有工作時立即退出')
     c.add_argument('--poll-interval', type=float, default=0.5)
@@ -484,6 +488,9 @@ def main(argv=None):
             if args.draft_id:
                 payload = {**payload, 'draft_id': args.draft_id}
             result = service.blueprint_completion(args.operation, args.work_id, payload)
+        elif command == 'workflow-design':
+            result = service.workflow_design(args.operation, args.work_id,
+                                             read_json(args.payload) if args.payload else None)
         elif command == 'blueprint-task':
             result = service.blueprint_task(args.session_id, args.operation,
                                            read_json(args.payload) if args.payload else None)

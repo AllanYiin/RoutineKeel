@@ -10,6 +10,8 @@ from ..runtime import FlowError, canonical
 def _events(previous, state):
     known = {item["scope_hash"] for item in previous.get("gaps", [])}
     events = []
+    if state["work_id"].startswith("design_") and state["status"] != previous.get("status"):
+        events.append({"type": "design_status", "status": state["status"]})
     for gap in state.get("gaps", []):
         if gap["scope_hash"] not in known:
             events.append(
@@ -79,15 +81,32 @@ class CompletionStore:
     def find(self, work_id):
         self.runtime.initialize()
         with closing(self.runtime.connect()) as db:
-            row = db.execute(
-                "SELECT body FROM blueprint_completion_revisions "
-                "WHERE work_id=? ORDER BY revision DESC LIMIT 1",
-                (work_id,),
-            ).fetchone()
-        return json.loads(row["body"]) if row else None
+            return self._latest(db, work_id)
 
-    def read(self, work_id):
-        state = self.find(work_id)
+    @staticmethod
+    def _latest(db, work_id):
+        row = db.execute(
+            "SELECT body FROM blueprint_completion_revisions "
+            "WHERE work_id=? ORDER BY revision DESC LIMIT 1",
+            (work_id,),
+        ).fetchone()
+        return json.loads(row[0]) if row else None
+
+    def observe(self, work_id):
+        """Read committed progress without migrating the database or recovering unrelated runs."""
+        database = self.runtime.home / "state.sqlite3"
+        if not database.is_file():
+            return None
+        try:
+            with closing(sqlite3.connect(database.resolve().as_uri() + "?mode=ro", uri=True, timeout=30)) as db:
+                return self._latest(db, work_id)
+        except sqlite3.OperationalError as exc:
+            if str(exc) != "no such table: blueprint_completion_revisions":
+                raise
+            return None
+
+    def read(self, work_id, *, read_only=False):
+        state = self.observe(work_id) if read_only else self.find(work_id)
         if state is None:
             raise FlowError("INVALID_CONFIGURATION", "找不到這項藍圖補強工作。")
         return state
@@ -160,5 +179,25 @@ class CompletionStore:
             rows = db.execute(
                 "SELECT body FROM blueprint_completion_revisions WHERE work_id=? ORDER BY revision",
                 (work_id,),
+            ).fetchall()
+        return [json.loads(row["body"]) for row in rows]
+
+    def designs(self, workflow_id, *, archived=False):
+        self.runtime.initialize()
+        with closing(self.runtime.connect()) as db:
+            rows = db.execute(
+                """SELECT body
+                   FROM blueprint_completion_revisions AS r
+                   JOIN (
+                       SELECT work_id, MAX(revision) AS revision
+                       FROM blueprint_completion_revisions
+                       WHERE substr(work_id, 1, 7) = 'design_'
+                       GROUP BY work_id
+                   ) latest USING (work_id, revision)
+                   WHERE (? IS NULL OR json_extract(body, '$.workflow_id') = ?)
+                     AND (? OR json_extract(body, '$.status') != 'archived')
+                   ORDER BY json_extract(body, '$.updated_at') DESC, r.work_id
+                   LIMIT 30""",
+                (workflow_id, workflow_id, archived),
             ).fetchall()
         return [json.loads(row["body"]) for row in rows]

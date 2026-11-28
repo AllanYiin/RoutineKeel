@@ -75,6 +75,7 @@ def clean_environment(root):
         "LOCALAPPDATA",
         "LANG",
         "LC_ALL",
+        "UV_OFFLINE",
     }
     env = {k: v for k, v in os.environ.items() if k.upper() in names}
     env.update(

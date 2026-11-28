@@ -18,6 +18,13 @@ class Adapter(BlueprintAdapter):
 """
 
 
+def workflow_module(workflow_id):
+    if "-" in workflow_id:
+        # Reserve the 0 prefix and escape both separators.
+        return "rk_bp_0" + workflow_id.replace("_", "_u").replace("-", "_h")
+    return "rk_bp_" + workflow_id
+
+
 class BlueprintAdapter(BaseAdapter):
     package = None
 

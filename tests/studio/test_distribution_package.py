@@ -60,7 +60,8 @@ def test_wheel_cannot_add_untracked_or_private_material(tmp_path, monkeypatch, f
         )
 
 
-def test_archive_inventory_excludes_even_tracked_private_state(tmp_path, monkeypatch):
+@pytest.mark.parametrize("reuse_runtime", [False, True])
+def test_archive_inventory_excludes_even_tracked_private_state(tmp_path, monkeypatch, reuse_runtime):
     builder = load_builder(monkeypatch)
     root = tmp_path / "repo"
     project, base = root / "workflow_studio", root / "flow_base"
@@ -102,8 +103,11 @@ def test_archive_inventory_excludes_even_tracked_private_state(tmp_path, monkeyp
 
     monkeypatch.setattr(builder.subprocess, "check_output", git)
 
+    builds = []
+
     def run(command, **kwargs):
         if command[1] == "build":
+            builds.append(kwargs["cwd"])
             wheels = Path(command[command.index("--out-dir") + 1])
             wheels.mkdir(exist_ok=True)
             name = "flow_base-0.2.12" if kwargs["cwd"] == base else "workflow_studio-0.1.0"
@@ -120,9 +124,15 @@ def test_archive_inventory_excludes_even_tracked_private_state(tmp_path, monkeyp
         (destination / "start.sh").write_text("#!/bin/sh\nexit 0\n")
         (destination / "start.ps1").write_text("exit 0\n")
 
+    contracts = base / "components/workflow_contracts"
+    if reuse_runtime:
+        for component in (base, contracts):
+            run(["uv", "build", "--wheel", "--out-dir", str(staging / "wheels")], cwd=component)
+        builds.clear()
     result = builder.build_studio(
         project, staging, root=root, base=base, run=run, write_bootstrap=boot
     )
+    assert builds == ([project] if reuse_runtime else [base, project, contracts])
     with zipfile.ZipFile(staging / "release" / result["file"]) as archive:
         manifest = json.loads(archive.read("workflow_studio/bundle.json"))
         assert not manifest["source_dirty"]

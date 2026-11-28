@@ -6,14 +6,16 @@ import os
 import sqlite3
 import time
 import uuid
-from contextlib import closing
+from contextlib import closing, contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
+from threading import Lock
+from weakref import WeakValueDictionary
 
 from filelock import FileLock, Timeout
 
 from ..diagnostics import redact
-from ..runtime import FlowError, atomic_json
+from ..runtime import FlowError, atomic_json, sync_file
 from .trace import current_span
 
 ATTRIBUTE_KEYS = frozenset({'profile', 'executable_id', 'command_fingerprint', 'cache_key',
@@ -22,10 +24,36 @@ ATTRIBUTE_KEYS = frozenset({'profile', 'executable_id', 'command_fingerprint', '
                             'child_pid', 'exit_code', 'process_started_at',
                             'peak_rss_bytes', 'merged'})
 _PROCESS_MONOTONIC_ORIGIN = time.monotonic()
+_EVENT_LOCK_TIMEOUT = 30
+_WINDOWS_THREAD_LOCKS = WeakValueDictionary()
+_WINDOWS_THREAD_LOCKS_GUARD = Lock()
 
 
 def _utc():
     return datetime.now(UTC).isoformat(timespec='milliseconds').replace('+00:00', 'Z')
+
+
+@contextmanager
+def _event_lock(path):
+    if os.name != 'nt':
+        with FileLock(path, timeout=_EVENT_LOCK_TIMEOUT):
+            yield
+        return
+
+    # Give same-process waiters the thread lock before competing for the Windows file lock.
+    deadline = time.monotonic() + _EVENT_LOCK_TIMEOUT
+    key = os.path.normcase(os.path.abspath(path))
+    with _WINDOWS_THREAD_LOCKS_GUARD:
+        lock = _WINDOWS_THREAD_LOCKS.get(key)
+        if lock is None:
+            lock = _WINDOWS_THREAD_LOCKS[key] = Lock()
+    if not lock.acquire(timeout=max(0, deadline - time.monotonic())):
+        raise Timeout(str(path))
+    try:
+        with FileLock(path, timeout=max(0, deadline - time.monotonic())):
+            yield
+    finally:
+        lock.release()
 
 
 class EventRecorder:
@@ -61,8 +89,7 @@ class EventRecorder:
         offset = path.stat().st_size if path.exists() else 0
         with path.open('ab') as output:
             output.write(line)
-            output.flush()
-            os.fsync(output.fileno())
+            sync_file(output, path)
         self._index(payload, path.name, offset)
 
     def _rotate(self, incoming):
@@ -142,7 +169,7 @@ class EventRecorder:
         if len(line) > self.max_bytes:
             raise FlowError('EVENT_TOO_LARGE', '生命週期事件超過本機紀錄大小上限')
         try:
-            with FileLock(self.logdir / 'events.lock', timeout=30):
+            with _event_lock(self.logdir / 'events.lock'):
                 current = self.logdir / 'events.jsonl'
                 if current.exists() and current.stat().st_size + len(line) > self.max_bytes:
                     segments = sorted(self.logdir.glob('events.[0-9][0-9][0-9][0-9][0-9][0-9].jsonl'))
@@ -158,15 +185,13 @@ class EventRecorder:
                     if dropped and len(marker) + len(line) <= self.max_bytes:
                         with current.open('ab') as marker_file:
                             marker_file.write(marker)
-                            marker_file.flush()
-                            os.fsync(marker_file.fileno())
+                            sync_file(marker_file, current)
                     atomic_json(self.logdir / 'events_manifest.json',
                                 {'current': current.name, 'segments': [path.name for path in segments],
                                  'truncated': bool(dropped)})
                 with current.open('ab') as output:
                     output.write(line)
-                    output.flush()
-                    os.fsync(output.fileno())
+                    sync_file(output, current)
         except (OSError, Timeout) as exc:
             raise FlowError('EVENT_PERSIST_FAILED', '既有生命週期事件無法落盤') from exc
         return safe
@@ -177,7 +202,7 @@ class EventRecorder:
         if line_size > self.max_bytes:
             raise FlowError('EVENT_TOO_LARGE', '事件超過本機紀錄大小上限', name=payload.get('name'))
         try:
-            with FileLock(self.logdir / 'flight.lock', timeout=30):
+            with _event_lock(self.logdir / 'flight.lock'):
                 self._rotate(line_size)
                 self._write(payload, self.logdir / 'flight.jsonl')
                 try:
@@ -190,16 +215,16 @@ class EventRecorder:
                                  'timestamp_utc': payload['timestamp_utc']})
                 except OSError:
                     pass
-        except OSError as exc:
-            raise FlowError('EVENT_PERSIST_FAILED', '關鍵事件無法在操作前落盤', name=payload.get('name')) from exc
         except Timeout as exc:
             raise FlowError('EVENT_LOCK_TIMEOUT', '事件寫入鎖逾時，操作尚未開始', name=payload.get('name')) from exc
+        except OSError as exc:
+            raise FlowError('EVENT_PERSIST_FAILED', '關鍵事件無法在操作前落盤', name=payload.get('name')) from exc
 
     def read(self, *, cursor=None, limit=100):
         """Scan retained JSONL so a crash between fsync and SQLite index loses no event."""
         if not self.logdir.exists():
             return {'events': [], 'next_cursor': cursor, 'has_more': False, 'truncated': False}
-        with FileLock(self.logdir / 'flight.lock', timeout=30):
+        with _event_lock(self.logdir / 'flight.lock'):
             return self._read_unlocked(cursor=cursor, limit=limit)
 
     def _read_unlocked(self, *, cursor=None, limit=100):
@@ -235,7 +260,7 @@ class EventRecorder:
     def rebuild_index(self):
         if not self.logdir.exists():
             return 0
-        with FileLock(self.logdir / 'flight.lock', timeout=30):
+        with _event_lock(self.logdir / 'flight.lock'):
             return self._rebuild_index_unlocked()
 
     def _rebuild_index_unlocked(self):

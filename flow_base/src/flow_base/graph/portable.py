@@ -337,9 +337,8 @@ def automatic_probe(candidate, binding, *, allow_local_write=False):
         candidate["allowed"]
         and candidate["locus"] == "local_runtime"
         and candidate["cost_micro_usd"] == 0
-        and not candidate["permission_scope"]
         and (
-            binding["side_effect"] == "none"
+            binding["side_effect"] == "none" and not candidate["permission_scope"]
             or allow_local_write and binding["side_effect"] == "local_write"
         )
         and binding["network"] is False

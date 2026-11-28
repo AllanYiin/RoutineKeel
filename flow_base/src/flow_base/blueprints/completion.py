@@ -114,13 +114,9 @@ def _preflight(service, state, *, advance_search=False):
         selections=state.get("adapter_choices"),
         suggestions=state.get("toolchain_suggestions"),
     )
-    report = service.resolve_blueprint_capabilities(key, offline=state["offline"], planning_search=search)
+    report, validated_graph = service._blueprint_readiness(key, offline=state["offline"], planning_search=search)
     decisions = {item["node"]: item for item in report.get("portable_decisions", [])}
-    graph = (
-        service.install_workflow(draft_id=key)["source"]["graph"]
-        if state["blueprint_schema_version"] == 2
-        else None
-    )
+    graph = validated_graph if state["blueprint_schema_version"] == 2 else None
     attempts = state.get("qualification", {})
     choices = state.get("adapter_choices", {})
     refused = state.get("declined_adapters", {})
@@ -219,7 +215,19 @@ def _preflight(service, state, *, advance_search=False):
     if graph is not None:
         from . import binding_options
 
-        tasks, rules = binding_options.describe(service.workspace.root, graph, state, gaps)
+        tasks, rules = {}, {}
+        if any(gap["kind"] == "capability" for gap in gaps):
+            tasks, rules = binding_options.describe(service.workspace.root, graph, state, gaps)
+    for change in state.get("design_choice_changes", []):
+        action = (
+            "choose_case_strategy" if change["key"] == "case_strategy" else
+            "select_bindings" if change["available"] else "revise_workflow"
+        )
+        gaps.append(_gap(
+            "design", "WORKFLOW_REVIEW_CHANGED", change["key"],
+            "已確認的工具或驗收方式與目前環境不符，請在原工作確認具體差異。",
+            [action], previous=change["previous"], available=change["available"],
+        ))
     state = {
         **state,
         "case_coverage": rows,
@@ -277,17 +285,7 @@ def _preflight(service, state, *, advance_search=False):
                 review["default_strategy"] = "observe_runtime"
             else:
                 review["default_strategy"] = "synthetic_trial"
-            if review["requires_selection"]:
-                choices_text = [
-                    f"{index}. {item['label']}" + ("（預設）" if item["id"] == review["default_strategy"] else "")
-                    for index, item in enumerate(review["strategies"], 1)
-                ]
-                review["display_text"] += "\n\n看完以上文字案例後選擇\n" + "\n".join(choices_text)
-            else:
-                chosen = next((item["label"] for item in review["strategies"]
-                               if item["id"] == review["selected_strategy"]), None)
-                if chosen:
-                    review["display_text"] += "\n\n已保存驗收方式「" + chosen + "」。"
+            _show_case_strategy(review)
         updated["case_review"] = review
     return updated
 
@@ -540,10 +538,56 @@ def _receive_source(service, state, archive, key):
     )
 
 
+def _apply_workflow_choices(service, current, origin, *, reuse_review=False):
+    from .workflow_questions import tool_option_scope
+
+    changes = []
+    for answer in origin["confirmed_choices"]:
+        key = answer["key"]
+        if key == "case_strategy":
+            review = current.get("case_review", {})
+            cases_hash = digest([row["intent"] for row in current.get("case_coverage", [])])
+            if cases_hash != answer["cases_hash"] or not any(
+                item["id"] == answer["value"] for item in review.get("strategies", [])
+            ):
+                changes.append({"key": key, "previous": answer["value"],
+                                "available": review.get("strategies", [])})
+                continue
+            current = _set_case_strategy(
+                service, current, answer["value"], review["scope_hash"], answer["user_text"],
+                reuse_review=reuse_review,
+            )
+            continue
+        node = key.removeprefix("tool:")
+        plan = current.get("binding_plan", {})
+        offers = [*plan.get("tool_selection", []), *plan.get("automatic_work", [])]
+        offer = next((row for row in offers if row["node"] == node), None)
+        contract, selectable = tool_option_scope(offer) if offer is not None else (None, [])
+        selected = next((row for row in selectable if row["id"] == answer["value"]), None)
+        if selected is None or digest([contract, selected]) != answer["selection_hash"]:
+            changes.append({"key": key, "previous": answer["title"],
+                            "available": [row["title"] for row in selectable]})
+            continue
+        current = _select_bindings(service, current, {
+            "selections": [{
+                "gap_id": offer["gap_id"], "scope_hash": offer["scope_hash"], "option_id": answer["value"],
+            }],
+            "user_text": answer["user_text"],
+        })
+    if changes:
+        current = _preflight(service, {**current, "design_choice_changes": changes})
+    return current
+
+
 def _change(service, current, operation, payload):
     if operation == "submit":
         return _submit(service, current, payload)
-    require(set(payload) == {"request_id", "expected_revision"}, "補強請求的參數不符。")
+    fields = {"request_id", "expected_revision"}
+    if operation == "recheck" and set(payload) == fields | {"gap_id", "scope_hash"}:
+        require("refresh_environment" in _scoped_gap(current, payload)["actions"],
+                "此缺口目前無法透過環境重驗處理。")
+    else:
+        require(set(payload) == fields, "補強請求的參數不符。")
     status = current["status"]
     if operation == "recheck" and status == "needs_update":
         from .completion_update import update_details
@@ -573,6 +617,48 @@ def _change(service, current, operation, payload):
     allowed, target = transitions.get(operation, (set(), None))
     require(status in allowed, "這項補強工作目前無法執行指定操作。")
     return {**current, "status": target}
+
+
+def _show_case_strategy(review):
+    if review["requires_selection"]:
+        choices_text = [
+            f"{index}. {item['label']}" + ("（預設）" if item["id"] == review["default_strategy"] else "")
+            for index, item in enumerate(review["strategies"], 1)
+        ]
+        review["display_text"] += "\n\n看完以上文字案例後選擇\n" + "\n".join(choices_text)
+    else:
+        chosen = next((item["label"] for item in review["strategies"]
+                       if item["id"] == review["selected_strategy"]), None)
+        if chosen:
+            review["display_text"] += "\n\n已保存驗收方式「" + chosen + "」。"
+
+
+def _set_case_strategy(service, live, mode, scope_hash, user_text, *, reuse_review=False):
+    review = live.get("case_review", {})
+    require(
+        live["intent"] == "install" and review.get("strategies")
+        and isinstance(scope_hash, str) and scope_hash == review["scope_hash"]
+        and mode in tuple(item["id"] for item in review["strategies"])
+        and (mode == "synthetic_trial" or live.get("trial", {}).get("outcome") != "failed"),
+        "請先展示目前的文字案例並取得實際選擇。已失敗的試做須先處理。",
+    )
+    updated = {**live, "case_strategy": {"mode": mode, "scope_hash": scope_hash, "user_text": user_text}}
+    if live.get("design_choice_changes"):
+        updated["design_choice_changes"] = [
+            row for row in live["design_choice_changes"] if row["key"] != "case_strategy"
+        ]
+    if (
+        reuse_review and mode == "synthetic_trial" and live["status"] == "ready_for_trial"
+        and review["requires_selection"]
+    ):
+        # The same startup request has already checked these cases for synthetic trial.
+        updated["case_review"] = {
+            **review, **case_review(live["case_coverage"], live["gaps"]),
+            "selected_strategy": mode, "requires_selection": False,
+        }
+        _show_case_strategy(updated["case_review"])
+        return updated
+    return _preflight(service, updated)
 
 
 def _submit(service, current, payload):
@@ -651,19 +737,7 @@ def _submit(service, current, payload):
     )
     live = _preflight(service, current)
     if action == "choose_case_strategy":
-        review = live.get("case_review", {})
-        mode = payload.get("mode")
-        require(
-            live["intent"] == "install" and review.get("strategies")
-            and isinstance(payload.get("scope_hash"), str)
-            and payload["scope_hash"] == review["scope_hash"]
-            and mode in tuple(item["id"] for item in review["strategies"])
-            and (mode == "synthetic_trial" or live.get("trial", {}).get("outcome") != "failed"),
-            "請先展示目前的文字案例並取得實際選擇。已失敗的試做須先處理。",
-        )
-        return _preflight(service, {**live, "case_strategy": {
-            "mode": mode, "scope_hash": review["scope_hash"], "user_text": payload["user_text"],
-        }})
+        return _set_case_strategy(service, live, payload.get("mode"), payload.get("scope_hash"), payload["user_text"])
     if action == "select_bindings":
         return _select_bindings(service, live, payload)
     if action == "confirm_cases":
@@ -775,6 +849,7 @@ def _select_bindings(service, live, payload):
     gaps = {gap["id"]: gap for gap in live["gaps"]}
     answers = dict(live.get("binding_selections", {}))
     seen = set()
+    answered_nodes = set()
     for raw in rows:
         try:
             selection = BindingSelection.model_validate(raw)
@@ -789,6 +864,7 @@ def _select_bindings(service, live, payload):
         option = next((row for row in binding["options"] if row["id"] == selection.option_id), None)
         require(option and option.get("selectable", True), "請選擇目前可採用的工具方案。")
         key = gap["location"]
+        answered_nodes.add("tool:" + key)
         answers[key] = {
             "option_id": option["id"], "scope_hash": selection.scope_hash,
             "user_text": payload["user_text"],
@@ -803,7 +879,12 @@ def _select_bindings(service, live, payload):
             live = {**live, "adapter_choices": {
                 node: choice for node, choice in live["adapter_choices"].items() if node != key
             }}
-    return _preflight(service, {**live, "binding_selections": answers})
+    updated = {**live, "binding_selections": answers}
+    if live.get("design_choice_changes"):
+        updated["design_choice_changes"] = [
+            row for row in live["design_choice_changes"] if row["key"] not in answered_nodes
+        ]
+    return _preflight(service, updated)
 
 
 def _suggest_toolchain(service, current, payload):
@@ -943,6 +1024,7 @@ def _adopt_revision(service, current, payload):
             "environment_lock",
             "adapter_case_supplies",
             "adapter_case_confirmation",
+            "design_choice_changes",
             "candidate",
             "trial",
             "update_plan",
@@ -983,7 +1065,7 @@ def completion(service, operation, work_id=None, payload=None, *, origin=None):
         require(not payload, "查詢補強狀態只接受工作識別碼。")
         if operation == "history":
             return store.history(work_id)
-        current = store.read(work_id)
+        current = store.read(work_id, read_only=True)
         if current["status"] in RUNNING:
             from .completion_delivery import trial_progress
 
@@ -1014,7 +1096,7 @@ def completion(service, operation, work_id=None, payload=None, *, origin=None):
     request_hash = digest([operation, payload] if origin is None else [operation, payload, origin])
     if operation in {"pause", "cancel"}:
         return _drive_completion(service, operation, work_id, payload, request_id, request_hash, origin)
-    with runtime.lock("blueprint-binding-drive:" + work_id, timeout=10):
+    with runtime.state_lock("blueprint-binding-drive:" + work_id, timeout=10):
         return _drive_completion(service, operation, work_id, payload, request_id, request_hash, origin)
 
 
@@ -1026,7 +1108,7 @@ def _drive_completion(service, operation, work_id, payload, request_id, request_
         replay = store.replay(work_id, request_id, request_hash)
         if replay is not None:
             return replay
-        current = store.find(work_id) if operation == "start" else store.read(work_id)
+        current = store.observe(work_id) if operation == "start" else store.read(work_id, read_only=True)
         in_progress = (current or {}).get("binding_request") or {}
         if in_progress.get("request_id") == request_id:
             if in_progress.get("request_hash") != request_hash:
@@ -1035,15 +1117,16 @@ def _drive_completion(service, operation, work_id, payload, request_id, request_
         elif operation == "start":
             if current is not None and current["start_hash"] != request_hash:
                 raise FlowError("REVISION_CONFLICT", "同一補強啟動請求已用於其他內容。")
-            updated = (
-                _preflight(service, current)
-                if current
-                else {
+            if current:
+                updated = _preflight(service, current)
+            else:
+                updated = {
                     **_start(service, payload, work_id),
                     "start_hash": request_hash,
                     **({"origin": origin} if origin is not None else {}),
                 }
-            )
+                if origin is not None and origin.get("workflow_design_id") and updated.get("draft_id"):
+                    updated = _apply_workflow_choices(service, updated, origin, reuse_review=True)
         else:
             if (
                 type(payload.get("expected_revision")) is not int
@@ -1053,12 +1136,15 @@ def _drive_completion(service, operation, work_id, payload, request_id, request_
                     "REVISION_CONFLICT", "補強工作已更新，請先重新讀取狀態。"
                 )
             updated = _change(service, current, operation, payload)
+            if (operation == "submit" and payload.get("action") == "adopt_revision" and origin is not None
+                    and origin.get("workflow_design_id")):
+                updated = _apply_workflow_choices(service, updated, origin)
     revision = current["revision"] if current else 0
     pending = {"request_id": request_id, "request_hash": request_hash}
 
     def save_locked(state, identifier=None):
         nonlocal revision
-        latest = store.find(work_id)
+        latest = store.observe(work_id)
         if (latest["revision"] if latest else 0) != revision:
             raise FlowError("REVISION_CONFLICT", "補強工作已更新，請先重新讀取狀態。")
         state = dict(state)

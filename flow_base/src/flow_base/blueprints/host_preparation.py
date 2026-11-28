@@ -138,7 +138,7 @@ def _scope(
 
 
 def offers(service, state, graph, gaps):
-    if state["offline"]:
+    if state["offline"] or not any(gap["kind"] == "capability" for gap in gaps):
         return
     catalog, observation = capability_observation(service.workspace.root)
     if not any(isinstance(row, dict) and row.get("host_preparation") for row in catalog.values()):

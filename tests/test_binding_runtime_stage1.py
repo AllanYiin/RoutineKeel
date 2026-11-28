@@ -82,6 +82,19 @@ def test_packaged_studio_validates_the_integrated_runtime_not_its_nested_python(
         prepare(studio_root, {"runtime_version": "0.3.0"}, tmp_path)
 
 
+def test_packaged_studio_keeps_offline_mode_for_dependency_install(tmp_path, monkeypatch):
+    path = Path(__file__).resolve().parents[1] / "workflow_studio/scripts/studio_bootstrap.py"
+    bootstrap = runpy.run_path(str(path))
+    monkeypatch.setenv("UV_OFFLINE", "1")
+    monkeypatch.setenv("UV_INDEX_URL", "https://fixture.invalid/simple")
+
+    env = bootstrap["clean_environment"](tmp_path)
+
+    assert env["UV_OFFLINE"] == "1"
+    assert env["UV_CACHE_DIR"] == str(tmp_path / "share_states/packages")
+    assert "UV_INDEX_URL" not in env
+
+
 @pytest.mark.skipif(sys.platform != "win32", reason="Native Windows short-staging recovery")
 @pytest.mark.parametrize("fails_again", [False, True])
 def test_uv_staging_error_uses_one_short_retry_and_preserves_diagnostics(tmp_path, monkeypatch, fails_again):
@@ -97,6 +110,8 @@ def test_uv_staging_error_uses_one_short_retry_and_preserves_diagnostics(tmp_pat
     attempts = []
 
     def run(command, **kwargs):
+        if not isinstance(command, list) or command[1:4] != ["--no-config", "pip", "install"]:
+            return actual_run(command, **kwargs)
         attempts.append(kwargs["cwd"])
         if len(attempts) == 1 or fails_again:
             return SimpleNamespace(

@@ -3,13 +3,40 @@
 import json
 import sys
 import time
+import uuid
+from contextlib import contextmanager
+from tempfile import TemporaryDirectory
 
 from routinekeel_contracts.domain_assets import canonical_json, content_hash
 from jsonschema import Draft202012Validator, FormatChecker
 from referencing import Registry
 
-from ..runtime import FlowError
+from ..runtime import FlowError, atomic_json
 from .qualification import LOCAL_PREREQUISITE_ERRORS, execute_local
+
+
+@contextmanager
+def _probe_workspace(binding, workspace, inputs):
+    if binding.get("side_effect") != "local_write":
+        yield workspace, None
+        return
+
+    from ..blueprints.sessions import ASSET, Assets, refs
+    from ..workspace import Workspace
+
+    original = Workspace(workspace) if workspace is not None else None
+    parent = original.runtime.home if original is not None else None
+    with TemporaryDirectory(prefix="adapter-probe-", dir=parent) as temporary:
+        isolated = Workspace(temporary)
+        for token in {value for value in refs(inputs) if ASSET.fullmatch(value)}:
+            if original is None:
+                raise FlowError("CAPABILITY_UNAVAILABLE", "資格案例的素材需要來源工作區。")
+            Assets(isolated.runtime).store(Assets(original.runtime).resolve(token))
+        identifier = uuid.uuid4().hex
+        session = isolated.runtime.home / "blueprint_jobs" / ("job_" + identifier)
+        atomic_json(session / "state.json", {"run_id": "run_" + identifier})
+        checkpoint = session / "local_checkpoints" / "qualification"
+        yield isolated.root, checkpoint
 
 
 def measure_local(request):
@@ -23,7 +50,9 @@ def measure_local(request):
         failure = None
         outputs = None
         try:
-            outputs = execute_local(bindings, node, case["inputs"], node["parameters"], workspace=request.get("workspace"))
+            with _probe_workspace(bindings, request.get("workspace"), case["inputs"]) as (workspace, checkpoint):
+                outputs = execute_local(bindings, node, case["inputs"], node["parameters"],
+                                        workspace=workspace, checkpoint_dir=checkpoint)
         except (ValueError, KeyError, TypeError):
             failure = "ADAPTER_INPUT_REJECTED"
         except FlowError as error:

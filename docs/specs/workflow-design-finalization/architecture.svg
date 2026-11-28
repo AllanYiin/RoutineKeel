@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 584" width="1120" height="584" role="img" aria-labelledby="title desc">
+  <title id="title">RoutineKeel 工作流設計與定稿架構</title>
+  <desc id="desc">Codex、Claude Code 與本機 Cowork 使用同一工作入口。Studio 管理設計，底座完成工具綁定和驗證，交付可執行版本。分享由使用者另行匯出。</desc>
+  <defs>
+    <marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0L8 4L0 8Z" fill="#3c5b82"/></marker>
+    <style>
+      text{font-family:"Microsoft JhengHei","Noto Sans TC",sans-serif;fill:#172b4d}
+      .heading{font-size:30px;font-weight:700}.section{font-size:19px;font-weight:700}
+      .body{font-size:16px}.caption{font-size:15px;fill:#526782}
+      .box{fill:#fff;stroke:#b2c2d6;stroke-width:1.5}.blue{fill:#edf4ff;stroke:#84aee7;stroke-width:1.5}
+      .edge{fill:none;stroke:#3c5b82;stroke-width:2;marker-end:url(#arrow)}
+    </style>
+  </defs>
+  <rect width="1120" height="584" rx="20" fill="#f7faff"/>
+  <text x="42" y="54" class="heading">工作流設計與定稿架構</text>
+  <text x="42" y="85" class="caption">同一工作 ID 連結設計、工具綁定、驗證與可執行版本。</text>
+
+  <rect x="42" y="132" width="212" height="182" rx="14" class="box"/>
+  <text x="64" y="167" class="section">宿主對話與 CLI</text>
+  <text x="64" y="202" class="body">Codex／Claude Code</text>
+  <text x="64" y="229" class="body">本機 Cowork／CLI</text>
+  <text x="64" y="274" class="caption">提問、實際回覆與進度</text>
+
+  <rect x="302" y="112" width="462" height="337" rx="16" fill="#e9f1fc" stroke="#a6bedc"/>
+  <text x="327" y="149" class="section">RoutineKeel 底座</text>
+  <text x="710" y="149" text-anchor="end" class="caption">WorkflowService</text>
+  <rect x="327" y="176" width="412" height="62" rx="10" class="box"/>
+  <text x="347" y="214" class="body">Studio 草擬與確認流程</text>
+  <path d="M533 238v19" class="edge"/>
+  <rect x="327" y="262" width="412" height="62" rx="10" class="box"/>
+  <text x="347" y="299" class="body">工具與資料接線、資格、隔離驗證</text>
+  <path d="M533 324v19" class="edge"/>
+  <rect x="327" y="348" width="412" height="62" rx="10" class="blue"/>
+  <text x="347" y="386" class="body">提交可執行版本與驗證收據</text>
+
+  <rect x="812" y="132" width="265" height="182" rx="14" class="box"/>
+  <text x="834" y="167" class="section">實際工具來源</text>
+  <text x="834" y="202" class="body">已指定的本機 MCP</text>
+  <text x="834" y="229" class="body">宿主授權的工具與連接器</text>
+  <text x="834" y="274" class="caption">工具描述、可用範圍與回執</text>
+
+  <path d="M254 207h43" class="edge"/>
+  <path d="M764 288h43" class="edge"/>
+  <path d="M812 306h-43" class="edge"/>
+
+  <path d="M533 449v19H283v15" class="edge"/>
+  <path d="M533 449v19H800v15" class="edge"/>
+  <rect x="122" y="489" width="322" height="62" rx="10" class="blue"/>
+  <text x="283" y="527" class="body" text-anchor="middle">執行或依原請求安裝</text>
+  <rect x="629" y="489" width="342" height="62" rx="10" class="box"/>
+  <text x="800" y="527" class="body" text-anchor="middle">使用者選擇匯出分享才產生 ZIP</text>
+</svg>

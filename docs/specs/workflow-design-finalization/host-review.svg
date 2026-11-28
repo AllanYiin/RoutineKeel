@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 650" width="1080" height="650" role="img" aria-labelledby="title desc">
+  <title id="title">設備保養通知的宿主對話示例</title>
+  <desc id="desc">宿主依需要提出選擇題、文字方塊及是非題。使用者回覆後，底座完成定稿，並可在同一對話要求執行指定版本。</desc>
+  <style>
+    text{font-family:"Microsoft JhengHei","Noto Sans TC",sans-serif;fill:#172b4d}
+    .h1{font-size:29px;font-weight:700}.label{font-size:16px;font-weight:700;fill:#526782}
+    .body{font-size:17px}.secondary{font-size:16px;fill:#526782}.reply{font-size:17px;fill:#174f98}
+  </style>
+  <rect width="1080" height="650" rx="20" fill="#f7faff"/>
+  <text x="40" y="55" class="h1">設備保養通知的宿主對話</text>
+  <text x="40" y="87" class="secondary">宿主可用原生問答元件，也可直接接受同樣的文字回覆。</text>
+  <path d="M57 137V563" stroke="#a8bbd5" stroke-width="2"/>
+  <g transform="translate(0 139)">
+    <circle cx="57" r="6" fill="#3567a6"/>
+    <text x="84" y="5" class="label">宿主 · 選擇題</text>
+    <text x="84" y="34" class="body">請選 Outlook 郵件工具。</text>
+    <text x="84" y="62" class="secondary">A. 本機 Outlook　 B. Outlook Email 外掛，草稿用 HTML，直寄用純文字</text>
+    <text x="84" y="91" class="reply">使用者　選 B，採用 Outlook Email 外掛。</text>
+  </g>
+  <g transform="translate(0 270)">
+    <circle cx="57" r="6" fill="#3567a6"/>
+    <text x="84" y="5" class="label">宿主 · 文字方塊</text>
+    <text x="84" y="34" class="body">請填寫設備清冊的位置。</text>
+    <text x="84" y="63" class="reply">使用者　資料夾裡的設備清冊.txt。</text>
+  </g>
+  <g transform="translate(0 374)">
+    <circle cx="57" r="6" fill="#3567a6"/>
+    <text x="84" y="5" class="label">宿主 · 是非題</text>
+    <text x="84" y="34" class="body">請核對流程與驗收案例。是否送交工作流定稿？</text>
+    <text x="84" y="63" class="reply">使用者　是，送交工作流定稿。</text>
+  </g>
+  <g transform="translate(0 476)">
+    <circle cx="57" r="6" fill="#3567a6"/>
+    <text x="84" y="5" class="label">宿主 · 定稿結果</text>
+    <text x="84" y="34" class="body">設備保養通知 1.0.0 已定稿，工具綁定和隔離驗證已完成。</text>
+    <text x="84" y="63" class="secondary">你可以在這裡要求執行、查看驗收細節或匯出分享。</text>
+    <text x="84" y="92" class="reply">使用者　執行設備保養通知 1.0.0。</text>
+  </g>
+</svg>

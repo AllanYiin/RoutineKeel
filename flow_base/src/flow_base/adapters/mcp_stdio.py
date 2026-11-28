@@ -15,6 +15,10 @@ from ..runtime import FlowError
 from ..studio import StudioBridge
 
 LOG = logging.getLogger(__name__)
+SUBMISSION_ERRORS = {
+    'payload_fields': '請依 host_contract 的定稿範例填寫欄位。question_id 和 scope_hash 須放在 answers。',
+    'decision': '定稿 decision 須為 approve 或 decline。',
+}
 
 
 def create_server(workspace: Path | str):
@@ -34,7 +38,13 @@ def create_server(workspace: Path | str):
             studio.close()
 
     server = MCPServer('RoutineKeel', version=__version__,
-                       instructions='Only installed workflows and paths inside this local workspace are available.',
+                       instructions=(
+                           'Use workflow_design to design, review, and finalize a workflow in this workspace. '
+                           'Call workflow_design with host_contract for the available questions and tool sources. '
+                           'Relay actual user replies through native questions or the same chat as text. '
+                           'Run a finalized workflow by workflow_id@version or use the installed workflow ID. '
+                           'Use authorized paths inside this local workspace.'
+                       ),
                        lifespan=lifespan)
 
     def result(call):
@@ -43,8 +53,9 @@ def create_server(workspace: Path | str):
                 return {'ok': True, 'result': call()}
         except FlowError as exc:
             explanation = explain_exception(exc)
+            message = SUBMISSION_ERRORS.get(exc.details.get('submission_error'), explanation['user_message'])
             return {'ok': False, 'error': {'code': exc.code,
-                    'message': explanation['user_message'],
+                    'message': message,
                     'error_id': getattr(exc, 'error_id', None)}}
         except (ValidationError, ValueError, TypeError) as exc:
             LOG.info('MCP input rejected: %s', type(exc).__name__)
@@ -79,6 +90,11 @@ def create_server(workspace: Path | str):
     def blueprint_completion(operation: str, work_id: str | None = None, payload: dict | None = None) -> dict:
         """Find work for an imported draft or continue tool choices and adapter qualification."""
         return result(lambda: service.blueprint_completion(operation, work_id, payload))
+
+    @server.tool()
+    def workflow_design(operation: str, work_id: str | None = None, payload: dict | None = None) -> dict:
+        """Guide a user from workflow design to a verified executable version. Start with host_contract."""
+        return result(lambda: service.workflow_design(operation, work_id, payload))
 
     @server.tool()
     def blueprint_task(session_id: str, operation: str = 'next', payload: dict | None = None) -> dict:

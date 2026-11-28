@@ -3,7 +3,6 @@
 import hashlib
 import io
 import json
-import os
 import re
 import shutil
 import subprocess
@@ -22,12 +21,13 @@ from ..package_updates import (
     ensure_no_pending,
     package_lock,
 )
-from ..runtime import FlowError, atomic_bytes, atomic_json, digest, read_json, sha256
+from ..runtime import FlowError, atomic_bytes, atomic_copy, atomic_json, digest, read_json, sha256
 from ..workspace import Manifest
-from .adapter import ADAPTER_SOURCE
+from .adapter import ADAPTER_SOURCE, workflow_module
 from .ir import POLICY_VERSION, check_with_studio, studio_ir
 from .recipe import compile_plan, local_operations
 from .source import inspect_blueprint, require
+from .trial_evidence import retain_trial_evidence, verify_trial_evidence
 from .wheel import write_wheel
 
 
@@ -152,10 +152,12 @@ def _write_draft(folder, raw, source):
     atomic_json(folder / "blueprint.json", source)
 
 
-def recover_embedded_draft(ws, raw, source_hash):
-    """Recover only the exact content-addressed blueprint from a verified installed plan."""
+def recover_embedded_draft(ws, raw, source_hash, *, graph_hash=None):
+    """Verify and save the exact content-addressed source received from a plan or Studio."""
     src = _draft_source(raw)
     require(src["source_hash"] == source_hash, "原 Run 的藍圖指紋已變更。")
+    if graph_hash is not None:
+        require("graph" in src and digest(src["graph"]) == graph_hash, "底座匯入結果與已確認流程不一致。")
     folder = draft_dir(ws, source_hash)
     with ws.runtime.lock("blueprint-draft:" + source_hash, timeout=10):
         if not (folder / "source.zip").is_file() or not (folder / "blueprint.json").is_file():
@@ -191,10 +193,7 @@ def read_member(ws, key, name, offset):
 def pack(directory, src, plan, raw, resolution, ir, registry):
     manifest = dict(src["manifest"])
     workflow_id = manifest["id"]
-    module = "rk_bp_" + workflow_id
-    if "-" in workflow_id:
-        # Workflow IDs start with a letter. Reserve the 0 prefix and escape both separators.
-        module = "rk_bp_0" + workflow_id.replace("_", "_u").replace("-", "_h")
+    module = workflow_module(workflow_id)
     version = plan["version"]
     wheel = directory / f"{module}-{version}-py3-none-any.whl"
     guide = (
@@ -261,7 +260,7 @@ def pack(directory, src, plan, raw, resolution, ir, registry):
 
 
 def verify(ws, key, resolution, cases, *, build_id=None, coverage=None, offline=False,
-           deferred_acceptance=None):
+           deferred_acceptance=None, plan_in_trial=False):
     folder = draft_dir(ws, key)
     raw = read_archive(folder / "source.zip")
     src, files = inspect_blueprint(raw)
@@ -359,6 +358,7 @@ def verify(ws, key, resolution, cases, *, build_id=None, coverage=None, offline=
             evidence = _exercise_candidate(
                 trial, task.name, dest, trial_catalog, cases, deferred_acceptance,
                 repeat=build_id is not None,
+                plan_in_trial=plan_in_trial and src.get("blueprint_schema_version") == 2,
             )
         record = {
             "status": "verified",
@@ -402,7 +402,13 @@ def verify(ws, key, resolution, cases, *, build_id=None, coverage=None, offline=
         ) from exc
 
 
-def _exercise_candidate(trial, workflow, dest, catalog, cases, deferred, *, repeat):
+def _copy_trial_artifact(source, target):
+    atomic_copy(Path(source), Path(target))
+    shutil.copystat(source, target)
+    return target
+
+
+def _exercise_candidate(trial, workflow, dest, catalog, cases, deferred, *, repeat, plan_in_trial=False):
     if deferred is None:
         atomic_json(trial / "cases.json", cases)
     args = [
@@ -411,6 +417,8 @@ def _exercise_candidate(trial, workflow, dest, catalog, cases, deferred, *, repe
     ]
     if deferred is not None:
         args.append("--verify-load")
+    elif plan_in_trial:
+        args.append("--plan-in-trial")
     env = worker_environment() | {"ROUTINEKEEL_HOST_CATALOG": str(catalog)}
     if sys.platform == "win32" and len(str(trial.parent)) < len(tempfile.gettempdir()):
         env.update(TEMP=str(trial.parent), TMP=str(trial.parent))
@@ -437,11 +445,17 @@ def _exercise_candidate(trial, workflow, dest, catalog, cases, deferred, *, repe
     if deferred is not None:
         evidence["deferred_acceptance"] = deferred
     else:
-        shutil.copytree(trial / "evidence", dest / "trials", dirs_exist_ok=repeat)
+        source = trial / "evidence"
+        archive = retain_trial_evidence(source, dest, repeat=repeat) if plan_in_trial else None
+        if archive is not None:
+            evidence["artifact_archive"] = archive
+        else:
+            copy = _copy_trial_artifact if plan_in_trial else shutil.copy2
+            shutil.copytree(source, dest / "trials", dirs_exist_ok=repeat, copy_function=copy)
     return evidence
 
 
-def checked_candidate(ws, dest, expected):
+def checked_candidate(ws, dest, expected, *, check_live=True, repair_evidence=False):
     record = read_json(dest / "verification.json")
     require(
         record.get("status") == "verified"
@@ -456,6 +470,8 @@ def checked_candidate(ws, dest, expected):
         record["archive_sha256"] == h and record["workflow_id"] == manifest.id,
         "候選包已變更",
     )
+    if evidence := record["evidence"].get("artifact_archive"):
+        verify_trial_evidence(dest, evidence, repair=repair_evidence)
     if record.get("completion_cases"):
         from ..evolution.comparison import case_content
 
@@ -470,8 +486,8 @@ def checked_candidate(ws, dest, expected):
         )
     with _temporary_check(ws.root, "rk-install-check-") as temp:
         package = Path(temp)
-        for name, body in files.items():
-            (package / name).write_bytes(body)
+        for name in ("flow.json", manifest.package):
+            (package / name).write_bytes(files[name])
         with zipfile.ZipFile(io.BytesIO(files[manifest.package])) as wheel:
             registry = json.loads(wheel.read(manifest.python_module + "/tool-signatures.json"))
         validation = check_with_studio(json.loads(files["workflow.ir.json"]), registry, package)
@@ -484,6 +500,9 @@ def checked_candidate(ws, dest, expected):
             "需要同一來源、試做與套件的 Builder 收據",
         )
     bindings = read_json(dest / "resolution.json")["bindings"]
+    require(digest(bindings) == record["bindings_hash"], "候選綁定證據已變更。")
+    if not check_live:
+        return record, manifest, files, modes, h, bindings
     if "blueprint_schema_version" in json.loads(files["workflow.ir.json"]):
         from ..graph.builder import verify_pattern_admission
         from ..graph.capabilities import resolve_graph
@@ -496,9 +515,7 @@ def checked_candidate(ws, dest, expected):
         check_degradation(ws, record["draft_id"], ir["provenance"].get("degraded_delivery"))
         live = resolve_graph(ir, ws.root, require_model_measurement=True)
         require(
-            live["status"] == "ready"
-            and live["bindings"] == bindings
-            and digest(bindings) == record["bindings_hash"],
+            live["status"] == "ready" and live["bindings"] == bindings,
             "Graph 能力綁定已變更",
         )
     else:
@@ -509,8 +526,7 @@ def checked_candidate(ws, dest, expected):
             "能力回執或權限已變更，請重新試做",
         )
         require(
-            digest(bindings) == record["bindings_hash"]
-            and not any(b["kind"] == "fixture" for b in bindings.values()),
+            not any(b["kind"] == "fixture" for b in bindings.values()),
             "正式安裝需要目標宿主的實際能力證據",
         )
         bindings = {
@@ -533,7 +549,7 @@ def install(ws, key, build, expected):
     reject_links(dest)
     with package_lock(ws):
         ensure_no_pending(ws)
-        record, manifest, files, modes, h, bindings = checked_candidate(ws,dest,expected)
+        record, manifest, files, modes, h, bindings = checked_candidate(ws, dest, expected, repair_evidence=True)
         tasks = ws.discover(read_only=True)
         current = tasks.get(manifest.id)
         binding_path = ws.runtime.home / "blueprint_bindings" / (record["plan_hash"] + ".json")

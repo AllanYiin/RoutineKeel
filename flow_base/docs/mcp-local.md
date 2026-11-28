@@ -1,6 +1,6 @@
 # 桌面宿主的 MCP 連線與本機佇列
 
-0.2.14 加入 `install_workflow` 與 `blueprint_task`。從訪談附件到工作區首次安裝、宿主／真人待辦及續跑請見 [首次安裝藍圖](blueprint-install.md)。佇列執行到第一個宿主待辦後，`get_workflow_result` 會帶回 `blueprint_session_id`。
+新增或改版工作流時，從開發候選的 `workflow_design` 查詢 `host_contract`，依同一工作完成設計、校閱與定稿。版本通過驗證後可指定 `workflow_id@version` 執行。既有藍圖仍可使用 `install_workflow` 與 `blueprint_task`。佇列執行到第一個宿主待辦後，`get_workflow_result` 會帶回 `blueprint_session_id`。 [定稿與分享](user-guide.md) · [舊版藍圖安裝](blueprint-install.md)
 
 RoutineKeel 的 MCP 入口只處理短時間的提交、查詢和取消。任務先寫入 SQLite，立即回 `execution_id`；**另外啟動**的本機 `queue-worker` 逐件領取，正式執行時才建立 `run_id`。關閉 Codex、重啟 MCP 或換對話，都可用相同 `execution_id` 查狀態與結果。若 Worker 未啟動，任務會保持 `queued`；提交成功並不代表流程已開始。
 

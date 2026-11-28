@@ -14,7 +14,7 @@ from flow_base.contracts import AssetFile, Resource
 from flow_base.core.run_context import RunContext, activate
 from flow_base.diagnostics import record_exception
 from flow_base.engine import run_demo, run_workflow
-from flow_base.observability.events import EventRecorder
+from flow_base.observability.events import _EVENT_LOCK_TIMEOUT, EventRecorder
 from flow_base.observability.trace import span
 from flow_base.presentation import Reporter, append_console
 from flow_base.resources import ensure_resource
@@ -78,6 +78,21 @@ def test_failed_preoperation_event_prevents_operation(tmp_path, monkeypatch):
     assert error.value.code == 'EVENT_PERSIST_FAILED'
 
 
+def test_event_lock_timeout_preserves_specific_error(tmp_path, monkeypatch):
+    from filelock import Timeout
+    from flow_base.observability import events
+
+    def unavailable(path, **_kwargs):
+        raise Timeout(str(path))
+
+    recorder = EventRecorder(None, 'run_test', tmp_path / 'logs')
+    monkeypatch.setattr(events, 'FileLock', unavailable)
+    with pytest.raises(FlowError) as error:
+        recorder.record('delivery.staged')
+    assert error.value.code == 'EVENT_LOCK_TIMEOUT'
+    assert not (recorder.logdir / 'flight.jsonl').exists()
+
+
 def test_rotation_marks_truncation_and_bounds_files(tmp_path):
     recorder = EventRecorder(None, 'run_test', tmp_path / 'logs', max_bytes=1024, max_segments=2)
     first = recorder.record('step.started', attributes={'step_id': 'first'})
@@ -136,11 +151,25 @@ def test_two_process_writers_share_single_lock(tmp_path):
     root = Path(__file__).resolve().parents[1]
     env = os.environ.copy()
     env['PYTHONPATH'] = str(root / 'flow_base/src')
-    children = [subprocess.Popen([sys.executable, '-c', code, str(runtime.home), str(tmp_path / 'logs')],
-                                 env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE) for _ in range(2)]
-    errors = [child.communicate(timeout=20)[1].decode('utf-8', 'replace') for child in children]
+    children = []
+    try:
+        for _ in range(2):
+            children.append(subprocess.Popen(
+                [sys.executable, '-c', code, str(runtime.home), str(tmp_path / 'logs')],
+                env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+            ))
+        # Allow the lock's deadline plus time for both writers to flush their events.
+        errors = [child.communicate(timeout=2 * _EVENT_LOCK_TIMEOUT)[1].decode('utf-8', 'replace')
+                  for child in children]
+    finally:
+        for child in children:
+            if child.poll() is None:
+                child.kill()
+            child.wait(timeout=_EVENT_LOCK_TIMEOUT)
+            child.stderr.close()
     assert [child.returncode for child in children] == [0, 0], errors
-    assert len(EventRecorder(runtime, 'run_test', tmp_path / 'logs').read(limit=100)['events']) == 50
+    events = EventRecorder(runtime, 'run_test', tmp_path / 'logs').read(limit=100)['events']
+    assert len(events) == len({event['event_id'] for event in events}) == 50
 
 
 def test_workflow_records_before_after_and_delivery(tmp_path):
