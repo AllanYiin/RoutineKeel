@@ -130,7 +130,7 @@ def test_design_submission_delivers_runnable_version(tmp_path, workflow_design_r
     assert accepted["work_id"] == work_id
     assert accepted["status"] == "finalizing"
     finished = _wait(WorkflowService(tmp_path), work_id)
-    assert finished["status"] == "finalized", finished
+    assert finished["status"] == "finalized", finished["finalization"]
     assert finished["finalized"]["reference"] == "graph_copy@1.0.0"
     version_task = service.workspace.task(finished["finalized"]["reference"], read_only=True)
     assert {file.name for file in version_task.package_folder.iterdir()} == {version_task.manifest.package}

@@ -34,6 +34,25 @@ def test_candidate_checks_use_shorter_windows_workspace_staging(tmp_path, monkey
     assert not path.exists()
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX system temporary directory alias")
+def test_candidate_checks_use_canonical_system_temp_directory(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    from flow_base.blueprints import installer
+    from flow_base.outputs import reject_links
+
+    canonical = tmp_path / "system-temp"
+    canonical.mkdir()
+    alias = tmp_path / "temp-alias"
+    alias.symlink_to(canonical, target_is_directory=True)
+    monkeypatch.setattr(installer.tempfile, "gettempdir", lambda: str(alias))
+    with installer._temporary_check(tmp_path, "rk-trial-") as temporary:
+        path = Path(temporary)
+        assert path.parent == canonical
+        reject_links(path)
+    assert not path.exists()
+
+
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows-only short-staging fallback")
 def test_silent_windows_uv_failure_retries_in_short_staging(tmp_path, monkeypatch):
     from types import SimpleNamespace

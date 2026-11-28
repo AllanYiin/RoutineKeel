@@ -205,7 +205,12 @@ def test_distributions_never_bundle_environment_or_models():
         version = tomllib.loads((project/'pyproject.toml').read_text())['project']['version']
         with zipfile.ZipFile(RELEASE/f'{archive_name}-{version}.zip') as z:
             folder = 'flow_base' if name == 'flow_base' else 'workflows/FLOW_' + folder
-            assert all(n.startswith(folder + '/') or n in {'workflows/', 'blueprints/'} for n in z.namelist())
+            allowed = set()
+            if name == 'flow_base':
+                guide = 'blueprints/binding-guides/course-video-subtitles.json'
+                allowed = {'workflows/', 'blueprints/', guide}
+                assert z.read(guide) == (ROOT / guide).read_bytes()
+            assert all(n.startswith(folder + '/') or n in allowed for n in z.namelist())
             assert not any('.venv' in n.split('/') or n.endswith('model.bin') for n in z.namelist())
             assert z.testzip() is None
             assert z.getinfo(folder+'/run_app.sh').external_attr >> 16 & 0o111

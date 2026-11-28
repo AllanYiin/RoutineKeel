@@ -48,7 +48,8 @@ def _temporary_check(workspace, prefix):
     if sys.platform == "win32" and len(str(workspace)) < len(tempfile.gettempdir()):
         reject_links(workspace)
         return tempfile.TemporaryDirectory(prefix=".rk-", dir=workspace)
-    return tempfile.TemporaryDirectory(prefix=prefix)
+    # macOS can return TMPDIR under /var, a system alias for /private/var.
+    return tempfile.TemporaryDirectory(prefix=prefix, dir=Path(tempfile.gettempdir()).resolve(strict=True))
 
 
 def admission(ir, package_hash, validation, evidence):

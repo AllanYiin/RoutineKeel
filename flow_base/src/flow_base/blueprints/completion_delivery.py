@@ -7,6 +7,7 @@ import subprocess
 import sys
 import uuid
 from datetime import UTC, datetime
+from subprocess import Popen
 
 from ..evolution.comparison import case_content
 from ..execution.process import worker_environment
@@ -118,7 +119,7 @@ def queue_trial(service, state, record):
     )
     try:
         with log.open("ab") as output:
-            process = subprocess.Popen(
+            process = Popen(
                 [
                     sys.executable,
                     "-I",

@@ -1051,7 +1051,7 @@ def test_dead_trial_worker_can_resume_same_reserved_attempt(tmp_path, monkeypatc
     service, key = draft(tmp_path, data_graph())
     with monkeypatch.context() as fault:
         fault.setattr(
-            "flow_base.blueprints.completion_delivery.subprocess.Popen",
+            "flow_base.blueprints.completion_delivery.Popen",
             lambda *args, **kwargs: SimpleNamespace(pid=2**30),
         )
         first = service.blueprint_completion(
@@ -1077,7 +1077,7 @@ def test_repeated_worker_loss_becomes_a_resumable_gap(tmp_path, monkeypatch):
 
     service, key = draft(tmp_path, data_graph())
     monkeypatch.setattr(
-        "flow_base.blueprints.completion_delivery.subprocess.Popen",
+        "flow_base.blueprints.completion_delivery.Popen",
         lambda *args, **kwargs: SimpleNamespace(pid=2**30),
     )
     state = service.blueprint_completion(
@@ -1131,7 +1131,8 @@ def test_confirmed_case_accepts_the_requested_file_and_trials(tmp_path):
     assert (tmp_path / "fixtures" / "required.txt").read_text(
         encoding="utf-8"
     ) == "fixture content"
-    assert wait_completion(service, queued)["status"] == "verified"
+    completed = wait_completion(service, queued)
+    assert completed["status"] == "verified", completed.get("trial")
 
 
 def test_declining_a_host_adapter_keeps_independent_case_work(request):
