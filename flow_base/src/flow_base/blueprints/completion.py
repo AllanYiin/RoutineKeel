@@ -395,8 +395,8 @@ def _prepare(service, state, checkpoint, *, retry=False):
 
 
 def _qualify(service, state, checkpoint, *, retry=False):
-    from .binding_operations import BindingOperations
     from ..graph.qualification import complete_bindings
+    from .binding_operations import BindingOperations
 
     if state["status"] in RUNNING or state["draft_id"] is None:
         return state

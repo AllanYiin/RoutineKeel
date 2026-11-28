@@ -174,7 +174,7 @@ class ToolRoundJournal:
                     if outcome == "succeeded":
                         self.asset_refs.update(refs(outputs))
                     entry.update(outcome=outcome, outputs=outputs, outputs_hash=digest(outputs))
-                except Exception as error:
+                except Exception as error:  # noqa: BLE001 - Persist each tool outcome independently.
                     code = getattr(error, "code", type(error).__name__)
                     entry.update(outcome="unknown" if code == "TOOL_RESULT_UNKNOWN" else "failed", error=code)
                 self._save()

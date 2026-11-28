@@ -126,10 +126,11 @@ def main():
     nodes = {node["id"]: node for node in revised["nodes"]}
     sys.dont_write_bytecode = True
     sys.path[:0] = [str(args.adapters / "delivery"), str(args.adapters)]
-    from equipment_delivery import prepare_run_results, write_notification_log
-    import equipment_outlook
-    from rk_equipment_adapters import equipment_fixtures, equipment_maintenance
     from types import SimpleNamespace
+
+    import equipment_outlook
+    from equipment_delivery import prepare_run_results, write_notification_log
+    from rk_equipment_adapters import equipment_fixtures, equipment_maintenance
 
     delivery = SimpleNamespace(prepare_run_results=prepare_run_results, write_notification_log=write_notification_log)
     with tempfile.TemporaryDirectory(prefix="rk-equip-", dir=args.output.parent, ignore_cleanup_errors=True) as scratch:

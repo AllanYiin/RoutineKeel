@@ -4,11 +4,9 @@ import subprocess
 import sys
 
 import pytest
-
 from flow_base.adapters.host_dispatch import dispatch_mcp
 from flow_base.core.service import WorkflowService
 from test_graph_builder import data_graph, import_graph
-
 
 SERVER = '''
 import json, sys
@@ -111,7 +109,7 @@ def test_configured_mcp_dispatch_and_reconcile(tmp_path, monkeypatch, advertised
     if entry == "cli":
         process = subprocess.run(
             [sys.executable, "-m", "flow_base", "--workspace", str(root), "host-dispatch", session_id, task_id],
-            text=True, encoding="utf-8", capture_output=True, timeout=45,
+            text=True, encoding="utf-8", capture_output=True, timeout=45, check=False,
         )
         assert process.returncode == 0, process.stdout + process.stderr
         result = json.loads(process.stdout)["result"]

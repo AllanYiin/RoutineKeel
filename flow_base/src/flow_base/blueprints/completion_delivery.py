@@ -290,30 +290,32 @@ def install_workflow_design(service, store, design):
     """Continue only the installation of the already verified design candidate."""
     work_id = design["completion_id"]
     runtime = service.workspace.runtime
-    with runtime.lock("blueprint-binding-drive:" + work_id, timeout=10):
-        with runtime.lock("blueprint-completion:" + work_id, timeout=10):
-            state = store.read(work_id)
-            candidate = state.get("candidate", {})
-            verified = design.get("finalized", candidate)
-            if ((state.get("origin") or {}).get("workflow_design_id") != design["work_id"]
-                    or state.get("draft_id") != design["source_id"]
-                    or candidate.get("status") != "verified"
-                    or any(candidate.get(key) != verified[key] for key in ("build_id", "install_hash", "archive_sha256"))):
-                raise FlowError("REVISION_CONFLICT", "安裝候選已變更，請重新讀取工作流版本。")
-            if state["status"] in {"installed", "needs_update"}:
-                return state
-            approval = design.get("installation_approval")
-            if state["intent"] != "install" and approval is None:
-                raise FlowError("INVALID_CONFIGURATION", "請先確認此版本的安裝。")
-            if state["status"] not in {"verified", "install_blocked", "installing"} and not (
-                state["status"] == "needs_input" and state.get("trial", {}).get("phase") == "install"
-            ):
-                raise FlowError("REVISION_CONFLICT", "目前的候選無法接續安裝。")
-            state = _record(store, state, intent="install", status="installing", gaps=[],
-                            trial={**state["trial"], "outcome": "verified"},
-                            installation={"status": "installing", "build_id": candidate["build_id"]})
-            _install(service, store, state, candidate)
-            return store.read(work_id)
+    with (
+        runtime.lock("blueprint-binding-drive:" + work_id, timeout=10),
+        runtime.lock("blueprint-completion:" + work_id, timeout=10),
+    ):
+        state = store.read(work_id)
+        candidate = state.get("candidate", {})
+        verified = design.get("finalized", candidate)
+        if ((state.get("origin") or {}).get("workflow_design_id") != design["work_id"]
+                or state.get("draft_id") != design["source_id"]
+                or candidate.get("status") != "verified"
+                or any(candidate.get(key) != verified[key] for key in ("build_id", "install_hash", "archive_sha256"))):
+            raise FlowError("REVISION_CONFLICT", "安裝候選已變更，請重新讀取工作流版本。")
+        if state["status"] in {"installed", "needs_update"}:
+            return state
+        approval = design.get("installation_approval")
+        if state["intent"] != "install" and approval is None:
+            raise FlowError("INVALID_CONFIGURATION", "請先確認此版本的安裝。")
+        if state["status"] not in {"verified", "install_blocked", "installing"} and not (
+            state["status"] == "needs_input" and state.get("trial", {}).get("phase") == "install"
+        ):
+            raise FlowError("REVISION_CONFLICT", "目前的候選無法接續安裝。")
+        state = _record(store, state, intent="install", status="installing", gaps=[],
+                        trial={**state["trial"], "outcome": "verified"},
+                        installation={"status": "installing", "build_id": candidate["build_id"]})
+        _install(service, store, state, candidate)
+        return store.read(work_id)
 
 
 def _fail(service, store, state, exc, **details):

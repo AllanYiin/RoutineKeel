@@ -20,7 +20,6 @@ from filelock import FileLock, Timeout
 
 from . import __version__
 
-
 _DISPOSABLE_TRIAL_ROOT = ContextVar("disposable_trial_root", default=None)
 
 

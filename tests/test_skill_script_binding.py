@@ -10,7 +10,7 @@ from test_capability_resolver import observed_inventory  # noqa: F401
 from test_toolchain_completion import report_graph
 
 
-def test_approved_complete_skill_zip_executes_the_pinned_member(observed_inventory):
+def test_approved_complete_skill_zip_executes_the_pinned_member(observed_inventory):  # noqa: F811
     workspace = observed_inventory()
     bundle = workspace.parent / "host" / "text-skill.zip"
     with zipfile.ZipFile(bundle, "w") as archive:

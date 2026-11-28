@@ -7,9 +7,9 @@ import uuid
 from contextlib import contextmanager
 from tempfile import TemporaryDirectory
 
-from routinekeel_contracts.domain_assets import canonical_json, content_hash
 from jsonschema import Draft202012Validator, FormatChecker
 from referencing import Registry
+from routinekeel_contracts.domain_assets import canonical_json, content_hash
 
 from ..runtime import FlowError, atomic_json
 from .qualification import LOCAL_PREREQUISITE_ERRORS, execute_local

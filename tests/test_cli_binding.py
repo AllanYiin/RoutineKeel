@@ -58,7 +58,7 @@ def test_ffprobe_recipe_prepares_a_pinned_binary_and_reads_named_json_output(tmp
         prepare_recipe(runtime, load_recipe(changed), workspace)
 
 
-def test_ffprobe_cli_runs_through_completion_qualification_install_and_runtime(observed_inventory):
+def test_ffprobe_cli_runs_through_completion_qualification_install_and_runtime(observed_inventory):  # noqa: F811
     recipe = _ffprobe_recipe()
     media = {"type": "file", "format": "wav", "required": True}
     rate = {"type": "string", "required": True}

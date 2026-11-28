@@ -6,8 +6,8 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from flow_base.graph import builder, preparation
 from flow_base.blueprints.source import inspect_blueprint
+from flow_base.graph import builder, preparation
 from flow_base.graph.preparation import WheelPreparation, preparation_id, prepare_wheels
 from flow_base.runtime import FlowError, Runtime, atomic_json, read_json
 from flow_base.studio import _studio_command, design_preflight

@@ -8,11 +8,9 @@ from threading import Thread
 from urllib.request import urlopen
 
 import pytest
-
 from flow_base.adapters.host_dispatch import dispatch_host
 from flow_base.graph.external import read_observation
 from test_graph_builder import data_graph, import_graph
-
 
 MODEL = "gemma4:e2b"
 DIGEST = "1" * 64
@@ -370,7 +368,7 @@ def test_cli_streams_from_real_local_ollama(tmp_path, desktop_test_catalog, monk
     task = view["pending"]
     process = subprocess.run([sys.executable, "-m", "flow_base", "--workspace", str(root),
                               "host-dispatch", view["session_id"], task["id"], "--stream"],
-                             encoding="utf-8", capture_output=True, timeout=145)
+                             encoding="utf-8", capture_output=True, timeout=145, check=False)
     assert process.returncode == 0, process.stdout + process.stderr
     final = json.loads(process.stdout)["result"]
     events = [json.loads(line) for line in process.stderr.splitlines() if line.startswith('{"type": "delta"')]
@@ -402,7 +400,7 @@ def test_cli_roundtrip_from_real_local_ollama(tmp_path, desktop_test_catalog, mo
     task = view["pending"]
     process = subprocess.run([sys.executable, "-m", "flow_base", "--workspace", str(root),
                               "host-dispatch", view["session_id"], task["id"], "--stream"],
-                             encoding="utf-8", capture_output=True, timeout=200)
+                             encoding="utf-8", capture_output=True, timeout=200, check=False)
     assert process.returncode == 0, process.stdout + process.stderr
     final = json.loads(process.stdout)["result"]
     assert final.get("outputs") == {"result": RESULT.upper()}, (final.get("status"), process.stderr)

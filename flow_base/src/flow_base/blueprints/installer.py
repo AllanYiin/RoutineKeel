@@ -21,7 +21,15 @@ from ..package_updates import (
     ensure_no_pending,
     package_lock,
 )
-from ..runtime import FlowError, atomic_bytes, atomic_copy, atomic_json, digest, read_json, sha256
+from ..runtime import (
+    FlowError,
+    atomic_bytes,
+    atomic_copy,
+    atomic_json,
+    digest,
+    read_json,
+    sha256,
+)
 from ..workspace import Manifest
 from .adapter import ADAPTER_SOURCE, workflow_module
 from .ir import POLICY_VERSION, check_with_studio, studio_ir
@@ -166,7 +174,11 @@ def recover_embedded_draft(ws, raw, source_hash, *, graph_hash=None):
 
 
 def read_member(ws, key, name, offset):
-    from routinekeel_contracts.skill_files import SKILL_BUNDLE, check_skill_bundle, is_skill_text
+    from routinekeel_contracts.skill_files import (
+        SKILL_BUNDLE,
+        check_skill_bundle,
+        is_skill_text,
+    )
 
     folder = draft_dir(ws, key)
     raw = read_archive(folder / "source.zip")

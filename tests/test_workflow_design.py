@@ -7,7 +7,6 @@ from concurrent.futures import ThreadPoolExecutor
 from time import monotonic, sleep
 
 import pytest
-
 from flow_base.core.service import WorkflowService
 from flow_base.runtime import FlowError
 from test_graph_builder import data_graph
@@ -628,7 +627,11 @@ def test_two_hosts_cannot_write_the_same_design_revision(tmp_path, workflow_desi
 
 
 def test_version_reservation_cannot_be_released_by_another_work(tmp_path):
-    from flow_base.blueprints.finalized_versions import get_version, release_reservation, reserve
+    from flow_base.blueprints.finalized_versions import (
+        get_version,
+        release_reservation,
+        reserve,
+    )
 
     workspace = WorkflowService(tmp_path).workspace
     reference = "graph_copy@1.0.0"
