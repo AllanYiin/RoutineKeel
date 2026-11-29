@@ -265,13 +265,16 @@ def studio_request(workspace, operation, params):
             result = response["result"]
             if operation in {
                 "prepare_blueprint", "finalize_workflow_design",
-                "prepare_workflow_draft", "prepare_workflow_submission",
+                "prepare_workflow_submission",
             }:
                 design_preflight(result, workspace)
-            if operation in {"get", "status"} and result.get("design_progress", {}).get(
-                "stage"
-            ) in {"draft_review_required", "decisions_required", "final_review_required", "workflow_review_required"}:
-                design_preflight(result["blueprint_proposal"], workspace)
+            if operation in {"get", "status"}:
+                stage = result.get("design_progress", {}).get("stage")
+                proposal = result.get("blueprint_proposal") or {}
+                if stage in {"final_review_required", "workflow_review_required"} or (
+                    stage in {"draft_review_required", "decisions_required"} and not proposal.get("workflow_submission")
+                ):
+                    design_preflight(proposal, workspace)
             return result
     except subprocess.TimeoutExpired as exc:
         raise FlowError(

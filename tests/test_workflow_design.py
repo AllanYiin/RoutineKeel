@@ -122,6 +122,13 @@ def _shown(proposal):
     return {key: section["sha256"] for key, section in proposal["review_sections"].items()}
 
 
+def _confirm_draft(service, state):
+    proposal = state["proposal"]
+    return _change(service, state, "confirm_draft", f"confirm-draft-{state['revision']}",
+                   proposal_id=proposal["proposal_id"], shown_diagram_sha256=proposal["draft_diagram_sha256"],
+                   shown_sections=_shown(proposal), user_text="確認這一版流程")
+
+
 def _draft(service, workflow_design_review, intent, *, graph=None, failing_case=False):
     state = service.workflow_design("start", payload={
         "name": "本機流程", "task": "保留原文與大寫", "intent": intent, "request_id": "new-work",
@@ -143,6 +150,7 @@ def _draft(service, workflow_design_review, intent, *, graph=None, failing_case=
         "expected_revision": state["revision"], "request_id": "prepare",
     })
     assert "初稿可進入定稿" not in state["proposal"]["display_text"]
+    state = _confirm_draft(service, state)
     return service.workflow_design("review", state["work_id"], {
         "review": workflow_design_review(state["proposal"]),
         "expected_revision": state["revision"], "request_id": "review",
@@ -159,6 +167,7 @@ def _approval(state):
         "decision": "approve", "user_text": "是，送交工作流定稿",
         "shown_sections": _shown(proposal), "proposal_id": proposal["proposal_id"],
         "review_hash": proposal["review_hash"], "request_id": "confirm",
+        "shown_diagram_sha256": proposal["final_diagram_sha256"],
         "expected_revision": state["revision"],
         "answers": answers,
     }
@@ -185,6 +194,69 @@ def _change(service, state, operation, request_id=None, **payload):
     })
 
 
+def test_draft_mermaid_gates_tool_lookup_and_reopens_after_process_change(tmp_path, monkeypatch):
+    from flow_base.graph import builder, capabilities
+
+    service = WorkflowService(tmp_path)
+    observed = []
+    preflights = []
+    original_preflight = builder.preflight_graph
+
+    def track_preflight(*args, **kwargs):
+        preflights.append(True)
+        return original_preflight(*args, **kwargs)
+
+    def observe(_workspace):
+        observed.append(True)
+        return {}, {"status": "test"}
+
+    monkeypatch.setattr(builder, "preflight_graph", track_preflight)
+    monkeypatch.setattr(capabilities, "capability_observation", observe)
+    assert "configured_tools" not in service.workflow_design("host_contract")
+    start = service.workflow_design("start", payload={
+        "name": "文字流程", "task": "產生兩種文字", "presentation": "conversation", "request_id": "start",
+    })
+    graph = data_graph()
+    draft = _change(service, start, "prepare", graph=graph, design={"rules": "保留原文"})
+    proposal = draft["proposal"]
+    assert draft["design_stage"] == "draft_review_required"
+    assert proposal["mermaid_markdown"].startswith("```mermaid\nflowchart")
+    assert set(proposal["review_sections"]) == {"scope", "process", "acceptance"}
+    assert "build_preflight" not in proposal and not preflights and not observed
+    with pytest.raises(FlowError, match="Mermaid"):
+        service.workflow_design("plan_tools", draft["work_id"])
+    with pytest.raises(FlowError, match="Mermaid"):
+        _change(service, draft, "review", review={})
+    with pytest.raises(FlowError, match="明確同意"):
+        _change(service, draft, "confirm_draft", proposal_id=proposal["proposal_id"],
+                shown_diagram_sha256=proposal["draft_diagram_sha256"], shown_sections=_shown(proposal),
+                user_text="請再加一個步驟")
+    approved = _confirm_draft(service, draft)
+    assert not preflights and not observed
+
+    tool_plan = service.workflow_design("plan_tools", draft["work_id"], {"revision": approved["revision"]})
+    assert tool_plan["work_id"] == draft["work_id"] and preflights and observed
+    assert "copy" in tool_plan["build_preflight"]["tools"]["available_bindings"]
+
+    prep = copy.deepcopy(graph["nodes"][1])
+    prep["id"] = "prepare_text"
+    graph["nodes"][1]["inputs"]["source"]["source"] = "artifact://prepare_text/result"
+    graph["nodes"].append(prep)
+    graph["workflow"]["revision"] += 1
+    revised = _change(service, approved, "prepare", "revise-flow", graph=graph, design={"rules": "保留原文"})
+    assert revised["work_id"] == draft["work_id"] and revised["design_stage"] == "draft_review_required"
+    assert revised["draft_confirmation"] is None and "prepare_text" in revised["proposal"]["mermaid_markdown"]
+    assert revised["proposal"]["draft_diagram_sha256"] != proposal["draft_diagram_sha256"]
+    with pytest.raises(FlowError, match="校閱範圍已更新"):
+        _change(service, revised, "confirm_draft", proposal_id=proposal["proposal_id"],
+                shown_diagram_sha256=proposal["draft_diagram_sha256"], shown_sections=_shown(proposal),
+                user_text="確認舊版流程")
+    with pytest.raises(FlowError, match="Mermaid"):
+        service.workflow_design("plan_tools", revised["work_id"])
+    current = _confirm_draft(service, revised)
+    assert service.workflow_design("plan_tools", current["work_id"])["revision"] == current["revision"]
+
+
 def test_design_review_section_can_be_read_from_the_original_revision(tmp_path, workflow_design_review):
     service = WorkflowService(tmp_path)
     reviewed = _draft(service, workflow_design_review, "build")
@@ -193,6 +265,7 @@ def test_design_review_section_can_be_read_from_the_original_revision(tmp_path, 
     graph = data_graph()
     graph["quality_contract"]["success_criteria"] = ["保留原文及產生大寫"]
     draft = _change(service, reviewed, "prepare", "revised-draft", graph=graph, design={"rules": "保留原文"})
+    assert draft["draft_confirmation"] == reviewed["draft_confirmation"]
     review = workflow_design_review(draft["proposal"], workspace=tmp_path)
     review["policy"]["scope"] = "僅院外的例外情境需要另取核准。"
     latest = _change(service, draft, "review", "scope-revision", review=review)
@@ -408,7 +481,10 @@ def test_host_contract_example_and_paginated_review_use_the_same_scope(tmp_path)
     })
     draft = service.workflow_design("prepare", start["work_id"], draft_input)
     assert "graph" not in draft["proposal"] and len(json.dumps(draft).encode()) < 16000
+    initial_diagram_sha256 = draft["proposal"]["draft_diagram_sha256"]
+    draft = _confirm_draft(service, draft)
     review = contract["review_fields"]
+    review["glossary"] = {"原文": "輸入的文字"}
     review["variables"] = {
         key: {"kind": value["suggested_kind"]}
         for key, value in draft["proposal"]["draft_design"]["variables"].items()
@@ -416,10 +492,15 @@ def test_host_contract_example_and_paginated_review_use_the_same_scope(tmp_path)
     reviewed = service.workflow_design("review", start["work_id"], {
         "expected_revision": draft["revision"], "request_id": "test-contract-review", "review": review,
     })
+    diagram = reviewed["proposal"]["mermaid_markdown"]
+    for label in ("檢核輸入", "檢核輸出", "整理交付結果", "檢核未通過"):
+        assert label in diagram
     for name, section in reviewed["proposal"]["review_sections"].items():
         page = service.workflow_design("review_section", start["work_id"], {"section": name})
         assert page["sha256"] == section["sha256"]
         assert page["text"] and page["revision"] == reviewed["revision"]
+        if name == "implementation":
+            assert "輸入的文字" in page["text"] and "工具配置及權限" in page["text"]
 
     submission = contract["submit_for_finalization_example"]
     submission["work_id"] = start["work_id"]
@@ -428,6 +509,7 @@ def test_host_contract_example_and_paginated_review_use_the_same_scope(tmp_path)
     payload.update(
         expected_revision=reviewed["revision"], proposal_id=reviewed["proposal"]["proposal_id"],
         review_hash=reviewed["proposal"]["review_hash"], shown_sections=_shown(reviewed["proposal"]),
+        shown_diagram_sha256=reviewed["proposal"]["final_diagram_sha256"],
         decision="decline", user_text="否",
     )
     payload["answers"][0].update(question_id=question["question_id"], scope_hash=question["scope_hash"],
@@ -443,6 +525,11 @@ def test_host_contract_example_and_paginated_review_use_the_same_scope(tmp_path)
                 status = await call(client, "workflow_design", operation="status", work_id=start["work_id"])
                 assert status["result"]["revision"] == reviewed["revision"]
                 assert status["result"]["answers"] == {}
+            wrong_diagram = await call(client, "workflow_design", **{
+                **submission, "payload": {**payload, "shown_diagram_sha256": initial_diagram_sha256},
+            })
+            assert wrong_diagram["error"]["code"] == "REVISION_CONFLICT"
+            assert "Mermaid" in wrong_diagram["error"]["message"]
             result = await call(client, "workflow_design", **submission)
             assert result["ok"], result
             assert result["result"]["status"] == "drafting"
@@ -657,6 +744,7 @@ def test_revision_after_trial_failure_reuses_the_design_job(tmp_path, workflow_d
     graph["quality_contract"]["success_criteria"] = ["保留原文及產生大寫"]
     draft = _change(service, blocked, "revise", graph=graph, design={"rules": "保留原文"})
     assert "quality_contract" in draft["revision_changes"]
+    draft = _confirm_draft(service, draft)
     review = _change(service, draft, "review", "review-v2", review=workflow_design_review(draft["proposal"]))
     ready = service.workflow_design("submit_for_finalization", state["work_id"], {
         **_approval(review), "request_id": "confirm-v2",
@@ -768,6 +856,7 @@ def test_installed_version_revision_compares_adopts_and_rolls_back(tmp_path, wor
     graph = copy.deepcopy(start["base_version"]["graph"])
     graph["workflow"].update(version="1.1.0", revision=2)
     draft = _change(service, start, "prepare", graph=graph, design={"rules": "保留原文"})
+    draft = _confirm_draft(service, draft)
     review = _change(service, draft, "review", review=workflow_design_review(draft["proposal"]))
     submitted = service.workflow_design("submit_for_finalization", review["work_id"], _approval(review))
     candidate = _wait(service, submitted["work_id"])

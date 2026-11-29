@@ -410,6 +410,8 @@ def review_sections(proposal):
             },
         ),
     }
+    if not final and proposal.get("workflow_submission"):
+        groups.pop("implementation")
     stage = "final" if final else "draft"
     return {
         key: {
@@ -445,7 +447,7 @@ def review_text(proposal):
     for section in proposal["review_sections"].values():
         lines += ["### " + section["title"], section["display_text"]]
     if proposal.get("workflow_submission") and final is None:
-        lines.append("有需要調整的項目可直接回覆。整合工具取捨與驗收條件後，會提供本版流程供確認。")
+        lines.append("有需要調整的流程可直接回覆。確認這版流程後，宿主才查找、選擇及試測工具。")
     else:
         lines.append(
             "請逐組校閱以上所有預填內容。想調整時，直接說明要刪減、修改或稍後決定的項目。"

@@ -8,7 +8,7 @@
 
 ## 共用工具情境
 
-- 新建、續作或改版時，從 `workflow-design` 或 MCP `workflow_design` 開始。保留底座回傳的 `work_id`，依 `questions` 保存選擇題、是非題或文字回覆。全版流程校閱後送交一次定稿，由底座沿原工作完成綁定、建置及驗證。定稿後可指定版本執行，並按使用者要求安裝或分享。
+- 新建、續作或改版時，從 `workflow-design` 或 MCP `workflow_design` 開始。保留原 `work_id`，依 `../workflow_studio/docs/host-conversation.md` 在對話展示首次及修訂版的 Mermaid 流程圖。收下初稿確認後才查找及試測工具。定稿另展示完整設計和定稿 Mermaid，並保存當版送交確認。底座沿原工作完成綁定、建置及驗證。
 - 要求將藍圖轉成可試做或可安裝的工作流時，使用 `blueprint-completion` 或 MCP `blueprint_completion`（安裝用 `intent=install`）。初檢是補強入口。保存原 `work_id`，持續準備相符的工具及候選驗證。安裝核對同一套件的必要驗證與驗收策略收據。
 - 先處理 `binding_plan.automatic_work`，盤點本機環境及已配置模型，讀該步驟引用的技能及腳本。宿主負責接線、編寫具名輸出映射和案例。需要外部資料或元件時先核對原廠來源。清冊斷線或尚未有 Adapter 時，仍先產生可比較的本機／技能／研究方案，走 `propose_bindings` 保存研究。
 - 用 `binding_plan.tool_selection` 一次展示所有真正待選的工具及建議預設，說明可用性、資料去向與實際取捨。支援勾選或同一則文字答覆，以 `select_bindings` 交回。底座與宿主依已選方案重用或編寫 Adapter、準備具名資料映射與案例、執行資格驗證，並沿原 `work_id` 續作。Adapter、清冊、接線及測試素材由底座與宿主處理。

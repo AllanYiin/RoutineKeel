@@ -46,7 +46,7 @@ sh "$workspace/flow_base/start.sh" run --task "$task_name" --input "$input_file"
 
 ## 在對話定稿工作流
 
-以 `workflow-design host_contract` 或 MCP `workflow_design` 的 `host_contract` 取得當前操作契約。保留原 `work_id`，展示流程、工具取捨和驗收例子，使用宿主問答或純文字收取實際答案。一次確認送交後由底座完成綁定、建置及隔離驗證。定稿後可指定 `workflow_id@version` 執行。原請求包含安裝時，底座接續並保存安裝收據。匯出分享時先展示 ZIP 的內容和存放位置，取得確認後再匯出。詳細操作見 `user-guide.md`。
+以 `workflow-design host_contract` 或 MCP `workflow_design` 的 `host_contract` 取得當前操作契約。保留原 `work_id`，在對話展示初稿及每次流程修訂的完整 Mermaid。先取得流程確認，再查找、選擇和試測工具。定稿另展示 Mermaid、工具與能力綁定、詞彙表、底座步驟、錯誤處理與驗收，取得當版送交確認後由底座完成綁定、建置及隔離驗證。定稿後可指定 `workflow_id@version` 執行。詳細操作見 `user-guide.md`。
 
 ## 舊版藍圖補強與安裝
 

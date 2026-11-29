@@ -67,7 +67,7 @@ class Fixture:
                  "members": [item.get("name") for item in tool.get("tools", [])]}
                 for tool in (request.get("tools") or []) if "routinekeel" in tool.get("name", "")
             ]
-        if self.phase < (13 if self.complete_journey else 11) and "workflow_design" not in tools:
+        if self.phase < (14 if self.complete_journey else 12) and "workflow_design" not in tools:
             return None
         for message in request.get("messages", []):
             content = message.get("content", [])
@@ -80,7 +80,7 @@ class Fixture:
             if block.get("type") == "function_call_output":
                 self._remember(block.get("output"))
 
-        if self.pause_after_submission and self.phase == 7:
+        if self.pause_after_submission and self.phase == 8:
             if self.result.get("work_id") != self.work_id or self.result.get("status") not in {"finalizing", "finalized"}:
                 raise ValueError("The first host did not return the accepted finalization work.")
             self.handoff = {"work_id": self.work_id, "revision": self.result["revision"],
@@ -116,8 +116,17 @@ class Fixture:
         elif self.phase == 4:
             call = self._design("prepare", graph=self.graph, design={"rules": "保留原文"})
         elif self.phase == 5:
-            call = self._design("review", review=self.review(self.result["proposal"]))
+            proposal = self.result["proposal"]
+            if not proposal["mermaid_markdown"].startswith("```mermaid\n"):
+                raise ValueError("The host did not receive a Mermaid draft.")
+            call = self._design(
+                "confirm_draft", user_text="確認流程", proposal_id=proposal["proposal_id"],
+                shown_diagram_sha256=proposal["draft_diagram_sha256"],
+                shown_sections={name: values["sha256"] for name, values in proposal["review_sections"].items()},
+            )
         elif self.phase == 6:
+            call = self._design("review", review=self.review(self.result["proposal"]))
+        elif self.phase == 7:
             proposal = self.result["proposal"]
             questions = {question["key"]: question for question in self.result["questions"]}
             confirmation = questions["submit_for_finalization"]
@@ -135,10 +144,11 @@ class Fixture:
             call = self._design(
                 "submit_for_finalization", decision="approve", user_text="是",
                 proposal_id=proposal["proposal_id"], review_hash=proposal["review_hash"],
+                shown_diagram_sha256=proposal["final_diagram_sha256"],
                 shown_sections={name: values["sha256"] for name, values in proposal["review_sections"].items()},
                 answers=answers,
             )
-        elif self.phase == 7 and self.result.get("status") != "finalized":
+        elif self.phase == 8 and self.result.get("status") != "finalized":
             if self.result.get("finalization", {}).get("status") == "needs_input":
                 raise ValueError("The test workflow is blocked during finalization.")
             if self.result.get("next_action") == "advance":
@@ -150,7 +160,7 @@ class Fixture:
                 call = {"operation": "status", "work_id": self.work_id}
             advance = False
             sleep(0.8)
-        elif self.phase == 7:
+        elif self.phase == 8:
             if self.result.get("work_id") != self.work_id:
                 raise ValueError("Finalization completed under a different work ID.")
             self.workflow_ref = self.result["finalized"]["reference"]
@@ -160,31 +170,31 @@ class Fixture:
             source = self.workspace / "input.json"
             source.write_text('{"inputs":{"text":"host smoke"}}', encoding="utf-8")
             selected, call = "plan_workflow", {"workflow_id": self.workflow_ref, "source": str(source)}
-        elif self.phase == 8:
+        elif self.phase == 9:
             action = self.result["plan"]["next_actions"][0]
             selected, call = action["tool"], action["arguments"]
-        elif self.phase == 9:
+        elif self.phase == 10:
             self.execution_id = self.result["execution_id"]
             self.queue_worker = subprocess.Popen([
                 self.runtime_python, "-I", "-X", "utf8", "-m", "flow_base",
                 "--workspace", str(self.workspace), "queue-worker", "--once",
             ], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             selected, call = "get_workflow_status", {"execution_id": self.execution_id}
-        elif self.phase == 10 and self.result.get("status") != "succeeded":
+        elif self.phase == 11 and self.result.get("status") != "succeeded":
             if self.result.get("status") in {"failed", "cancelled", "interrupted"}:
                 raise ValueError("The fixture workflow did not complete.")
             selected, call = "get_workflow_status", {"execution_id": self.execution_id}
             advance = False
             sleep(0.8)
-        elif self.phase == 10:
+        elif self.phase == 11:
             self.run_id = self.result["run_id"]
             selected, call = "get_workflow_result", {"execution_id": self.execution_id}
-        elif self.complete_journey and self.phase == 11:
+        elif self.complete_journey and self.phase == 12:
             if self.result.get("status") != "succeeded" or not self.result.get("result_available"):
                 raise ValueError("The completed run has no results.")
             call = {"operation": "preview_share", "work_id": self.work_id,
                     "payload": {"destination": "shares/workflow.zip"}}
-        elif self.complete_journey and self.phase == 12:
+        elif self.complete_journey and self.phase == 13:
             if self.result.get("workflow") != self.workflow_ref or self.result.get("skills") != {}:
                 raise ValueError("The share preview did not match the fixture version.")
             call = {"operation": "export_share", "work_id": self.work_id, "payload": {
@@ -192,7 +202,7 @@ class Fixture:
                 "destination": "shares/workflow.zip", "scope_hash": self.result["scope_hash"],
                 "approved_skills": [], "user_text": "確認匯出分享",
             }}
-        elif self.complete_journey and self.phase == 13:
+        elif self.complete_journey and self.phase == 14:
             archive = self.workspace / "shares" / "workflow.zip"
             if (self.result.get("status") != "exported" or not archive.is_file()
                     or hashlib.sha256(archive.read_bytes()).hexdigest() != self.result.get("archive_sha256")):

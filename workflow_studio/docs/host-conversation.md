@@ -12,22 +12,23 @@
 | Claude Code | 使用 stdio MCP。可用 `claude mcp add-json --scope local` 設定所選專案的本機入口 |
 | Claude Desktop 上的本機 Cowork | 在 Claude Desktop 設定本機 MCP，從裝置上的工作會話啟用。工作流資料與路徑限定在該 MCP 的工作區 |
 
-本機套件須備妥同批發行的 Studio、底座及 `mcp` 選用依賴。`workflow-design host_contract` 提供當地伺服器命令、工具來源、Graph 校閱及定稿送交範例。宿主與版本的實測範圍見原始碼樹的 `docs/specs/workflow-design-finalization/verification.md`。 [Claude Code MCP](https://code.claude.com/docs/en/mcp) · [Cowork 本機與遠端 MCP](https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp)
+本機套件須備妥同批發行的 Studio、底座及 `mcp` 選用依賴。`workflow-design host_contract` 提供本機伺服器命令、初稿確認與定稿送交範例。工具來源在流程確認後由 `plan_tools` 取得。 [Claude Code MCP](https://code.claude.com/docs/en/mcp) · [Cowork 本機與遠端 MCP](https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp)
 
 ### 在同一則對話完成
 
 1. 呼叫 `host_contract`，用 `start` 建立工作，採 `presentation=conversation`。保存底座回傳的工作 ID 與版次。
 2. 用 `questions` 取得需要釐清的題目，從宿主選擇題、是非題或文字方塊收下實際答覆。宿主缺少對應元件時，接受同一則對話中的選項名稱、是非答覆或文字。
-3. 用 `prepare` 草擬流程，再以 `review` 準備確認內容。工具選擇與案例用實際回覆保存。逐項展示 `review_sections`，透過 `review_section` 讀取較長章節。分頁時沿用已展示的 `revision`、章節及 `next_offset`，保存同一版的範圍指紋。
-4. 問「是否送交工作流定稿」並等待實際回答。依 `submit_for_finalization_example` 填入目前工作版次、提案和已展示章節的指紋。肯定用 `decision=approve` 和 `value=true`，拒絕用 `decision=decline` 和 `value=false`。將題目識別及範圍置於 `answers`，照錄使用者原話。只有實際答覆才能送交確認。
-5. 用 `status` 取回實際進度。需要補件時以 `resolve` 沿原工作提交具名證據。補齊 Adapter 或工具環境後，可用 `resolve` 的 `refresh_environment` 送入目前缺口、範圍指紋與補強版次，沿用原本的流程確認。試做程序停止且顯示 `next_action=advance` 時，使用目前版次和新請求 ID 繼續原工作。顯示「工作流已定稿」後，以 `plan_workflow` 和 `submit_workflow` 執行指定版本。佇列 Worker 沿用底座的 `queue-worker`。
+3. 用 `prepare` 草擬目標、輸入、交付、步驟、順序、分支和驗收意圖。首次提出及每次流程修改後，都在對話展示當版完整的 `proposal.mermaid_markdown`。展示 `scope`、`process` 與 `acceptance`，請使用者確認流程。收到「確認流程」或同等的明確回覆後，用 `confirm_draft` 保存當版提案、Mermaid、章節指紋和實際回覆。流程變更會撤銷先前的確認。
+4. 確認初稿後才以 `plan_tools` 盤點本機候選、技能、模型及待研究參數。此時再查找、比較與試測工具。補充技能可沿原 `work_id` 使用 `attach` 後重跑 `prepare`，流程內容相同時沿用初稿確認。
+5. 用 `review` 整理定稿。展示定稿 `proposal.mermaid_markdown` 和所有 `review_sections`，包括工具與能力綁定、詞彙表、底座負責的步驟、失敗去向、重試或恢復和驗收。較長章節用 `review_section` 讀取，分頁沿用當版 `revision`、章節及 `next_offset`。收到本次獨立的送交確認後，依 `submit_for_finalization_example` 轉交本版圖、章節指紋和實際回覆。工具或案例選擇置於 `answers`，肯定用 `decision=approve`，拒絕用 `decision=decline`。
+6. 用 `status` 取回實際進度。需要補件時以 `resolve` 沿原工作提交具名證據。補齊 Adapter 或工具環境後，可用 `refresh_environment` 續作。試做程序停止且顯示 `next_action=advance` 時，使用目前版次和新請求 ID 繼續原工作。顯示「工作流已定稿」後，以 `plan_workflow` 和 `submit_workflow` 執行指定版本。佇列 Worker 沿用底座的 `queue-worker`。
+7. 分享時用 `preview_share` 讀取內容、目的位置和範圍指紋，再由 `export_share` 送交實際確認及技能清單。接收端用 `import_share` 匯入可攜藍圖，沿同一工作完成本機工具校閱與重新驗證。
 
-接續長時間的設計工作時，先用 `status` 取回目前決策和待處理事項。需要查歷史時，向 `history` 傳入 `limit` 和 `after_revision` 讀取版次索引。後續頁面沿用第一頁的 `through_revision`，將 `next_after_revision` 作為下一頁的 `after_revision`。查原始答覆或證據時，以 `history` 的 `revision` 讀取該版完整的宿主視圖。只有目前校閱版次的指紋和實際答覆能用於送交定稿。
-6. 使用者要求分享時，用 `preview_share` 取得內容清單、目的位置及分享範圍指紋，展示後以 `export_share` 送交本次實際確認及同意帶出之技能名稱。接收端以 `import_share` 匯入可攜藍圖，沿同一工作完成本機工具校閱與重新驗證。
+續編時先用 `status` 取回目前階段。既有待審工作若缺初稿確認，沿原 `work_id` 重新 `prepare` 並展示當版 Mermaid。查歷史時，以 `history` 的 `revision` 讀取指定版次，或以 `limit`、`after_revision` 和 `through_revision` 分頁。
 
 ### 對話範例
 
-使用者說「把每次輸入存成原文與大寫兩份結果」。宿主先用文字題請使用者填寫測試輸入，例如 `Gear`。若原請求包含安裝，且有待驗收的案例，宿主用選擇題詢問「先用合成案例試做」或「首次實際執行時驗收」。展示輸出預期 `Gear` 和 `GEAR` 後，用是非題取得本版的送交決定。宿主可以在同一則對話接收這三種答案的純文字回覆。
+使用者說「把每次輸入存成原文與大寫兩份結果」。宿主先展示從輸入到兩份交付的 Mermaid，列出 `Gear` 應得到原文 `Gear` 和大寫 `GEAR`，請使用者確認流程。若增加一個文字正規化步驟，先展示修正後的完整圖，再取得本版流程確認。確認後才查找文字處理能力，最後展示定稿的完整安排並收取送交決定。
 
 定稿成功後，使用者可以說「用這版執行 `Gear`」、「安裝這一版」或「把這版匯出分享」。原請求已有安裝授權時，查看同一工作的安裝收據。後續才決定安裝時，先用 `preview_install` 展示目標工作區、版本及目前安裝狀態，取得明確同意後用 `install` 送交當版範圍指紋和實際答覆。
 

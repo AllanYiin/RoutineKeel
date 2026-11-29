@@ -1,5 +1,10 @@
 # Studio 驗證紀錄
 
+## 通用 Mermaid 初稿與定稿校閱（2026-11-30）
+
+- Windows 隔離工作區 7 項回歸測試通過。驗證通用文字工作流的首次 Mermaid、改圖後重新確認、初稿確認前攔截工具預檢、當版圖與章節指紋、獨立定稿確認，以及原工作續編、可執行版本和接收端分享。
+- 另以本機測具驗證宿主操作順序，確認 `prepare` 後先展示 Mermaid 並送交 `confirm_draft`，定稿時再送交定稿圖的當版指紋。更新指引與發行模板。運用原封裝的已安裝工作區，仍須採用新版套件才會執行新的程式閘門。
+
 ## 工作流永久清除、版本管理與可攜分享（2026-11-30）
 
 - Windows CPython 3.12 隔離工作區的 6 項專項測試通過。從原始碼工作樹執行 `python -m unittest discover -s tests/studio -p test_workflow_management.py -v`。Windows 沙盒可設定 `ROUTINEKEEL_TEST_WORK_ROOT` 為較短的可寫路徑，供隔離試做使用。

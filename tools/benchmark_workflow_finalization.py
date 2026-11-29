@@ -112,6 +112,10 @@ def _unified(workspace, graph, _studio_request, review_factory, service, timeout
         })
 
     draft = revise(state, "prepare", graph=graph, design={"rules": "保留原文"})
+    proposal = draft["proposal"]
+    draft = revise(draft, "confirm_draft", user_text="確認流程", proposal_id=proposal["proposal_id"],
+                   shown_diagram_sha256=proposal["draft_diagram_sha256"],
+                   shown_sections={key: row["sha256"] for key, row in proposal["review_sections"].items()})
     review = revise(draft, "review", review=review_factory(draft["proposal"]))
     answers = [{
         "question_id": question["question_id"], "scope_hash": question["scope_hash"],
@@ -121,6 +125,7 @@ def _unified(workspace, graph, _studio_request, review_factory, service, timeout
     proposal = review["proposal"]
     state = revise(review, "submit_for_finalization", decision="approve", user_text="是", answers=answers,
                    proposal_id=proposal["proposal_id"], review_hash=proposal["review_hash"],
+                   shown_diagram_sha256=proposal["final_diagram_sha256"],
                    shown_sections={key: row["sha256"] for key, row in proposal["review_sections"].items()})
     submitted = monotonic()
     deadline = monotonic() + timeout
@@ -138,7 +143,7 @@ def _unified(workspace, graph, _studio_request, review_factory, service, timeout
         "design_seconds": round(submitted - started, 3),
         "ready_seconds": round(ready - started, 3),
         "run_seconds": round(monotonic() - ready, 3),
-        "design_confirmations": 1, "case_strategy_replies": 0,
+        "design_confirmations": 2, "case_strategy_replies": 0,
         "case_strategy_in_same_submission": any(question["kind"] == "choice" for question in review["questions"]),
         "handoff_exports": 0, "handoff_imports": 0,
         "cases": len(graph["quality_contract"]["golden_cases"]),

@@ -18,6 +18,7 @@ LOG = logging.getLogger(__name__)
 SUBMISSION_ERRORS = {
     'payload_fields': '請依 host_contract 的定稿範例填寫欄位。question_id 和 scope_hash 須放在 answers。',
     'decision': '定稿 decision 須為 approve 或 decline。',
+    'shown_diagram_sha256': '請重新展示這一版定稿的 Mermaid 流程圖。',
 }
 
 
@@ -40,7 +41,9 @@ def create_server(workspace: Path | str):
     server = MCPServer('RoutineKeel', version=__version__,
                        instructions=(
                            'Use workflow_design to design, review, and finalize a workflow in this workspace. '
-                           'Call workflow_design with host_contract for the available questions and tool sources. '
+                           'Call host_contract and show the first or revised Mermaid draft in the conversation. '
+                           'Record draft approval with confirm_draft before looking up or testing tools. '
+                           'Show the final Mermaid and obtain separate approval before submitting it. '
                            'Relay actual user replies through native questions or the same chat as text. '
                            'Run a finalized workflow by workflow_id@version or use the installed workflow ID. '
                            'Use authorized paths inside this local workspace.'

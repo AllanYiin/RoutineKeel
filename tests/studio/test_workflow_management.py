@@ -63,6 +63,18 @@ class WorkflowManagementTest(unittest.TestCase):
 
     def finalize(self, app, work):
         contract = app.workflow_design("host_contract")
+        proposal = work["proposal"]
+        work = self.change(
+            app,
+            "confirm_draft",
+            work,
+            proposal_id=proposal["proposal_id"],
+            shown_diagram_sha256=proposal["draft_diagram_sha256"],
+            shown_sections={
+                key: item["sha256"] for key, item in proposal["review_sections"].items()
+            },
+            user_text="確認這一版流程",
+        )
         review = contract["review_fields"]
         review["variables"] = {
             name: {"kind": item["suggested_kind"]}
@@ -91,6 +103,7 @@ class WorkflowManagementTest(unittest.TestCase):
                 decision="approve",
                 proposal_id=proposal["proposal_id"],
                 review_hash=proposal["review_hash"],
+                shown_diagram_sha256=proposal["final_diagram_sha256"],
                 shown_sections={
                     key: item["sha256"] for key, item in proposal["review_sections"].items()
                 },

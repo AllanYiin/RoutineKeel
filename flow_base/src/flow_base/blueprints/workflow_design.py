@@ -7,7 +7,7 @@ import sys
 from datetime import UTC, datetime
 
 from ..runtime import FlowError, digest
-from ..studio import studio_request
+from ..studio import design_preflight, studio_request
 from . import installer
 from .completion_store import CompletionStore
 from .finalized_versions import (
@@ -18,6 +18,13 @@ from .finalized_versions import (
     version_records,
 )
 from .source import require
+from .workflow_draft_review import (
+    DRAFT_SECTIONS,
+    confirmed_draft,
+    diagram_hash,
+    draft_scope,
+    require_draft_confirmation,
+)
 from .workflow_questions import collect_answers, confirmed_choices, reviewed_questions
 
 WORK_ID = re.compile(r"design_[a-f0-9]{32}")
@@ -29,13 +36,23 @@ STUDIO_WRITES = {
 }
 
 
-def _host_contract(workspace):
+def _tool_inventory(workspace):
     from ..graph.capabilities import capability_observation
 
     tools, observed = capability_observation(workspace.root)
-    text = {"type": "string"}
     fields = ("source_id", "server", "version", "provider_tool", "input_schema", "output_schema",
               "available", "allowed", "permissions", "side_effect", "receipt_id")
+    return {
+        "tool_observation": observed,
+        "configured_tools": [
+            {"name": name, **{key: row[key] for key in fields if key in row}}
+            for name, row in sorted(tools.items())
+        ],
+    }
+
+
+def _host_contract(workspace):
+    text = {"type": "string"}
     return {
         "server": {
             "name": "routinekeel", "transport": "stdio", "command": sys.executable,
@@ -50,8 +67,10 @@ def _host_contract(workspace):
             "start_update": "workflow_id of the currently installed workflow, optional name/task, and request_id",
             "questions": "work_id, optional domains",
             "reply": "text response with question_id, domain, and the actual user_text",
-            "prepare": "workflow graph and draft decisions",
-            "review": "step decisions, tool locations, skills, variables, and execution policy",
+            "prepare": "Draft the workflow. Display its Mermaid flowchart in the conversation after every process change.",
+            "confirm_draft": "Record approval of the displayed Mermaid and draft sections before tool discovery or tests.",
+            "plan_tools": "Preview tool bindings and configured sources after draft approval.",
+            "review": "Prepare final Mermaid with bindings, glossary, base steps, error handling and acceptance.",
             "review_section": "read by work_id, section, offset and optional pinned revision before showing its hash",
             "answer": "question_id, scope_hash, value, and actual user_text",
             "submit_for_finalization": "Use submit_for_finalization_example with current review values and the actual reply.",
@@ -71,11 +90,6 @@ def _host_contract(workspace):
             "preview_purge": "workflow_id or design work_id and optional extra_files for the deletion scope",
             "purge": "same selector and extra_files, scope_hash and the exact confirmation from preview_purge",
         },
-        "tool_observation": observed,
-        "configured_tools": [
-            {"name": name, **{key: row[key] for key in fields if key in row}}
-            for name, row in sorted(tools.items())
-        ],
         "host_only_tools": "The connected host provides its authorized tools and returns evidence.",
         "prepare_example": {
             "expected_revision": 1, "request_id": "prepare-text-example",
@@ -96,6 +110,16 @@ def _host_contract(workspace):
             },
             "design": {"rules": "保留原文"},
         },
+        "confirm_draft_example": {
+            "operation": "confirm_draft", "work_id": "<work_id from prepare>",
+            "payload": {
+                "expected_revision": 2, "request_id": "confirm-draft-example",
+                "proposal_id": "<proposal.proposal_id>",
+                "shown_diagram_sha256": "<proposal.draft_diagram_sha256>",
+                "shown_sections": {name: f"<{name} SHA-256>" for name in DRAFT_SECTIONS},
+                "user_text": "<actual approval of the displayed draft process>",
+            },
+        },
         "review_fields": {
             "policy": {"mode": "deliver_then_refine", "scope": "驗收範圍",
                        "critical_steps": {"copy": {"machine": [{
@@ -104,16 +128,17 @@ def _host_contract(workspace):
             "skills": {}, "glossary": {}, "tool_locations": {"copy": "local_runtime"},
             "step_decisions": {"copy": {"purpose": "回傳文字", "completion": "有具名 result",
                                        "critical": True, "rationale": "驗收原文"}},
-            "variables": "依當前草稿 draft_design.variables 逐項填寫。",
+            "variables": "依 plan_tools 回傳的 variables 逐項填寫。",
         },
         "submit_for_finalization_example": {
             "operation": "submit_for_finalization",
             "work_id": "<work_id from review>",
             "payload": {
-                "expected_revision": 3,
+                "expected_revision": 4,
                 "request_id": "submit-workflow-example",
                 "proposal_id": "<proposal.proposal_id>",
                 "review_hash": "<proposal.review_hash>",
+                "shown_diagram_sha256": "<proposal.final_diagram_sha256>",
                 "shown_sections": {
                     "scope": "<scope SHA-256>", "process": "<process SHA-256>",
                     "implementation": "<implementation SHA-256>", "acceptance": "<acceptance SHA-256>",
@@ -127,7 +152,8 @@ def _host_contract(workspace):
             },
         },
         "submission_instructions": (
-            "Copy the revision from the current review and show all current sections before submitting their SHA-256 values. "
+            "Display final_diagram in a Mermaid block and show all current sections before submitting their SHA-256 values. "
+            "Collect a separate actual reply after showing this final review. "
             "Use decision=approve with a true yes_no answer or decision=decline with a false yes_no answer. "
             "Put question_id and scope_hash only inside answers entries. Include actual replies to pending choice questions "
             "using their selected option IDs, or record those replies first with answer. Never treat example text as a reply."
@@ -148,13 +174,26 @@ def _public(state):
               if key not in {"source_id", "completion_request", "completion_id"}}
     if "finalized" in public:
         public["finalized"] = {key: value for key, value in public["finalized"].items() if key != "draft_id"}
+    proposal = state.get("proposal")
+    preparing = proposal and state["status"] in {"drafting", "needs_review"}
+    if preparing:
+        is_final_review = "design_review" in proposal
+        kind = "final" if is_final_review else "draft"
+        diagram = proposal["design_review"]["final_diagram"] if is_final_review else proposal["draft_design"]["diagram"]
+        diagram_fields = {f"{kind}_diagram_sha256": diagram_hash(diagram),
+                          "mermaid_markdown": f"```mermaid\n{diagram}\n```"}
+        public["design_stage"] = (
+            ("final_review_required" if is_final_review else "tool_selection")
+            if state.get("draft_confirmation") else "draft_review_required"
+        )
+        public["proposal"] = {**proposal, **diagram_fields}
     if state.get("presentation") == "conversation":
-        proposal = state.get("proposal")
-        if proposal and state["status"] in {"drafting", "needs_review"}:
+        if preparing:
             sections = {}
-            is_final_review = "design_review" in proposal
             remaining = 16000 if is_final_review else 0
             for name, section in proposal["review_sections"].items():
+                if not is_final_review and name not in DRAFT_SECTIONS:
+                    continue
                 text = section["display_text"]
                 length = len(text.encode("utf-8"))
                 row = {key: section[key] for key in ("title", "sha256")}
@@ -170,13 +209,16 @@ def _public(state):
                     "build_preflight", "build_preflight_guidance",
                 ) if key in proposal
             }
+            public["proposal"].update(diagram_fields)
             public["proposal"]["review_sections"] = sections
             if is_final_review:
-                public["proposal"]["final_diagram"] = proposal["design_review"]["final_diagram"]
+                public["proposal"]["final_diagram"] = diagram
             else:
+                fields = ("diagram", "steps")
+                if state.get("draft_confirmation"):
+                    fields += ("variables", "tools", "research_requests", "next_questions")
                 public["proposal"]["draft_design"] = {
-                    key: proposal["draft_design"][key]
-                    for key in ("diagram", "steps", "variables", "tools", "research_requests", "next_questions")
+                    key: proposal["draft_design"][key] for key in fields
                 }
         elif proposal:
             public.pop("proposal")
@@ -465,6 +507,10 @@ def _studio_write(service, store, state, operation, body, request_id, request_ha
     }
     if operation == "prepare":
         updates["workflow_id"] = outcome["graph"]["workflow"]["id"]
+        confirmation = state.get("draft_confirmation")
+        updates["draft_confirmation"] = (
+            confirmation if confirmation and confirmation["scope_hash"] == draft_scope(outcome) else None
+        )
     if operation == "review":
         questions = reviewed_questions(service.workspace, state, outcome)
         prior = state.get("answers", {})
@@ -584,6 +630,23 @@ def _confirm_import_bindings(service, store, state, body, request_id, request_ha
     return _view(service, store, state, _start_completion(service, state))
 
 
+def _plan_draft_tools(service, state, body):
+    require(set(body) <= {"revision"}, "工具規劃只接受目前設計版次。")
+    if "revision" in body and (type(body["revision"]) is not int or body["revision"] != state["revision"]):
+        raise FlowError("REVISION_CONFLICT", "設計已更新，請使用目前版次。")
+    require(state["status"] in {"drafting", "needs_review"}, "定稿後請沿原工作補強工具。")
+    require_draft_confirmation(state)
+    proposal = dict(state["proposal"])
+    design_preflight(proposal, service.workspace.root)
+    return {
+        "work_id": state["work_id"], "revision": state["revision"],
+        "build_preflight": proposal["build_preflight"],
+        "variables": proposal["draft_design"]["variables"],
+        "research_requests": proposal["draft_design"]["research_requests"],
+        **_tool_inventory(service.workspace),
+    }
+
+
 def workflow_design(service, operation, work_id=None, payload=None):
     """Operate through the same contract for CLI and MCP hosts."""
     require(isinstance(operation, str), "設計操作名稱無效。")
@@ -621,7 +684,7 @@ def workflow_design(service, operation, work_id=None, payload=None):
     request_id = body.pop("request_id", None)
     expected = body.pop("expected_revision", None)
     observing = operation in {"status", "questions", "history", "review_section", "preview_share", "preview_install",
-                             "preview_import_bindings"}
+                             "preview_import_bindings", "plan_tools"}
     require(observing or (
         isinstance(request_id, str) and request_id.strip() and len(request_id) <= 96
         and not request_id.startswith("internal:")
@@ -648,6 +711,8 @@ def workflow_design(service, operation, work_id=None, payload=None):
             runtime.initialize()
         if observing:
             require(state is not None, "找不到這項工作流設計。")
+            if operation == "plan_tools":
+                return _plan_draft_tools(service, state, body)
             if operation == "preview_import_bindings":
                 require(not body, "匯入工具預覽只接受原工作識別碼。")
                 return _preview_import_bindings(service, state)
@@ -735,6 +800,9 @@ def workflow_design(service, operation, work_id=None, payload=None):
         require(state is not None, "找不到這項工作流設計。")
         if type(expected) is not int or state["revision"] != expected:
             raise FlowError("REVISION_CONFLICT", "設計工作已更新，請先取得目前版次。")
+        if operation == "confirm_draft":
+            confirmation = confirmed_draft(state, body)
+            return _public(_save(store, state, {"draft_confirmation": confirmation}, request_id, request_hash))
         if operation == "confirm_import_bindings":
             return _confirm_import_bindings(service, store, state, body, request_id, request_hash)
         if operation == "export_share":
@@ -756,23 +824,30 @@ def workflow_design(service, operation, work_id=None, payload=None):
             require("project_id" not in body, "設計專案由原工作決定。")
             if operation == "review":
                 require(set(body) == {"review"} and state.get("proposal"), "請先準備工作流草稿。")
+                require_draft_confirmation(state)
             return _studio_write(service, store, state, operation, body, request_id, request_hash)
         if operation == "answer":
             require(state["status"] == "needs_review" and set(body) == {"answers"},
                     "請先呈現待確認題目，再提交實際回覆。")
+            require_draft_confirmation(state)
             answers = collect_answers(state, state.get("answers", {}), body["answers"])
             return _public(_save(store, state, {"answers": answers}, request_id, request_hash))
         if operation == "submit_for_finalization":
             answers = body.pop("answers", None)
             require(state["status"] == "needs_review", "請先展示目前的完整流程並保存實際回覆。")
+            require_draft_confirmation(state)
             if set(body) != {
-                "decision", "proposal_id", "review_hash", "shown_sections", "user_text",
+                "decision", "proposal_id", "review_hash", "shown_diagram_sha256", "shown_sections", "user_text",
             }:
                 raise FlowError("INVALID_CONFIGURATION", "定稿欄位不符，題目識別碼與範圍須放在 answers。",
                                 submission_error="payload_fields")
             if body["decision"] not in ("approve", "decline"):
                 raise FlowError("INVALID_CONFIGURATION", "定稿 decision 須為 approve 或 decline。",
                                 submission_error="decision")
+            final_diagram = state["proposal"]["design_review"]["final_diagram"]
+            if body.pop("shown_diagram_sha256") != diagram_hash(final_diagram):
+                raise FlowError("REVISION_CONFLICT", "請重新展示這一版定稿的 Mermaid 流程圖。",
+                                submission_error="shown_diagram_sha256")
             recorded = state.get("answers", {})
             if answers not in (None, []):
                 recorded = collect_answers(state, recorded, answers)
