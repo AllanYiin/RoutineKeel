@@ -9,12 +9,13 @@ from .log import retained_events
 TOKEN_UNITS = (*FIELDS, "cache_creation_input", "reasoning_output")
 DIRECT_API_SCOPE = "registered_workflow_api"
 _REQUEST_KEY = re.compile(r"[0-9a-f]{64}")
+_PRICE_FIELDS = ("provider_fingerprint", "model_fingerprint", "pricing_fingerprint")
 _HOST_THREAD_UNITS = ("input_tokens", "cached_input_tokens", "uncached_input_tokens",
                       "output_tokens", "reasoning_output_tokens")
 
 
 def registered_usage_receipt(request_id, reported_usage, *, pending, step_id, attempt_id,
-                             reserve_micro_usd=None, estimate_micro_usd=None, graph_node=None):
+                             reserve_micro_usd=None, estimate_micro_usd=None, graph_node=None, pricing=None):
     """Normalize only provider numbers that belong to this registered request."""
     units = reported_token_units(None if pending else reported_usage)
     return {
@@ -29,6 +30,7 @@ def registered_usage_receipt(request_id, reported_usage, *, pending, step_id, at
         "units": units,
         "reserve_micro_usd": number(reserve_micro_usd) if pending else None,
         "estimate_micro_usd": number(estimate_micro_usd) if not pending else None,
+        **({"pricing": dict(zip(_PRICE_FIELDS, price, strict=True))} if (price := _pricing_key(pricing)) else {}),
     }
 
 
@@ -64,38 +66,62 @@ def replay_registered_usage(receipts):
         units = {unit: number(units.get(unit)) if state == "final" else None for unit in TOKEN_UNITS}
         reserve = number(receipt.get("reserve_micro_usd")) if state == "pending" else None
         estimate = number(receipt.get("estimate_micro_usd")) if state == "final" else None
-        identity = key, state, tuple(units.values()), reserve, estimate
+        price = _pricing_key(receipt.get("pricing"))
+        identity = key, state, tuple(units.values()), reserve, estimate, price
         if identity in seen:
             duplicates += 1
             continue
         seen.add(identity)
         previous = requests.get(key)
         if previous is None or state == "final":
-            requests[key] = state, units, reserve, estimate
+            requests[key] = state, units, reserve, estimate, price
 
+    price_groups = {}
+    for state, units, reserve, estimate, price in requests.values():
+        if price is not None:
+            group = price_groups.setdefault(price, {"pending_reservations": [], "settled_estimates": [],
+                                                    "units": {unit: [] for unit in TOKEN_UNITS}})
+            key = "pending_reservations" if state == "pending" else "settled_estimates"
+            group[key].append(reserve if state == "pending" else estimate)
+            for unit, value in units.items():
+                group["units"][unit].append(value)
     return {
         "source_scope": DIRECT_API_SCOPE,
         "registered_requests": len(requests),
-        "pending_requests": sum(state == "pending" for state, _, _, _ in requests.values()),
+        "pending_requests": sum(state == "pending" for state, _, _, _, _ in requests.values()),
         "normalized_receipts": sum(state == "final" and units["input_total"] is not None
-                                   for state, units, _, _ in requests.values()),
+                                   for state, units, _, _, _ in requests.values()),
         "deduplicated_receipts": duplicates,
         "units": {
-            unit: _unit_totals([units[unit] for _, units, _, _ in requests.values()])
+            unit: _unit_totals([units[unit] for _, units, _, _, _ in requests.values()])
             for unit in TOKEN_UNITS
         },
         "cost_estimates": {
             "unit": "micro_usd",
             "basis": "configured_rates",
             "pending_reservations": _unit_totals([
-                reserve for state, _, reserve, _ in requests.values() if state == "pending"
+                reserve for state, _, reserve, _, _ in requests.values() if state == "pending"
             ]),
             "settled_estimates": _unit_totals([
-                estimate for state, _, _, estimate in requests.values() if state == "final"
+                estimate for state, _, _, estimate, _ in requests.values() if state == "final"
             ]),
             "provider_charge": None,
         },
+        **({"pricing_observations": [
+            {**dict(zip(_PRICE_FIELDS, price, strict=True)), "currency": "USD", "unit": "micro_usd",
+             "units": {key: _unit_totals(values) for key, values in group["units"].items()},
+             **{key: _unit_totals(group[key]) for key in ("pending_reservations", "settled_estimates")}}
+            for price, group in sorted(price_groups.items())
+        ], "requests_without_pricing_id": sum(price is None for _, _, _, _, price in requests.values())}
+           if price_groups else {}),
     }
+
+
+def _pricing_key(value):
+    if not isinstance(value, dict):
+        return None
+    parts = tuple(value.get(field) for field in _PRICE_FIELDS)
+    return parts if all(isinstance(item, str) and _REQUEST_KEY.fullmatch(item) for item in parts) else None
 
 
 def inspect_usage(folder, run_id, *, attempt_id=None, graph_node=None):
@@ -123,6 +149,9 @@ def inspect_usage(folder, run_id, *, attempt_id=None, graph_node=None):
     )
     totals = [*summary["units"].values(), summary["cost_estimates"]["pending_reservations"],
               summary["cost_estimates"]["settled_estimates"]]
+    totals.extend(row[field] for row in summary.get("pricing_observations", [])
+                  for field in ("pending_reservations", "settled_estimates"))
+    totals.extend(total for row in summary.get("pricing_observations", []) for total in row["units"].values())
     if truncated:
         for unit in totals:
             unit["total"] = None

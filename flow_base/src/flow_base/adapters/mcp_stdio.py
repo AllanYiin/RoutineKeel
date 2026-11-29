@@ -147,10 +147,12 @@ def create_server(workspace: Path | str):
 
     @server.tool()
     def efficiency_inspect(run_id: str | None = None, work_id: str | None = None,
-                           attempt_id: str | None = None, node_path: str | None = None) -> dict:
-        """Read efficiency evidence for a Run, Step Attempt, or design work."""
+                           attempt_id: str | None = None, node_path: str | None = None,
+                           model_routing: dict | None = None) -> dict:
+        """Read Run, design work, or matched model-routing evidence from settled runs."""
         return result(lambda: service.inspect_efficiency(run_id, work_id=work_id,
-                                                         attempt_id=attempt_id, node_path=node_path))
+                                                         attempt_id=attempt_id, node_path=node_path,
+                                                         model_routing=model_routing))
 
     @server.tool()
     def efficiency_pending_dispatches(cursor: str | None = None, limit: int = 100) -> dict:

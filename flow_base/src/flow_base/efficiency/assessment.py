@@ -2,6 +2,7 @@
 
 from ..runtime import digest
 from .cache_activity import cache_findings
+from .cost_accounting import cost_findings
 from .dispatch_assessment import dispatch_findings
 from .inference_assessment import inference_findings
 from .io_activity import io_findings
@@ -46,8 +47,7 @@ def assess_run(report):
 
     direct_known = direct["coverage"] == "observed"
     missing = sum(scope["provider_requests"] is None for scope in providers)
-    missing += sum(row["settlement_state"] != "final" or row["units"]["input_total"] is None
-                   or row["units"]["output"] is None for scope in providers for row in scope["requests"])
+    missing += sum(_missing_provider_usage(row) for scope in providers for row in scope["requests"])
     missing += direct["pending_requests"]
     missing += int(direct["coverage"] == "partial" and not direct["pending_requests"])
     normalized = direct["normalized_receipts"] + sum(
@@ -90,9 +90,18 @@ def assess_run(report):
     return assessment_result(subject, digest(report), [
         *findings[:-1], *dispatch_findings(report), *inference_findings(report), *cache_findings(report),
         *io_findings(report), *retry_findings(report), *context_findings(report), *model_work_findings(report),
-        *retrieval_findings(report), *media_findings(report),
+        *retrieval_findings(report), *media_findings(report), *cost_findings(report),
         queue_finding(report.get("queue_observation", {})), findings[-1],
     ])
+
+
+def _missing_provider_usage(row):
+    if row["settlement_state"] != "final":
+        return True
+    input_tokens, output_tokens = row["units"]["input_total"], row["units"]["output"]
+    if input_tokens is None and output_tokens is None and (row.get("metering") or {}).get("quantities"):
+        return False
+    return input_tokens is None or output_tokens is None
 
 
 def assessment_result(subject, watermark, findings):

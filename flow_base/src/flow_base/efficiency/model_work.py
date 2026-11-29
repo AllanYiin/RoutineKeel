@@ -197,6 +197,8 @@ def model_work_findings(report):
                                      for node in graph.get("nodes", ()) if node.get("deterministic_options")]}},
         {"rule_id": "LLM-02", "rule_version": 1, "scope": "graph_model_short_circuit", "verdict": verdict,
          "evidence": {"observations": observations}},
+        {"rule_id": "LLM-03", "rule_version": 1, "scope": "recorded_local_model_routing", "verdict": "needs_evidence",
+         "evidence": {"settled_model_attempts": len(settled), "requires": "model_routing_comparison"}},
         _iteration_finding(loops), _candidate_finding(candidates),
         *_batch_findings(batches),
     ]

@@ -60,6 +60,7 @@ def parser():
     target = efficiency.add_mutually_exclusive_group(required=True)
     target.add_argument('--run', dest='run_id')
     target.add_argument('--work', dest='work_id')
+    target.add_argument('--model-routing', type=Path, help='模型路由、獨立案例及已結算 Run 的 JSON')
     efficiency.add_argument('--attempt', dest='attempt_id')
     efficiency.add_argument('--node', dest='node_path')
     pending = efficiency_commands.add_parser('pending-dispatches', help='列出可保留的待確認派送與額度')
@@ -453,8 +454,19 @@ def main(argv=None):
                 if args.operation == 'pending-dispatches':
                     result = service.pending_dispatches(cursor=args.cursor, limit=args.limit)
                 else:
+                    comparison = None
+                    if args.model_routing is not None:
+                        if not args.model_routing.is_file() or args.model_routing.stat().st_size > 2 * 1024**2:
+                            raise FlowError("INVALID_CONFIGURATION", "請提供不超過 2 MiB 的模型路由比較 JSON。")
+                        try:
+                            comparison = read_json(args.model_routing)
+                        except (OSError, ValueError) as exc:
+                            raise FlowError("INVALID_CONFIGURATION", "無法讀取模型路由比較 JSON。") from exc
+                        if not isinstance(comparison, dict):
+                            raise FlowError("INVALID_CONFIGURATION", "模型路由比較 JSON 須為物件。")
                     result = service.inspect_efficiency(args.run_id, work_id=args.work_id,
-                                                        attempt_id=args.attempt_id, node_path=args.node_path)
+                                                        attempt_id=args.attempt_id, node_path=args.node_path,
+                                                        model_routing=comparison)
             except FlowError as exc:
                 emit({'ok': False, 'error': {'code': exc.code, 'message': str(exc)}})
                 return 2

@@ -29,6 +29,13 @@ def inspect_graph_usage(runtime, run_id):
     state, used_bytes = _read_state(root, session_id, _MAX_SNAPSHOT_BYTES)
     if state.get("run_id") != run_id or state.get("owner_session"):
         return result
+    if state.get("cancelled") or any(row.get("status") == "failed" for row in (state.get("nodes") or {}).values()
+                                     if isinstance(row, dict)):
+        from ..graph.session import graph_run_status
+
+        status = graph_run_status(state)
+        if status in ("failed", "cancelled"):
+            result["terminal_state"] = status
 
     visited, external = set(), {}
     queue = [(session_id, "", None)]

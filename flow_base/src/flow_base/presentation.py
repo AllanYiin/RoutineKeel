@@ -174,7 +174,7 @@ class Reporter:
         self.emit('progress', [line], progress=progress, step_elapsed_seconds=elapsed)
 
     def token_receipt(self, request_id, usage=None, pending=False, *,
-                      reserve_micro_usd=None, estimate_micro_usd=None):
+                      reserve_micro_usd=None, estimate_micro_usd=None, pricing=None):
         from .core.run_context import current
         from .efficiency import collection_enabled
         from .efficiency.evidence import registered_usage_receipt
@@ -192,7 +192,7 @@ class Reporter:
         receipt = registered_usage_receipt(
             request_id, usage, pending=pending, step_id=self.step_id, attempt_id=attempt,
             reserve_micro_usd=reserve_micro_usd, estimate_micro_usd=estimate_micro_usd,
-            graph_node=span.graph_node if span else None,
+            graph_node=span.graph_node if span else None, pricing=pricing,
         )
         self.emit('token_usage_updated', token_usage=summary, efficiency_usage=receipt)
 

@@ -45,6 +45,10 @@ class Ledger:
         }
         return limits
 
+    def _pricing(self):
+        return {"provider_fingerprint": digest(self.settings.endpoint), "model_fingerprint": digest(self.settings.model),
+                "pricing_fingerprint": digest(["USD", self.settings.input_usd_per_million, self.settings.output_usd_per_million])}
+
     def reserve(self, key, input_bound):
         settings = self.settings
         reserve = money(input_bound, settings.input_usd_per_million) + money(settings.max_output_tokens, settings.output_usd_per_million)
@@ -63,7 +67,7 @@ class Ledger:
         from .presentation import ACTIVE
         reporter=ACTIVE.get()
         if reporter:
-            reporter.token_receipt(request_id, pending=True, reserve_micro_usd=reserve)
+            reporter.token_receipt(request_id, pending=True, reserve_micro_usd=reserve, pricing=self._pricing())
         return request_id
 
     def begin_send(self, request_id):
@@ -94,7 +98,7 @@ class Ledger:
         from .presentation import ACTIVE
         reporter=ACTIVE.get()
         if reporter:
-            reporter.token_receipt(request_id, usage, estimate_micro_usd=charged)
+            reporter.token_receipt(request_id, usage, estimate_micro_usd=charged, pricing=self._pricing())
         return charged
 
 

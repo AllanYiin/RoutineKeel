@@ -46,6 +46,21 @@ def checked_value(value, port):
     return value
 
 
+def graph_run_status(state):
+    nodes = state["nodes"]
+    handled = {key for node in nodes.values() if node["status"] == "succeeded"
+               for key in node.get("handled_failures", [])}
+    if state.get("cancelled"):
+        return "cancelled"
+    if any(node["status"] == "failed" and key not in handled for key, node in nodes.items()):
+        return "failed"
+    if state.get("pending_tasks") or state.get("rebind", {}).get("status") == "needed":
+        return "waiting"
+    if all(node["status"] in {"succeeded", "skipped"} or key in handled for key, node in nodes.items()):
+        return "complete"
+    return "failed" if any(node["status"] == "failed" for node in nodes.values()) else "running"
+
+
 class GraphSession(Session):
     @classmethod
     def begin(
@@ -668,26 +683,7 @@ class GraphSession(Session):
     def view(self, state):
         nodes = state["nodes"]
         waits = list(state.get("pending_tasks", {}).values())
-        handled = {
-            key
-            for n in nodes.values()
-            if n["status"] == "succeeded"
-            for key in n.get("handled_failures", [])
-        }
-        done = all(
-            n["status"] in {"succeeded", "skipped"} or k in handled for k, n in nodes.items()
-        )
-        status = "running"
-        if state.get("cancelled"):
-            status = "cancelled"
-        elif any(n["status"] == "failed" and k not in handled for k, n in nodes.items()):
-            status = "failed"
-        elif waits or state.get("rebind", {}).get("status") == "needed":
-            status = "waiting"
-        elif done:
-            status = "complete"
-        elif any(n["status"] == "failed" for n in nodes.values()):
-            status = "failed"
+        status = graph_run_status(state)
         result = {
             "session_id": self.id,
             "workflow_id": state["plan"]["workflow"],

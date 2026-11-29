@@ -5,6 +5,7 @@ import re
 from ..runtime import canonical, digest
 from ..usage import number
 from .evidence import TOKEN_UNITS, reported_token_units
+from .metering import safe_metering
 from .model_context import safe_context, safe_context_limit, safe_duration, safe_finish, safe_token_budget, token_budget_issue
 from .tool_observation import received_tool, safe_observation, submitted_tool
 
@@ -59,6 +60,7 @@ def _provider_row(entry, parent_key):
         measure != "cumulative" and (measure != "delta" or sequence is None)
     ):
         return None
+    metering = safe_metering(entry.get("metering")) if outcome == "final" else None
     return {
         "request_key": digest([parent_key, ident]),
         "parent_request_key": parent_key,
@@ -66,16 +68,19 @@ def _provider_row(entry, parent_key):
         "provider_fingerprint": _ref(entry.get("provider")),
         "model_fingerprint": _ref(entry.get("model_version")),
         "settlement_state": outcome,
-        "normalizer_version": 1,
+        "normalizer_version": 2 if metering is not None else 1,
         "sequence": sequence,
         "measurement": measure,
         "units": reported_token_units(entry.get("usage") if outcome == "final" or sequence is not None else None),
+        **({"metering": metering} if metering is not None else {}),
+        **({"metering_status": "unknown"} if metering is None and outcome == "final" and "metering" in entry else {}),
     }
 
 
 def _reconcile_request(history):
     first = history[0]
-    unknown = {**first, "settlement_state": "unknown", "units": reported_token_units(None)}
+    unknown = {key: value for key, value in first.items() if key != "metering"}
+    unknown.update(settlement_state="unknown", normalizer_version=1, units=reported_token_units(None))
     if all(event["sequence"] is None for event in history):
         finals = [event for event in history if event["settlement_state"] == "final"]
         selected = finals[0] if finals else first
@@ -240,14 +245,18 @@ def _is_hash(value):
 def _project_request(row):
     units = row.get("units")
     state = row.get("settlement_state")
+    metering = safe_metering(row.get("metering"), projected=True) if state == "final" else None
     return {
         "request_key": row["request_key"],
         "parent_request_key": row["parent_request_key"],
         **{field: row[field] for field in ("item_fingerprint", "provider_fingerprint", "model_fingerprint")
            if _is_hash(row.get(field))},
-        "normalizer_version": 1,
+        "normalizer_version": 2 if metering is not None else 1,
         "sequence": number(row.get("sequence")),
         "settlement_state": state if state in ("pending", "final", "unknown") else "unknown",
         "units": {field: number(units.get(field)) if state == "final" and isinstance(units, dict) else None
                   for field in TOKEN_UNITS},
+        **({"metering": metering} if metering is not None else {}),
+        **({"metering_status": "unknown"} if metering is None and state == "final"
+           and ("metering" in row or row.get("metering_status") == "unknown") else {}),
     }

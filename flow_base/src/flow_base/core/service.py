@@ -625,12 +625,16 @@ class WorkflowService:
         self._known_run(run_id)
         return self.workspace.runtime.events(run_id, cursor=cursor, limit=limit)
 
-    def inspect_efficiency(self, run_id=None, *, work_id=None, attempt_id=None, node_path=None):
+    def inspect_efficiency(self, run_id=None, *, work_id=None, attempt_id=None, node_path=None, model_routing=None):
         from ..efficiency.waivers import annotate
 
-        if ((run_id is None) == (work_id is None)
-                or (work_id is not None and (attempt_id is not None or node_path is not None))):
-            raise FlowError("INVALID_CONFIGURATION", "請指定一項 Run 或設計工作。節點及 Attempt 屬於 Run。")
+        if (sum(value is not None for value in (run_id, work_id, model_routing)) != 1
+                or (run_id is None and (attempt_id is not None or node_path is not None))):
+            raise FlowError("INVALID_CONFIGURATION", "請指定一項 Run、設計工作或模型路由比較。節點及 Attempt 屬於 Run。")
+        if model_routing is not None:
+            from ..efficiency.model_routing import inspect_model_routing
+
+            return inspect_model_routing(self.workspace, model_routing)
         if work_id is not None:
             from ..efficiency.work import inspect_work
 
@@ -641,6 +645,7 @@ class WorkflowService:
         from ..efficiency.assessment import assess_run
         from ..efficiency.budget import inspect_run_limits
         from ..efficiency.cache_activity import inspect_cache_activity
+        from ..efficiency.cost_accounting import cost_accounting, delivery_denominator
         from ..efficiency.device import inspect_devices
         from ..efficiency.evidence import inspect_usage
         from ..efficiency.graph import inspect_graph_usage
@@ -703,6 +708,13 @@ class WorkflowService:
             result["queue_observation"] = inspect_queue(self.workspace.runtime, logdir, run_id)
         if node_path is not None:
             result["node_path"] = node_path
+        if attempt_id is None and node_path is None:
+            delivery = delivery_denominator(self.workspace.runtime, run_id,
+                                            link_graph=bool(graph and graph.get("evidence_watermark")),
+                                            terminal_graph=(graph or {}).get("terminal_state"))
+        else:
+            delivery = {"state": "filtered_scope", "qualified_deliveries": None}
+        result["cost_accounting"] = cost_accounting(result, delivery)
         result["assessment"] = assess_run(result)
         annotate(self.workspace.runtime, result["assessment"])
         return result
