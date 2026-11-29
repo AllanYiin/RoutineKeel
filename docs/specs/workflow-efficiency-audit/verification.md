@@ -1,5 +1,46 @@
 # 規格查核紀錄
 
+2026-11-29 的開發量測見 [Stage 0 基線](stage0.md)、[Stage 1 效率收據](stage1.md)、[Stage 2 派送止損](stage2.md)、[Stage 3 自動候選](stage3.md)、[Stage 4A 裝置與排程](stage4a.md)、[Stage 4B 快取與續跑](stage4b.md)、[Stage 4C 上下文與檢索](stage4c.md) 與 [Stage 4D 工具、Graph 與成本](stage4d.md)。本機候選入口與回復步驟見 [操作指引](stage6.md)。
+
+## 整合案例範圍
+
+下表的 PASS 限實跑欄所列的案例與環境。測具具有實際程序、檔案或 HTTP 往返時列明來源，合成模型與供應商案例各保留覆蓋邊界。Windows 整合試做曾發現 `Repeat.progress` 和 `RepeatProgress` 遺漏於公開 JSON Schema，重建候選前已同步產出的資料合約。詳見 `stage5-windows-integration.xml` 及 `stage5-windows-schema.xml`。
+
+| 案例 | 結果 | 實跑證據與邊界 |
+| --- | --- | --- |
+| 01 | PASS | Windows 受控 Worker 回報 CPU 與 GPU 要求失配，保存停止與裝置證據。見 [2](stage2.md)。 |
+| 02 | PASS | 本機選 CPU、純複製與全命中路徑，核對原入口和證據歸屬。見 [1](stage1.md)、[4A](stage4a.md)。 |
+| 03 | PASS | Windows 受控裝置缺失、後端不相容、未知及 CPU 回落分支。見 [2](stage2.md)、[4A](stage4a.md)。 |
+| 04 | PASS | ASR、分離、部分與全部命中及來源對照，Windows 短合成樣本與 CUDA 續跑。見 [4A](stage4a.md)、[4B](stage4b.md)。 |
+| 05 | PASS | 本機 Adapter 的 0、1、100 筆具名映射，以及本機 HTTP 服務的逐筆與集合查詢。見 [3](stage3.md)、[4D](stage4d.md)。 |
+| 06 | PASS（合成） | MCP 回報 100 筆及不透明版本的用量歸屬。正式外部模型批次 NOT_RUN。見 `tool-dispatch-regression.xml`。 |
+| 07 | PASS | 副作用、逐筆語義或人審的邊界在重播前檢查。見 [3](stage3.md)、`test_efficiency_repair.py`。 |
+| 08 | PASS | 98 筆已確認項目續用，只補兩筆本機可安全重試，遠端結果不明保留原派送。見 [3](stage3.md)、`test_host_mcp_dispatch.py`。 |
+| 09 | PASS | 本機 Session 與 Run 收據對應、遲到、缺件與重送去重。見 [1](stage1.md)、[2](stage2.md)。 |
+| 10 | PASS | 共享最後額度以實際程序競爭，對照派送與已結算小計。見 [2](stage2.md)、`test_dispatch_budget.py`。 |
+| 11 | PASS | 核對快取命中及內容、提示、授權、模型改動的失效範圍。見 [4B](stage4b.md)。 |
+| 12 | PASS | 佇列 Worker 當機接手、取消時保留進度、原請求未結算禁止重送，以及 SQLite 備份獨立還原。見 `test_execution_queue.py`、`test_efficiency_batch_adapter.py`、`test_dispatch_budget.py`、`test_host_mcp_dispatch.py`。 |
+| 13 | PASS（受控） | 本機長短輸入、慢讀取、容量超額與重跑等值。真實低顯存長片 NOT_RUN。見 [4A](stage4a.md)。 |
+| 14 | PASS（控制組） | 品質差異和缺少必要欄位會擋住採用，字幕核對涵蓋重複 ID、時間及人審，獨立案例與採用後回復可重跑。實機字幕品質負例保留原判準。見 [3](stage3.md)、[4C](stage4c.md)、`stage6-subtitle-quality.xml`。 |
+| 15 | PASS | 舊工作流入口、舊資料及缺欄位時的驗證門檻保留。缺真實裝置或付費收據的改善保留待觀測。見 `test_workspace.py`、`test_graph_contracts.py`、Studio IR 合約測試。 |
+| 16 | PASS（控制組） | 兩條字幕路徑的 N／2N、冷暖、寫入量與故障接續，以及 CUDA 舊檢查點回讀。代表性正式長片 NOT_RUN。見 [4B](stage4b.md)。 |
+
+## 最終候選驗證
+
+`tools/release.py --candidate workflow-efficiency-audit-stage6` 以 Windows CPython 3.12.11 建置並通過 APSM strict。`versions.json` 與 `SHA256SUMS` 位於候選的 `release/`。五份 ZIP 的 CRC 和 SHA-256 相符，底座 wheel 的 20 份變更來源副本及兩份 MCP 指引逐位元核對。五份 Runtime／Studio 共用合約 wheel 一致，已核對公開藍圖 Schema 及 wheel RECORD。完整 ZIP 的 SHA-256 為 `2c6ebf7df519587b0a1d2eafc823eb944771023226b3492c3bc17053e7195aa9`。
+
+| 環境 | 結果 | 主要範圍 |
+| --- | --- | --- |
+| Windows Runtime | 258 項通過，零跳過 | 最終 ZIP、CLI／MCP、條件式故障注入、舊版流程、SQLite 備份、原案例試做和候選採用／回復。見 `stage6-windows.xml`。 |
+| Windows Studio 合約 | 35 項通過，零跳過 | Studio 與 Graph 使用原有及同步後的 Schema，Workspace 讀回既有工作。見 `stage5-windows-schema.xml`。 |
+| Windows 字幕 | 68 項通過，零跳過 | 受控字幕品質、人工審閱、CSV 重複項目及時間軸接續。見 `stage6-subtitle-quality.xml`。 |
+| WSL Linux | 132 項通過，零跳過 | CPython 3.12.3 在 WSL 專用暫存環境安裝候選 wheel，依賴備齊後以 `UV_OFFLINE=1` 驗證。包含完整及分裝佈局、空白工作區試做、實際 MCP 本機 HTTP 批量、佇列故障，以及採用後回復。見 `stage6-wsl.xml`。 |
+| 原生 macOS | NOT_RUN | 本機沒有可執行 macOS 環境。 |
+
+報告和封裝核對資料位於 `dist/workflow-efficiency-audit/stage4d/`，封裝核對檔為 `workflow-efficiency-audit-stage6-audit.json`。原生 CUDA 短樣本、長片、商用供應商及實收證據各按原案例的範圍判定。Windows 與 WSL 的集合查詢皆把 100 次本機供應商往返降為 1 次並保留原結果。兩個獨立工具的合輪案例兩平台均少一個模型回合，Windows 當次較快、WSL 當次較慢，這兩個單次量測未建立穩定的延遲差異。
+
+## 規格初稿查核
+
 日期為 2026-11-27。本紀錄涵蓋規格文件的查核。Stage 0–6 開發、正式工作流實跑及效能改進數值仍待開發階段取得。
 
 | 檢查 | 結果 | 證據 |
