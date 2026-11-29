@@ -108,57 +108,75 @@ class SourceService:
     ):
         name = validate_name(name)
         records, blobs = [], {}
+        sources = []
         total = 0
         for relative, payload in sorted(files.items()):
             safe_relative(relative)
             total += len(payload)
             if len(payload) > self.limits.max_file_bytes or total > self.limits.max_total_bytes:
                 raise StudioError("INPUT_INVALID", "來源大小超過限制。")
-            document = {}
-            if Path(relative).suffix.lower() in DOCUMENT_EXTENSIONS:
-                from .documents import index_source
+            sources.append((relative, payload, hashlib.sha256(payload).hexdigest()))
+        if not sources or len(sources) > self.limits.max_files:
+            raise StudioError("INPUT_INVALID", "來源檔案數量不符合限制。")
+        content_hash = hashlib.sha256(canonical_json({
+            "files": [{"path": relative, "sha256": fingerprint} for relative, _, fingerprint in sources]
+        }).encode()).hexdigest()
 
-                preview, document, derived = index_source(
-                    self.repository.root, relative, payload, self.limits.preview_chars
-                )
-                blobs.update(derived)
+        db = self.repository.connection
+        self.projects._editable(db, project_id, expected_version)
+        previous_id = source_id or self._identical_source(db, project_id, content_hash)
+        previous = self.get(project_id, previous_id) if previous_id else None
+        if previous and previous.status != "active":
+            raise StudioError("SOURCE_REMOVED", "請新增來源，不能覆寫已移除的來源。")
+        reusable = {(item["sha256"], Path(item["path"]).suffix.lower()): item["documa"]
+                    for item in previous.manifest["files"] if "documa" in item} if previous else {}
+        provider = None
+        refreshed_indexes = False
+        for relative, payload, fingerprint in sources:
+            document = {}
+            suffix = Path(relative).suffix.lower()
+            if suffix in DOCUMENT_EXTENSIONS:
+                from routinekeel_contracts.documa import document_provider
+
+                from .documents import document_source_path, index_source, reuse_source_index
+
+                if provider is None:
+                    provider = document_provider(self.repository.root, self.repository.root)
+                document = reusable.get((fingerprint, suffix), {})
+                location = document_source_path(self.repository.root, relative, fingerprint)
+                preview = reuse_source_index(document, provider, self._blob, location, self.limits.preview_chars)
+                if preview is None:
+                    preview, document, derived = index_source(
+                        self.repository.root, relative, payload, self.limits.preview_chars, provider=provider
+                    )
+                    blobs.update(derived)
+                    refreshed_indexes = True
             else:
                 preview = (previews or {}).get(relative) or preview_file(
                     relative, payload, self.limits, allow_empty=allow_empty
                 )
-            digest = hashlib.sha256(payload).hexdigest()
-            blobs[digest] = payload
+            blobs[fingerprint] = payload
             records.append(
                 {
                     "path": relative,
-                    "sha256": digest,
+                    "sha256": fingerprint,
                     "size": len(payload),
                     "preview": asdict(preview),
                     **({"documa": document} if document else {}),
                     "observed_mtime_ns": (metadata or {}).get(relative),
                 }
             )
-        if not records or len(records) > self.limits.max_files:
-            raise StudioError("INPUT_INVALID", "來源檔案數量不符合限制。")
         kind = source_kind or (records[0]["preview"]["kind"] if len(records) == 1 else "folder")
         manifest = canonical_json({"files": records, "description": "", **(extra_metadata or {})})
-        content_hash = hashlib.sha256(
-            canonical_json(
-                {"files": [{"path": r["path"], "sha256": r["sha256"]} for r in records]}
-            ).encode()
-        ).hexdigest()
         with self.repository.transaction() as db:
             self.projects._editable(db, project_id, expected_version)
             if source_id is None:
-                # Same snapshot is idempotent, including when a folder is imported twice.
-                existing = db.execute(
-                    """SELECT s.source_id FROM studio_sources s JOIN studio_source_versions v
-                    ON s.source_id=v.source_id AND s.current_version=v.version
-                    WHERE s.project_id=? AND s.status='active' AND v.content_hash=?""",
-                    (project_id, content_hash),
-                ).fetchone()
-                if existing:
-                    return self.get(project_id, existing[0])
+                existing = self._identical_source(db, project_id, content_hash)
+                if existing is not None:
+                    if not refreshed_indexes:
+                        return self.get(project_id, existing)
+                    source_id = existing
+            if source_id is None:
                 source_id, version = "source_" + uuid4().hex, 1
                 db.execute(
                     "INSERT INTO studio_sources VALUES (?,?,1,'active')", (source_id, project_id)
@@ -182,6 +200,16 @@ class SourceService:
             )
             self._touch(db, project_id)
         return self.get(project_id, source_id)
+
+    @staticmethod
+    def _identical_source(db, project_id, content_hash):
+        existing = db.execute(
+            """SELECT s.source_id FROM studio_sources s JOIN studio_source_versions v
+            ON s.source_id=v.source_id AND s.current_version=v.version
+            WHERE s.project_id=? AND s.status='active' AND v.content_hash=?""",
+            (project_id, content_hash),
+        ).fetchone()
+        return existing[0] if existing else None
 
     @staticmethod
     def _touch(db, project_id):
@@ -274,6 +302,8 @@ class SourceService:
         from .documents import search_source
 
         source = self.get(project_id, source_id, version=version)
+        if source.status != "active":
+            raise StudioError("SOURCE_REMOVED", "來源已移除，不能再查詢其索引。")
         record = next((item for item in source.manifest["files"] if item["path"] == relative), None)
         if not record or "documa" not in record:
             raise StudioError("SOURCE_NOT_FOUND", "此來源版本沒有 Documa 文件索引。")
@@ -284,5 +314,9 @@ class SourceService:
             self._blob(record["documa"]["index_sha256"]),
             query,
             route=route,
+            expected_provider=(record["documa"].get("provider_version"),
+                               record["documa"].get("provider_implementation")),
         )
+        if self.get(project_id, source_id, version=source.version).status != "active":
+            raise StudioError("SOURCE_REMOVED", "查詢期間移除了來源。")
         return {"source_id": source_id, "version": source.version, "path": relative, **result}

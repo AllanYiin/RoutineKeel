@@ -150,6 +150,16 @@ class SkillSelection(Contract):
 
 class DocumentQuery(Contract):
     route: Literal["auto", "lexical-first", "graph-first", "overview"] = "auto"
+    max_evidence_blocks: int | None = Field(default=None, ge=1, le=300)
+    max_evidence_bytes: int | None = Field(default=None, ge=1, le=2 * 1024**2)
+    minimum_sources: int | None = Field(default=None, ge=1, le=100)
+    reuse_query: bool = False
+
+    @model_validator(mode="after")
+    def feasible_sources(self):
+        if self.minimum_sources and self.max_evidence_blocks and self.minimum_sources > self.max_evidence_blocks:
+            raise ValueError("來源數下限超過證據區塊總數上限。")
+        return self
 
 
 PARAMETERS = {

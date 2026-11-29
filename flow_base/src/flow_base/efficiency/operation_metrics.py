@@ -21,6 +21,10 @@ _COUNTS = {
     "retention": ("retained_bytes", "limit_bytes"),
     "retry": ("attempts", "max_attempts"),
     "resume": ("confirmed_items", "executed_items", "repeated_items", "stale_items_used"),
+    "document_index": ("sources", "indexes_built", "indexes_reused"),
+    "document_search": ("candidates_found", "candidates_returned", "duplicates_removed",
+                        "searches_reused", "searches_executed", "sources_found", "sources_returned",
+                        "minimum_sources"),
 }
 _TIMES = {
     "progress": ("progress_ms", "worker_ms"),
@@ -39,6 +43,8 @@ _FLAGS = {
     "resume": ("complete", "checkpoint_validated"),
     "retry": ("retried",),
     "deadline": ("operation_started",),
+    "document_index": ("stale_rejected",),
+    "document_search": ("bounded", "insufficient"),
 }
 _ENUMS = {
     "memory": {"memory_scope": {"python_heap", "process_rss"}},
@@ -46,7 +52,8 @@ _ENUMS = {
     "keys": {"factor": {"content", "prompt", "authorization", "model", "backend", "run_id", "free_vram", "path"}},
     "retry": {"failure_class": {"permanent", "rate_limit", "transient", "deadline"}},
 }
-_FINGERPRINTS = {"resource": ("resource_fingerprint",)}
+_FINGERPRINTS = {"resource": ("resource_fingerprint",),
+                 "document_search": ("source_scope", "query_fingerprint", "evidence_fingerprint")}
 _KINDS = _COUNTS.keys() | _TIMES.keys() | _FLAGS.keys() | _ENUMS.keys()
 
 

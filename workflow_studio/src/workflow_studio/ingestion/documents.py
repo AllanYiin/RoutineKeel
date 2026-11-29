@@ -5,7 +5,13 @@ import json
 from pathlib import Path
 from tempfile import NamedTemporaryFile, TemporaryDirectory
 
-from routinekeel_contracts.documa import build_document_index, documa_cli, search_document_index
+from routinekeel_contracts.documa import (
+    build_document_index,
+    documa_cli,
+    document_provider,
+    search_document_index,
+)
+from routinekeel_contracts.errors import StudioError
 
 from .models import Preview
 from .security import reject_links
@@ -16,7 +22,7 @@ def materialize_source(root, name, payload):
     folder.mkdir(exist_ok=True)
     reject_links(folder)
     fingerprint = hashlib.sha256(payload).hexdigest()
-    path = folder / (fingerprint + Path(name).suffix.lower())
+    path = document_source_path(root, name, fingerprint)
     try:
         reject_links(path)
     except FileNotFoundError:
@@ -32,6 +38,10 @@ def materialize_source(root, name, payload):
     return path
 
 
+def document_source_path(root, name, fingerprint):
+    return root / "documa_sources" / (fingerprint + Path(name).suffix.lower())
+
+
 def _preview(navigation, limit):
     text = "\n\n".join(block["body"] for block in navigation["blocks"] if block.get("body"))
     return Preview("document", text[:limit], truncated=len(text) > limit)
@@ -44,11 +54,12 @@ def preview_document(workspace, path, limit):
         return _preview(json.loads(context.read_bytes()), limit)
 
 
-def index_source(root, name, payload, limit):
-    executable = documa_cli(root)
+def index_source(root, name, payload, limit, *, provider=None):
+    executable, version, implementation = provider or document_provider(root, root)
     source = materialize_source(root, name, payload)
     with TemporaryDirectory(prefix="documa-", dir=root) as temporary:
         metadata, ir, context = build_document_index(executable, source, Path(temporary))
+        metadata.update(provider_version=version, provider_implementation=implementation)
         ir_bytes, context_bytes = ir.read_bytes(), context.read_bytes()
     preview = _preview(json.loads(context_bytes), limit)
     blobs = {}
@@ -59,13 +70,28 @@ def index_source(root, name, payload, limit):
     return preview, metadata, blobs
 
 
-def search_source(root, name, payload, context, query, *, route="auto"):
-    executable = documa_cli(root)
+def reuse_source_index(metadata, provider, load_blob, source, limit):
+    _, version, implementation = provider
+    if (metadata.get("provider_version"), metadata.get("provider_implementation")) != (version, implementation):
+        return None
+    try:
+        load_blob(metadata["ir_sha256"])
+        context = json.loads(load_blob(metadata["index_sha256"]))
+        if context.get("metadata", {}).get("sourceName") == str(source):
+            return _preview(context, limit)
+        return None
+    except (StudioError, KeyError, ValueError, TypeError, AttributeError):
+        return None
+
+
+def search_source(root, name, payload, context, query, *, route="auto", expected_provider=None):
+    executable, version, implementation = document_provider(root, root)
     source = materialize_source(root, name, payload)
     with TemporaryDirectory(prefix="documa-query-", dir=root) as temporary:
         folder = Path(temporary)
         index = folder / "context.json"
-        if json.loads(context).get("metadata", {}).get("sourceName") == str(source):
+        if (expected_provider == (version, implementation)
+                and json.loads(context).get("metadata", {}).get("sourceName") == str(source)):
             index.write_bytes(context)
         else:
             _, _, index = build_document_index(executable, source, folder)

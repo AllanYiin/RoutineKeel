@@ -1,5 +1,6 @@
 """Local Documa CLI boundary shared by Studio and Flow Base."""
 
+import hashlib
 import json
 import os
 import shutil
@@ -104,6 +105,19 @@ def call_documa(
             "DOCUMA_FAILED",
             f"Documa {arguments[0]} 執行失敗，請檢查本機安裝與輸入格式。",
         ) from exc
+
+
+def document_provider(workspace, directory):
+    executable = documa_cli(workspace)
+    version = call_documa(executable, "--version", directory=directory).get("documa_version")
+    if not isinstance(version, str) or not version:
+        raise StudioError("DOCUMA_FAILED", "Documa 未回報可核對的版本。")
+    try:
+        with executable.open("rb") as source:
+            implementation = hashlib.file_digest(source, "sha256").hexdigest()
+    except OSError as exc:
+        raise StudioError("DOCUMA_UNAVAILABLE", "無法核對 Documa 執行檔。") from exc
+    return executable, version, implementation
 
 
 def build_document_index(executable, source, folder):
