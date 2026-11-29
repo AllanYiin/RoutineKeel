@@ -2,6 +2,7 @@
 
 import json
 import shutil
+import zlib
 from pathlib import Path
 from xml.sax.saxutils import escape
 from zipfile import ZipFile
@@ -11,6 +12,7 @@ from flow_base.blueprints.adapter import BlueprintAdapter
 from flow_base.blueprints.bundled_skills import load_bundled_skills
 from flow_base.blueprints.sessions import Assets
 from flow_base.core.run_context import ACTIVE_RUN, RunContext
+from flow_base.efficiency.graph import _graph_nodes
 from flow_base.graph import documents
 from flow_base.graph.base_steps import execute_reconciliation
 from flow_base.graph.external import record_observation
@@ -299,16 +301,21 @@ def _pdf(path):
         b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
         b"<< /Length %d >>\nstream\n" % len(stream) + stream + b"\nendstream",
     ]
+    _write_pdf(path, entries)
+
+
+def _write_pdf(path, entries):
     data = b"%PDF-1.4\n"
     offsets = []
     for number, item in enumerate(entries, 1):
         offsets.append(len(data))
         data += b"%d 0 obj\n" % number + item + b"\nendobj\n"
     xref = len(data)
-    data += b"xref\n0 6\n0000000000 65535 f \n" + b"".join(
+    size = len(entries) + 1
+    data += b"xref\n0 %d\n0000000000 65535 f \n" % size + b"".join(
         b"%010d 00000 n \n" % v for v in offsets
     )
-    data += b"trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % xref
+    data += b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (size, xref)
     path.write_bytes(data)
 
 
@@ -342,17 +349,213 @@ def documa_executable():
     return Path(executable)
 
 
+def _mixed_pdf(path, text):
+    from PIL import Image, ImageDraw, ImageFont
+
+    scan = Image.new("RGB", (960, 600), "white")
+    draw = ImageDraw.Draw(scan)
+    draw.text((70, 145), "SCAN TOKEN RAVEN 742", fill="black", font=ImageFont.load_default(size=48))
+    pixels = zlib.compress(scan.tobytes())
+
+    def stream(payload):
+        return b"<< /Length %d >>\nstream\n" % len(payload) + payload + b"\nendstream"
+
+    _write_pdf(path, [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R 6 0 R 9 0 R] /Count 3 >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 480 300] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+        stream(b"BT /F1 14 Tf 35 205 Td (" + text.encode("ascii") + b") Tj ET"),
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 480 300] /Resources << /XObject << /Scan 7 0 R >> >> /Contents 8 0 R >>",
+        b"<< /Type /XObject /Subtype /Image /Width 960 /Height 600 /ColorSpace /DeviceRGB /BitsPerComponent 8 "
+        b"/Filter /FlateDecode /Length %d >>\nstream\n" % len(pixels) + pixels + b"\nendstream",
+        stream(b"q 480 0 0 300 0 0 cm /Scan Do Q"),
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 480 300] >>",
+    ])
+
+
+def _pdf_ocr_graph(source):
+    inputs = {"pdf": {"$file": source.name}, "query": "RAVEN 742"}
+    graph = graph_with(
+        {"pdf": "file", "query": "string", "document_indexes": "object"},
+        [task_node(DOCUMENT_SEARCH, "search", {"indexes": "input://document_indexes", "query": "input://query"},
+                   parameters={"route": "lexical-first", "image_ocr": True, "reuse_query": True})],
+        {"results": "artifact://search/matches"}, inputs, {"results": []},
+    )
+    graph["quality_contract"][DESIGN_KEY] = 1
+    return graph, inputs
+
+
+def test_pdf_ocr_uses_a_separate_index_and_cites_the_original_scan_page(tmp_path, documa_executable, monkeypatch):
+    from routinekeel_contracts import documa
+
+    source = tmp_path / "mixed.pdf"
+    _mixed_pdf(source, "NATIVE ANCHOR 317, retain the original text.")
+    graph, inputs = _pdf_ocr_graph(source)
+    runtime, plan, bindings = setup(tmp_path, graph)
+    calls = []
+    invoke = documa.call_documa
+    worker = documa._ocr_worker
+    executable, version, _ = documa.document_provider(tmp_path, tmp_path)
+    selective = documa.selective_pdf_ocr_provider(executable, version, tmp_path)
+
+    def counted(executable, *args, **kwargs):
+        if "--ocr" in args:
+            calls.append("whole_document")
+        return invoke(executable, *args, **kwargs)
+
+    def counted_worker(python, action, *args, **kwargs):
+        if action == "recognize":
+            calls.append("selected_pages")
+            assert json.loads(args[-1]) == [2]
+        return worker(python, action, *args, **kwargs)
+
+    monkeypatch.setattr(documa, "call_documa", counted)
+    monkeypatch.setattr(documa, "_ocr_worker", counted_worker)
+    with monkeypatch.context() as legacy:
+        legacy.setattr(documents, "selective_pdf_ocr_provider", lambda *_: None)
+        previous = GraphSession.begin(runtime, plan, {"inputs": inputs}, tmp_path, bindings)
+    assert previous["status"] == "complete"
+    old_result, = previous["outputs"]["results"]
+    assert old_result["ocr"]["full_page_ocr"] == 2 and old_result["ocr"]["other_pages_ocr"] == 1
+    native, = previous["document_indexes"].values()
+    stored_ir = Assets(runtime).resolve(native["ir"])
+    before = stored_ir.read_bytes()
+
+    view = GraphSession.begin(runtime, plan, {"inputs": inputs}, tmp_path, bindings)
+    assert view["status"] == "complete", view["nodes"]
+    result, = view["outputs"]["results"]
+    assert view["document_indexes"] == previous["document_indexes"] and stored_ir.read_bytes() == before
+    assert result["ocr"] == {"mode": "image_ocr", "pages": 3, "native_pages": 1, "scan_candidates": 1,
+                            "full_page_ocr": 1 if selective else 2, "native_pages_ocr": 0,
+                            "other_pages_ocr": 0 if selective else 1, "scan_pages_read": 1,
+                            "low_confidence_pages": 0, "image_ocr": 0,
+                            **({"strategy": "selected_pages"} if selective else {})}
+    assert result["index"] != native["index"]
+    if selective:
+        assert result["index"] != old_result["index"]
+    citation = next(row for row in result["candidates"] if "RAVEN 742" in row["snippet"])
+    assert citation["sourceSpan"]["pageRefs"] == [2] and citation["sourceSpan"]["bboxRefs"]
+
+    repeated = GraphSession.begin(runtime, plan, {"inputs": inputs}, tmp_path, bindings)
+    assert repeated["outputs"] == view["outputs"]
+    assert calls == (["whole_document", "selected_pages"] if selective else ["whole_document"])
+    with monkeypatch.context() as legacy:
+        legacy.setattr(documents, "selective_pdf_ocr_provider", lambda *_: None)
+        restored = GraphSession.begin(runtime, plan, {"inputs": inputs}, tmp_path, bindings)
+    assert restored["outputs"] == previous["outputs"]
+    native_results, = documents.search_indexes(runtime, Assets(runtime), view["document_indexes"], "NATIVE ANCHOR")
+    assert native_results["index"] == native["index"] and "ocr" not in native_results
+    assert any("NATIVE ANCHOR" in row["snippet"] for row in native_results["candidates"])
+
+    project = studio_request(tmp_path, "create", {"name": "混合 PDF", "task": "保留掃描頁引用"})
+    attached = studio_request(tmp_path, "attach", {"project_id": project["project_id"],
+                              "expected_revision": project["revision"], "path": str(source)})
+    query = {"project_id": project["project_id"], "source_id": attached["source_id"],
+             "version": attached["version"], "relative": source.name, "query": "RAVEN 742", "route": "lexical-first"}
+    studio_found = studio_request(tmp_path, "search_document", {**query, "image_ocr": True})
+    assert studio_found["ocr"] == result["ocr"]
+    assert any("RAVEN 742" in row["snippet"] and row["sourceSpan"]["pageRefs"] == [2]
+               for row in studio_found["candidates"])
+    original = studio_request(tmp_path, "search_document", {**query, "query": "NATIVE ANCHOR"})
+    assert "ocr" not in original and any("NATIVE ANCHOR" in row["snippet"] for row in original["candidates"])
+
+
+def test_documa_ocr_selection_skips_native_only_and_rejects_replaced_original_text(tmp_path, documa_executable, monkeypatch):
+    from routinekeel_contracts import documa
+
+    native_only = tmp_path / "native.pdf"
+    _pdf(native_only)
+    raw_dir = tmp_path / "native"
+    raw_dir.mkdir()
+    _, ir, _ = documa.build_document_index(documa_executable, native_only, raw_dir)
+    with monkeypatch.context() as control:
+        control.setattr(documa, "call_documa", lambda *_args, **_kw: pytest.fail("native-only OCR ran"))
+        candidate, receipt = documa.build_pdf_ocr_candidate(documa_executable, native_only, ir, raw_dir)
+    assert candidate is None and receipt["mode"] == "native_only" and receipt["full_page_ocr"] == 0
+
+    sparse = tmp_path / "sparse.pdf"
+    _mixed_pdf(sparse, "N")
+    runtime = Runtime(tmp_path / "share_states")
+    assets = Assets(runtime)
+    indexes = documents.index_documents(runtime, assets, [assets.store(sparse)])
+    with monkeypatch.context() as legacy:
+        legacy.setattr(documents, "selective_pdf_ocr_provider", lambda *_: None)
+        with pytest.raises(FlowError, match="已保留原始文件索引") as error:
+            documents.search_indexes(runtime, assets, indexes, "RAVEN 742", image_ocr=True)
+    assert error.value.code == "DOCUMENT_OCR_INCOMPLETE"
+    executable, version, _ = documa.document_provider(tmp_path, tmp_path)
+    if documa.selective_pdf_ocr_provider(executable, version, tmp_path):
+        found, = documents.search_indexes(runtime, assets, indexes, "RAVEN 742", image_ocr=True)
+        assert found["ocr"]["full_page_ocr"] == 1 and found["ocr"]["native_pages_ocr"] == 0
+        assert found["candidates"][0]["sourceSpan"]["pageRefs"] == [2]
+    assert documents.index_documents(runtime, assets, list(indexes)) == indexes
+
+
+@pytest.mark.parametrize(("defect", "mode"), [
+    ("low_confidence", "scan_unresolved"),
+    ("changed_bbox", "native_changed"),
+    ("outside_scope", "scan_unresolved"),
+])
+def test_selected_pdf_ocr_rejects_unverified_page_results(tmp_path, monkeypatch, defect, mode):
+    from routinekeel_contracts import documa
+
+    source = tmp_path / "mixed.pdf"
+    native = tmp_path / "native.json"
+    pages = [
+        {"page_number": 1, "images": [], "blocks": [
+            {"id": "p1", "bbox": [0, 0, 20, 10], "text": {"raw_text": "original"}},
+        ]},
+        {"page_number": 2, "images": [{}], "blocks": []},
+        {"page_number": 3, "images": [], "blocks": []},
+    ]
+    document = {"id": "fixture", "source_name": str(source), "pages": pages}
+    native.write_text(json.dumps(document), encoding="utf-8")
+    original = native.read_bytes()
+
+    def recognize(_python, action, _cli, _version, _fingerprint, source_arg, ir, output, selected, *, directory):
+        assert action == "recognize" and ir == native and source_arg == source and json.loads(selected) == [2]
+        pages[1]["blocks"] = [{"id": "p2-ocr", "bbox": [5, 5, 15, 15], "text": {"raw_text": "scan evidence"}}]
+        report = [{"page": 2, "mode": "full-page", "blocks_created": 1}]
+        if defect == "low_confidence":
+            pages[1]["metadata"] = {"ocr_low_confidence": True}
+        if defect == "changed_bbox":
+            pages[0]["blocks"][0]["bbox"] = [0, 0, 21, 10]
+        if defect == "outside_scope":
+            report.append({"page": 3, "mode": "full-page", "blocks_created": 0})
+        output.write_text(json.dumps(document), encoding="utf-8")
+        return {"document_id": "fixture", "ocr": {"pages": report}}
+
+    monkeypatch.setattr(documa, "_ocr_worker", recognize)
+    monkeypatch.setattr(documa, "call_documa", lambda *_args, **_kwargs: pytest.fail("rejected OCR reached Documa CLI"))
+    selective = documa.SelectivePdfOcr(tmp_path / "python", "0.9.0", "a" * 64, "b" * 64)
+    candidate, receipt = documa.build_pdf_ocr_candidate(tmp_path / "documa", source, native, tmp_path, selective=selective)
+    assert candidate is None and receipt["mode"] == mode and native.read_bytes() == original
+    if defect == "low_confidence":
+        assert receipt["low_confidence_pages"] == 1 and receipt["scan_pages_read"] == 0
+    with pytest.raises(StudioError) as error:
+        documa.require_complete_pdf_ocr(receipt)
+    assert error.value.code == "DOCUMENT_OCR_INCOMPLETE"
+
+
 def test_documa_indexes_pdf_and_docx_and_searches_in_runtime_and_studio(
     tmp_path, documa_executable, monkeypatch
 ):
     real_build = documents._build
+    real_search = documents.search_document_index
     parsed = []
+    searched = []
 
     def observe_build(executable, assets, source, version):
         parsed.append(source.suffix)
         return real_build(executable, assets, source, version)
 
+    def observe_search(executable, index, query, **kwargs):
+        searched.append(index.name)
+        return real_search(executable, index, query, **kwargs)
+
     monkeypatch.setattr(documents, "_build", observe_build)
+    monkeypatch.setattr(documents, "search_document_index", observe_search)
     _pdf(tmp_path / "example.pdf")
     _docx(tmp_path / "example.docx")
     inputs = {
@@ -372,7 +575,8 @@ def test_documa_indexes_pdf_and_docx_and_searches_in_runtime_and_studio(
                 DOCUMENT_SEARCH,
                 "search",
                 {"indexes": "input://document_indexes", "query": "input://query"},
-                parameters={"route": "graph-first"},
+                parameters={"route": "graph-first", "max_evidence_blocks": 2,
+                            "max_evidence_bytes": 4_096, "minimum_sources": 2, "reuse_query": True},
             )
         ],
         {"results": "artifact://search/matches"},
@@ -390,6 +594,7 @@ def test_documa_indexes_pdf_and_docx_and_searches_in_runtime_and_studio(
     }
     for result in view["outputs"]["results"]:
         assert result["route"] == "graph-first" and result["graph_used"]
+        assert len(result["candidates"]) == 1 and result["candidates"][0]["blockId"]
         assert any(
             "reconciliation" in row.get("snippet", "") for row in result["candidates"]
         )
@@ -400,6 +605,7 @@ def test_documa_indexes_pdf_and_docx_and_searches_in_runtime_and_studio(
         == view["document_indexes"]
     )
     assert sorted(parsed) == [".docx", ".pdf"]
+    assert len(searched) == 2
     with pytest.raises(FlowError, match="底座派生"):
         GraphSession.begin(
             runtime,
@@ -438,6 +644,7 @@ def test_documa_indexes_pdf_and_docx_and_searches_in_runtime_and_studio(
     _docx(tmp_path / "example.docx", "reconciliation updated figures")
     revised = GraphSession.begin(runtime, plan, {"inputs": inputs}, tmp_path, bindings)
     assert sorted(parsed) == [".docx", ".docx", ".pdf"]
+    assert len(searched) == 3
     assert set(revised["document_indexes"]) != set(view["document_indexes"])
     assert any(
         "updated figures" in row.get("snippet", "")
@@ -689,6 +896,14 @@ def test_model_critic_revise_and_judge_use_host_receipts(
             return
         view = _model_reply(session, view, {"candidate": "Revised text with details"})
     assert view["pending"]["step"] == "judge"
+    rows, _ = _graph_nodes(read_json(session.path), session.id, "")
+    revision = next(row for row in rows if row["node_path"] == "revise")
+    if passed:
+        assert revision["model_short_circuit"] == {
+            "reason": "revision_not_required", "model_capable_steps": 1, "model_calls": 0,
+        }
+    else:
+        assert "model_short_circuit" not in revision
     assert view["pending"]["inputs"]["candidate"] == (
         "Original text" if passed else "Revised text with details"
     )

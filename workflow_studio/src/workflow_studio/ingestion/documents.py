@@ -12,6 +12,7 @@ from routinekeel_contracts.documa import (
     document_provider,
     require_complete_pdf_ocr,
     search_document_index,
+    selective_pdf_ocr_provider,
 )
 from routinekeel_contracts.errors import StudioError
 
@@ -104,7 +105,8 @@ def search_source(root, name, payload, context, query, *, route="auto", expected
         if native_ir is not None:
             ocr_folder = folder / "ocr"
             ocr_folder.mkdir()
-            candidate, receipt = build_pdf_ocr_candidate(executable, source, ir, ocr_folder)
+            selective = selective_pdf_ocr_provider(executable, version, folder)
+            candidate, receipt = build_pdf_ocr_candidate(executable, source, ir, ocr_folder, selective=selective)
             require_complete_pdf_ocr(receipt)
             if candidate is not None:
                 _, _, index = candidate

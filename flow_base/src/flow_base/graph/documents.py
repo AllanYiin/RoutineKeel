@@ -14,6 +14,7 @@ from routinekeel_contracts.documa import (
     document_provider,
     require_complete_pdf_ocr,
     search_document_index,
+    selective_pdf_ocr_provider,
 )
 from routinekeel_contracts.domain_assets import canonical_json
 from routinekeel_contracts.errors import StudioError
@@ -97,13 +98,13 @@ def _intact(assets, record, source):
     return _context_path(assets, record, source) is not None
 
 
-def _ocr_index(runtime, assets, token, native, executable, version, implementation):
+def _ocr_index(runtime, assets, token, native, executable, version, implementation, selective):
     source = assets.resolve(token)
 
     def build():
         with TemporaryDirectory(prefix="rk-documa-ocr-", dir=assets.root) as folder:
             candidate, receipt = build_pdf_ocr_candidate(
-                executable, source, assets.resolve(native["ir"]), Path(folder),
+                executable, source, assets.resolve(native["ir"]), Path(folder), selective=selective,
             )
             if receipt["mode"] != "native_only" and candidate is None:
                 record_operation(runtime, "document_ocr", receipt)
@@ -114,8 +115,11 @@ def _ocr_index(runtime, assets, token, native, executable, version, implementati
             return {"index": {**document, "ir": assets.store(ir), "index": assets.store(context),
                               "source_location_fingerprint": digest(str(source))}, "receipt": receipt}
 
+    cache_inputs = [token, native["ir"], version, implementation]
+    if selective is not None:
+        cache_inputs.append(selective.fingerprint)
     prepared, hit = cached_step(
-        runtime, _OCR_INDEX, [token, native["ir"], version, implementation], build,
+        runtime, _OCR_INDEX, cache_inputs, build,
         valid=lambda result: result["index"] is None or _intact(assets, result["index"], source),
     )
     record_operation(runtime, "document_ocr", {**prepared["receipt"], "reused": hit})
@@ -144,12 +148,15 @@ def search_indexes(runtime, assets, indexes, query, *, route="auto", max_evidenc
     try:
         executable, version, implementation = document_provider(runtime.workspace_root, assets.root)
         sources = _verified_indexes(runtime, assets, indexes, version, implementation)
+        selective = selective_pdf_ocr_provider(executable, version, assets.root) if policy.image_ocr and any(
+            Path(token[6:]).suffix.lower() == ".pdf" for token, _, _ in sources
+        ) else None
         query = query.strip() if reuse_query else query
         matches, reused = [], 0
         for token, record, context in sources:
             ocr = None
             if policy.image_ocr and Path(token[6:]).suffix.lower() == ".pdf":
-                prepared = _ocr_index(runtime, assets, token, record, executable, version, implementation)
+                prepared = _ocr_index(runtime, assets, token, record, executable, version, implementation, selective)
                 ocr = prepared["receipt"]
                 if prepared["index"] is not None:
                     record = prepared["index"]

@@ -1,3 +1,4 @@
+import shutil
 import sqlite3
 
 import pytest
@@ -52,6 +53,77 @@ def test_duplicate_source_is_idempotent_and_blobs_deduplicated(tmp_path):
             ).fetchone()[0]
             == 1
         )
+
+
+def test_document_index_reuses_unchanged_files_and_removed_sources_cannot_search(tmp_path, monkeypatch):
+    from workflow_studio.ingestion import documents
+
+    folder = tmp_path / "資料"
+    folder.mkdir()
+    left = folder / "first.html"
+    right = folder / "second.html"
+    left.write_text("<html><body><p>reconciliation first version</p></body></html>", encoding="utf-8")
+    right.write_text("<html><body><p>reconciliation unchanged source</p></body></html>", encoding="utf-8")
+    built = []
+    real_build = documents.build_document_index
+
+    def observe_build(executable, source, output):
+        built.append(source.name)
+        return real_build(executable, source, output)
+
+    monkeypatch.setattr(documents, "build_document_index", observe_build)
+    with StudioService.open_workspace(tmp_path / "workspace") as studio:
+        project = studio.projects.create("index scope")
+        first = studio.sources.import_path(project.project_id, 1, folder)
+        same = studio.sources.import_path(project.project_id, 2, folder)
+        assert same == first and len(built) == 2
+        left.write_text("<html><body><p>reconciliation edited source</p></body></html>", encoding="utf-8")
+        revised = studio.sources.import_path(project.project_id, 2, folder, source_id=first.source_id)
+        unchanged = revised.manifest["files"][1]
+        assert unchanged["path"] == right.name
+        assert unchanged["documa"] == first.manifest["files"][1]["documa"]
+        assert revised.manifest["files"][0]["documa"]["index_sha256"] != first.manifest["files"][0]["documa"]["index_sha256"]
+        assert len(built) == 3
+        found = studio.sources.search_document(project.project_id, first.source_id, right.name, "reconciliation")
+        assert any("unchanged source" in row.get("snippet", "") for row in found["candidates"])
+        assert len(built) == 3
+        studio.sources.remove(project.project_id, first.source_id, 3)
+        with pytest.raises(StudioError) as caught:
+            studio.sources.search_document(project.project_id, first.source_id, right.name, "reconciliation", version=1)
+        assert caught.value.code == "SOURCE_REMOVED"
+        assert studio.sources.content(project.project_id, first.source_id, right.name, version=1) == right.read_bytes()
+
+
+def test_studio_relocation_preserves_old_snapshot_and_refreshes_index_on_import(tmp_path, monkeypatch):
+    from workflow_studio.ingestion import documents
+
+    document = tmp_path / "policy.html"
+    document.write_text("<html><body><p>reconciliation relocation fixture</p></body></html>", encoding="utf-8")
+    original = tmp_path / "first-workspace"
+    moved = tmp_path / "moved-workspace"
+    with StudioService.open_workspace(original) as studio:
+        project = studio.projects.create("relocate index")
+        source = studio.sources.import_path(project.project_id, 1, document)
+        metadata = source.manifest["files"][0]["documa"]
+    shutil.copytree(original, moved)
+    built = []
+    real_build = documents.build_document_index
+
+    def observe_build(executable, source_path, output):
+        built.append(source_path)
+        return real_build(executable, source_path, output)
+
+    monkeypatch.setattr(documents, "build_document_index", observe_build)
+    with StudioService.open_workspace(moved) as studio:
+        refreshed = studio.sources.import_path(project.project_id, 2, document)
+        updated = refreshed.manifest["files"][0]["documa"]
+        assert refreshed.source_id == source.source_id and refreshed.version == 2
+        assert updated["index_sha256"] != metadata["index_sha256"]
+        assert len(built) == 1 and built[0].is_relative_to(moved)
+        found = studio.sources.search_document(project.project_id, refreshed.source_id, document.name, "reconciliation")
+        assert any("relocation fixture" in row.get("snippet", "") for row in found["candidates"])
+        assert len(built) == 1
+        assert studio.sources.get(project.project_id, source.source_id, version=1) == source
 
 
 def test_folder_preview_and_hundred_files_without_provider(tmp_path):

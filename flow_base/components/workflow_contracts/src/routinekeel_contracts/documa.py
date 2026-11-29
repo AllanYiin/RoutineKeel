@@ -6,6 +6,8 @@ import math
 import os
 import shutil
 import subprocess
+from dataclasses import dataclass
+from importlib.resources import as_file, files
 from pathlib import Path
 
 from .errors import StudioError
@@ -76,13 +78,18 @@ def documa_cli(workspace):
 def call_documa(
     executable, *arguments, directory, timeout=120, allow_unsuccessful=False
 ):
+    return _run_documa([str(executable), *map(str, arguments)], arguments[0], directory=directory,
+                       timeout=timeout, allow_unsuccessful=allow_unsuccessful)
+
+
+def _run_documa(command, operation, *, directory, timeout=120, allow_unsuccessful=False):
     environment = {
         key: value for key, value in os.environ.items() if key.upper() in _PROCESS_ENV
     }
     environment.update(PYTHONUTF8="1", PYTHONIOENCODING="utf-8")
     try:
         result = subprocess.run(
-            [str(executable), *map(str, arguments)],
+            command,
             cwd=directory,
             capture_output=True,
             check=False,
@@ -104,7 +111,7 @@ def call_documa(
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
         raise StudioError(
             "DOCUMA_FAILED",
-            f"Documa {arguments[0]} 執行失敗，請檢查本機安裝與輸入格式。",
+            f"Documa {operation} 執行失敗，請檢查本機安裝與輸入格式。",
         ) from exc
 
 
@@ -160,18 +167,65 @@ def _text_by_page(pages):
     ).split()) for page in pages}
 
 
-def build_pdf_ocr_candidate(executable, source, native_ir, folder):
+@dataclass(frozen=True)
+class SelectivePdfOcr:
+    python: Path
+    version: str
+    installation: str
+    fingerprint: str
+
+
+def _ocr_worker(python, *args, directory, timeout=120):
+    worker = files(__package__).joinpath("documa_ocr_worker.py")
+    with as_file(worker) as script:
+        command = [str(python), "-I", "-B", "-X", "utf8", str(script), *map(str, args)]
+        return _run_documa(command, "選頁 OCR", directory=directory, timeout=timeout)
+
+
+def selective_pdf_ocr_provider(executable, version, directory):
+    if version != "0.9.0":
+        return None
+    scripts = executable.parent
+    if os.name == "nt":
+        interpreters = (scripts / "python.exe", scripts.parent / "python.exe") if scripts.name.lower() == "scripts" else (
+            scripts / "python.exe",
+        )
+    else:
+        interpreters = (scripts / "python", scripts / "python3")
+    for python in interpreters:
+        if not python.is_file():
+            continue
+        try:
+            probed = _ocr_worker(python, "probe", executable, version, directory=directory, timeout=10)
+        except StudioError:
+            continue
+        installation = probed.get("fingerprint")
+        if isinstance(installation, str) and len(installation) == 64:
+            worker = files(__package__).joinpath("documa_ocr_worker.py").read_bytes()
+            fingerprint = hashlib.sha256(installation.encode("utf-8") + worker).hexdigest()
+            return SelectivePdfOcr(python, version, installation, fingerprint)
+    return None
+
+
+def _native_page_geometry(pages, scanned):
+    return [(page["page_number"], [(block.get("id"), block.get("bbox"), (block.get("text") or {}).get("raw_text"))
+                                  for block in page["blocks"]])
+            for page in pages if page["page_number"] not in scanned]
+
+
+def build_pdf_ocr_candidate(executable, source, native_ir, folder, *, selective=None):
     """Keep the native index available while qualifying Documa's OCR output."""
     if source.suffix.lower() != ".pdf":
         return None, None
     try:
-        return _build_pdf_ocr_candidate(executable, source, native_ir, folder)
+        return _build_pdf_ocr_candidate(executable, source, native_ir, folder, selective)
     except (OSError, ValueError, KeyError, TypeError, StopIteration) as exc:
         raise StudioError("DOCUMENT_OCR_INCOMPLETE", "Documa 未提供可驗證的掃描頁證據，已保留原始文件索引。") from exc
 
 
-def _build_pdf_ocr_candidate(executable, source, native_ir, folder):
-    pages = json.loads(native_ir.read_bytes())["pages"]
+def _build_pdf_ocr_candidate(executable, source, native_ir, folder, selective):
+    native = json.loads(native_ir.read_bytes())
+    pages = native["pages"]
     native_text = {page: text for page, text in _text_by_page(pages).items() if text}
     scanned = {page["page_number"] for page in pages if page["page_number"] not in native_text and page["images"]}
     receipt = {"mode": "native_only", "pages": len(pages), "native_pages": len(native_text),
@@ -180,10 +234,18 @@ def _build_pdf_ocr_candidate(executable, source, native_ir, folder):
     if not scanned:
         return None, receipt
 
-    processed = call_documa(executable, "process", source, "--ocr", "--out", folder, directory=folder)
-    result = json.loads((folder / "documa.ir.json").read_bytes())["pages"]
-    stages = json.loads((folder / "pipeline_report.json").read_bytes())["stages"]
-    ocr = next(stage["report"] for stage in stages if stage["stage_name"] == "ocr")
+    output = folder / "documa.ir.json"
+    if selective is None:
+        processed = call_documa(executable, "process", source, "--ocr", "--out", folder, directory=folder)
+        stages = json.loads((folder / "pipeline_report.json").read_bytes())["stages"]
+        ocr = next(stage["report"] for stage in stages if stage["stage_name"] == "ocr")
+    else:
+        processed = _ocr_worker(selective.python, "recognize", executable, selective.version, selective.installation,
+                                source, native_ir, output, json.dumps(sorted(scanned)), directory=folder)
+        ocr = processed["ocr"]
+        receipt["strategy"] = "selected_pages"
+    candidate = json.loads(output.read_bytes())
+    result = candidate["pages"]
     full_pages = {page["page"] for page in ocr.get("pages", ()) if page["mode"] == "full-page"}
     scanned_read = {page["page"] for page in ocr.get("pages", ()) if page["mode"] == "full-page" and page["blocks_created"] > 0}
     native_pages_ocr = full_pages & native_text.keys()
@@ -196,6 +258,13 @@ def _build_pdf_ocr_candidate(executable, source, native_ir, folder):
                    image_ocr=ocr.get("images_ocr", 0))
     if native_pages_ocr or any(results.get(page) != text for page, text in native_text.items()):
         return None, {**receipt, "mode": "native_changed"}
+    if selective is not None and (
+        any(candidate.get(key) != native.get(key) for key in ("id", "source_name"))
+        or _native_page_geometry(pages, scanned) != _native_page_geometry(result, scanned)
+    ):
+        return None, {**receipt, "mode": "native_changed"}
+    if selective is not None and any(row["page"] not in scanned for row in ocr.get("pages", ())):
+        return None, {**receipt, "mode": "scan_unresolved"}
     if scanned != readable:
         return None, {**receipt, "mode": "scan_unresolved"}
     return _index_document(executable, processed, folder), {**receipt, "mode": "image_ocr"}
