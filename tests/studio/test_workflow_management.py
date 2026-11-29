@@ -283,12 +283,14 @@ class WorkflowManagementTest(unittest.TestCase):
             "scope_hash": refreshed["scope_hash"],
             "user_text": refreshed["confirmation"],
         }
-        with patch(
-            "flow_base.blueprints.workflow_purge._delete_rows",
-            side_effect=OSError("test interruption"),
+        with (
+            patch(
+                "flow_base.blueprints.workflow_purge._delete_rows",
+                side_effect=OSError("test interruption"),
+            ),
+            self.assertRaisesRegex(OSError, "test interruption"),
         ):
-            with self.assertRaisesRegex(OSError, "test interruption"):
-                app.workflow_design("purge", work["work_id"], confirmation)
+            app.workflow_design("purge", work["work_id"], confirmation)
         after_interrupt = app.workflow_design("preview_purge", work["work_id"], files)
         self.assertEqual(after_interrupt["scope_hash"], refreshed["scope_hash"])
         app.workflow_design("purge", work["work_id"], confirmation)
@@ -469,9 +471,11 @@ class WorkflowManagementTest(unittest.TestCase):
                 raise OSError("test rollback interruption")
             return restore(workspace, update_id)
 
-        with patch.object(workflow_rollback, "_restore", side_effect=interrupt_on_second):
-            with self.assertRaisesRegex(OSError, "rollback interruption"):
-                app.workflow_design("rollback", payload=command)
+        with (
+            patch.object(workflow_rollback, "_restore", side_effect=interrupt_on_second),
+            self.assertRaisesRegex(OSError, "rollback interruption"),
+        ):
+            app.workflow_design("rollback", payload=command)
         self.assertEqual(json.loads((folder / "flow.json").read_text())["version"], "1.0.1")
         self.assertEqual(
             app.workflow_design("preview_rollback", payload=target)["scope_hash"],

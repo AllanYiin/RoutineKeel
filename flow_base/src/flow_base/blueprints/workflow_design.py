@@ -10,7 +10,13 @@ from ..runtime import FlowError, digest
 from ..studio import studio_request
 from . import installer
 from .completion_store import CompletionStore
-from .finalized_versions import get_version, publish, release_reservation, reserve, version_records
+from .finalized_versions import (
+    get_version,
+    publish,
+    release_reservation,
+    reserve,
+    version_records,
+)
 from .source import require
 from .workflow_questions import collect_answers, confirmed_choices, reviewed_questions
 

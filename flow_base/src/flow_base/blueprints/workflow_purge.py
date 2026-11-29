@@ -191,8 +191,9 @@ def _delete_rows(path, selectors):
 
 
 def _plan(service, workflow_id, work_id, extra_files):
-    from ..graph.qualification import graph_fingerprint
     from routinekeel_contracts.graph_validator import validate_blueprint
+
+    from ..graph.qualification import graph_fingerprint
     from .completion_delivery import RUNNING, worker_alive
     from .sessions import ASSET, refs
 

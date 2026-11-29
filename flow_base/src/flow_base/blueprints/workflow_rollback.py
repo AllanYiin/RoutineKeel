@@ -1,7 +1,16 @@
 """Preview and restore a verified chain of installed workflow package versions."""
 
-from ..package_updates import (_file_state, _idle, _receipt, _recover, _restore,
-                               ensure_no_pending, package_lock, safe_path, update_root)
+from ..package_updates import (
+    _file_state,
+    _idle,
+    _receipt,
+    _recover,
+    _restore,
+    ensure_no_pending,
+    package_lock,
+    safe_path,
+    update_root,
+)
 from ..runtime import FlowError, atomic_json, digest, read_json, sha256
 from ..workspace import Manifest
 from .source import require
