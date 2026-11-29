@@ -1,11 +1,53 @@
+import json
 import shutil
 import sqlite3
+from xml.etree import ElementTree
 
 import pytest
 
 pytest.importorskip("PIL", reason="Run source ingestion tests in the declared Studio environment")
 from workflow_studio.contracts import StudioError
 from workflow_studio.service import StudioService
+
+
+@pytest.fixture
+def indexed_documents(tmp_path, monkeypatch):
+    from routinekeel_contracts import documa
+
+    executable = tmp_path / "documa-fixture"
+    executable.write_bytes(b"deterministic Documa test implementation")
+    built = []
+
+    def call(path, command, *arguments, directory):
+        assert path == executable
+        if command == "--version":
+            return {"documa_version": "fixture-1"}
+        if command == "process":
+            source = arguments[0]
+            built.append(source)
+            ir = {
+                "metadata": {"sourceName": str(source)},
+                "blocks": [{"body": ElementTree.fromstring(source.read_bytes()).findtext(".//p")}],
+            }
+            (directory / "documa.ir.json").write_text(json.dumps(ir), encoding="utf-8")
+            return {"document_id": source.stem, "parser": "html"}
+        if command == "context-build":
+            _, ir, _, index, *_ = arguments
+            index.write_bytes(ir.read_bytes())
+            return {"block_count": 1, "relation_count": 0}
+        assert command == "context-search"
+        index, query = arguments[-2:]
+        document = json.loads(index.read_bytes())
+        candidates = [
+            {"blockId": "p1", "snippet": body}
+            for block in document["blocks"]
+            if query in (body := block["body"])
+        ]
+        return {"candidates": candidates, "graphUsed": False, "route": "lexical-first"}
+
+    monkeypatch.setattr(documa, "documa_cli", lambda _workspace: executable)
+    monkeypatch.setattr(documa, "call_documa", call)
+    return built
 
 
 def test_source_lifecycle_snapshots_and_reopen(tmp_path):
@@ -56,10 +98,8 @@ def test_duplicate_source_is_idempotent_and_blobs_deduplicated(tmp_path):
 
 
 def test_document_index_reuses_unchanged_files_and_removed_sources_cannot_search(
-    tmp_path, monkeypatch
+    tmp_path, indexed_documents
 ):
-    from workflow_studio.ingestion import documents
-
     folder = tmp_path / "資料"
     folder.mkdir()
     left = folder / "first.html"
@@ -70,14 +110,7 @@ def test_document_index_reuses_unchanged_files_and_removed_sources_cannot_search
     right.write_text(
         "<html><body><p>reconciliation unchanged source</p></body></html>", encoding="utf-8"
     )
-    built = []
-    real_build = documents.build_document_index
-
-    def observe_build(executable, source, output):
-        built.append(source.name)
-        return real_build(executable, source, output)
-
-    monkeypatch.setattr(documents, "build_document_index", observe_build)
+    built = indexed_documents
     with StudioService.open_workspace(tmp_path / "workspace") as studio:
         project = studio.projects.create("index scope")
         first = studio.sources.import_path(project.project_id, 1, folder)
@@ -115,10 +148,8 @@ def test_document_index_reuses_unchanged_files_and_removed_sources_cannot_search
 
 
 def test_studio_relocation_preserves_old_snapshot_and_refreshes_index_on_import(
-    tmp_path, monkeypatch
+    tmp_path, indexed_documents
 ):
-    from workflow_studio.ingestion import documents
-
     document = tmp_path / "policy.html"
     document.write_text(
         "<html><body><p>reconciliation relocation fixture</p></body></html>", encoding="utf-8"
@@ -130,14 +161,8 @@ def test_studio_relocation_preserves_old_snapshot_and_refreshes_index_on_import(
         source = studio.sources.import_path(project.project_id, 1, document)
         metadata = source.manifest["files"][0]["documa"]
     shutil.copytree(original, moved)
-    built = []
-    real_build = documents.build_document_index
-
-    def observe_build(executable, source_path, output):
-        built.append(source_path)
-        return real_build(executable, source_path, output)
-
-    monkeypatch.setattr(documents, "build_document_index", observe_build)
+    built = indexed_documents
+    built.clear()
     with StudioService.open_workspace(moved) as studio:
         refreshed = studio.sources.import_path(project.project_id, 2, document)
         updated = refreshed.manifest["files"][0]["documa"]
