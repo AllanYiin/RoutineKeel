@@ -11,7 +11,11 @@ from pathlib import Path, PurePosixPath
 
 from routinekeel_contracts.errors import StudioError
 from routinekeel_contracts.privacy import contains_private_data
-from routinekeel_contracts.skill_files import SKILL_BUNDLE, check_skill_bundle, is_skill_text
+from routinekeel_contracts.skill_files import (
+    SKILL_BUNDLE,
+    check_skill_bundle,
+    is_skill_text,
+)
 
 from ..outputs import reject_links
 from ..package_updates import _members, _read_archive
@@ -21,7 +25,6 @@ from .adapter import ADAPTER_SOURCE
 from .finalized_versions import _candidate, get_version
 from .ir import check_with_studio
 from .source import inspect_blueprint, require
-
 
 _EMAIL = re.compile(r"(?<![\w.-])[\w.+-]+@[\w-]+(?:\.[\w-]+)*\.[A-Za-z][A-Za-z0-9-]*(?![\w.-])")
 _PRIVATE_NAME = re.compile(r"(?:^|[_.-])(?:secrets?|credentials?|passwords?|tokens?|cookies?|private)(?:[_.-]|$)",

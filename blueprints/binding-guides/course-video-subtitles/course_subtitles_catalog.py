@@ -1,10 +1,10 @@
 """Build a time-limited host inventory from the installed entries and MCP observation."""
 
-from datetime import UTC, datetime, timedelta
 import json
 import os
-from pathlib import Path
 import sys
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 from flow_base.graph.portable import local_entry
 from flow_base.runtime import atomic_json
@@ -90,9 +90,10 @@ def inventory(graph_path, facts, previous):
                 },
             )
             older = previous.get(name, {})
-            if all(older.get(key) == value for key, value in tool.items()):
-                if qualified := older.get("portable_qualification"):
-                    tool["portable_qualification"] = qualified
+            if all(older.get(key) == value for key, value in tool.items()) and (
+                qualified := older.get("portable_qualification")
+            ):
+                tool["portable_qualification"] = qualified
         tools[name] = tool
     now = datetime.now(UTC)
     return {

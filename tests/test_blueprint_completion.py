@@ -40,9 +40,10 @@ def wait_completion(
 def test_disposable_trial_keeps_evidence_and_parent_writes_durable(tmp_path, monkeypatch):
     from contextlib import closing
 
-    from flow_base import runtime
     from flow_base.blueprints.installer import _copy_trial_artifact
     from flow_base.observability.events import EventRecorder
+
+    from flow_base import runtime
 
     synchronized = []
     monkeypatch.setattr(runtime.os, "fsync", synchronized.append)
@@ -109,7 +110,11 @@ def test_ready_preflight_reuses_verified_source_and_skips_extra_tool_offers(tmp_
 
 
 def test_trial_evidence_archive_repairs_view_on_authorized_write(tmp_path):
-    from flow_base.blueprints.trial_evidence import EVIDENCE_ARCHIVE, retain_trial_evidence, verify_trial_evidence
+    from flow_base.blueprints.trial_evidence import (
+        EVIDENCE_ARCHIVE,
+        retain_trial_evidence,
+        verify_trial_evidence,
+    )
 
     source = tmp_path / "evidence" / "case-1"
     source.mkdir(parents=True)
@@ -601,7 +606,7 @@ def test_recheck_retries_failed_local_qualification_in_its_workspace(tmp_path, m
     assert workspaces == [tmp_path, tmp_path]
 
 
-def test_host_qualification_collects_missing_cases_then_checks_current_receipt(observed_inventory):
+def test_host_qualification_collects_missing_cases_then_checks_current_receipt(observed_inventory):  # noqa: F811
     graph = reader_blueprint()
     graph["quality_contract"]["golden_cases"] = ["以正式資料核對輸出"]
     tool = adapter("provider.model")
@@ -1046,7 +1051,7 @@ def test_dead_trial_worker_can_resume_same_reserved_attempt(tmp_path, monkeypatc
     service, key = draft(tmp_path, data_graph())
     with monkeypatch.context() as fault:
         fault.setattr(
-            "flow_base.blueprints.completion_delivery.subprocess.Popen",
+            "flow_base.blueprints.completion_delivery.Popen",
             lambda *args, **kwargs: SimpleNamespace(pid=2**30),
         )
         first = service.blueprint_completion(
@@ -1072,7 +1077,7 @@ def test_repeated_worker_loss_becomes_a_resumable_gap(tmp_path, monkeypatch):
 
     service, key = draft(tmp_path, data_graph())
     monkeypatch.setattr(
-        "flow_base.blueprints.completion_delivery.subprocess.Popen",
+        "flow_base.blueprints.completion_delivery.Popen",
         lambda *args, **kwargs: SimpleNamespace(pid=2**30),
     )
     state = service.blueprint_completion(
@@ -1126,7 +1131,8 @@ def test_confirmed_case_accepts_the_requested_file_and_trials(tmp_path):
     assert (tmp_path / "fixtures" / "required.txt").read_text(
         encoding="utf-8"
     ) == "fixture content"
-    assert wait_completion(service, queued)["status"] == "verified"
+    completed = wait_completion(service, queued)
+    assert completed["status"] == "verified", completed.get("trial")
 
 
 def test_declining_a_host_adapter_keeps_independent_case_work(request):

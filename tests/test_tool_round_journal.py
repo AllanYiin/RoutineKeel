@@ -2,7 +2,6 @@ import json
 from threading import Barrier, Event
 
 import pytest
-
 from flow_base.graph import qualification, tool_calls
 from flow_base.runtime import FlowError, read_json
 

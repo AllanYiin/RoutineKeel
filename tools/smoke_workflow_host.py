@@ -435,7 +435,7 @@ def main():
                 profile.mkdir(exist_ok=True)
                 command, env = build_command(host, config, workspace, f"http://127.0.0.1:{server.server_port}", profile)
                 result = subprocess.run(
-                    command, cwd=workspace, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=360,
+                    command, cwd=workspace, env=env, capture_output=True, timeout=360, check=False,
                 )
                 results[host] = result.returncode
                 prefix = f"{host}-" if args.handoff_to else ""

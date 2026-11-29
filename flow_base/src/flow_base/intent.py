@@ -4,14 +4,15 @@ from __future__ import annotations
 import json
 import os
 import re
+from functools import partial
 from pathlib import Path
 
 from pydantic import Field
 
 from .contracts import LLM, Contract
+from .efficiency.rate_gate import check_provider_cooldown, record_provider_cooldown
 from .engine import merge
 from .llm import Ledger, http_call
-from .efficiency.rate_gate import check_provider_cooldown, record_provider_cooldown
 from .observability.diagnostics import guard_secondary
 from .runtime import FlowError, canonical, digest, read_json
 from .workspace import catalog
@@ -117,7 +118,7 @@ def model_intent(workspace, text, *, source=None, output=None, transport=None, s
             except (Exception, KeyboardInterrupt) as error:
                 guard_secondary(error, {}, "dispatch_reconciliation", lambda: ledger.require_reconciliation(rid))
                 guard_secondary(error, {}, "provider_retry_after",
-                                lambda: record_provider_cooldown(workspace.runtime, settings, error))
+                                partial(record_provider_cooldown, workspace.runtime, settings, error))
                 raise
             ledger.settle(rid, response)
         choice = response['choices'][0]

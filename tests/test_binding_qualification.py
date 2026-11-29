@@ -195,7 +195,7 @@ def test_local_qualification_validates_declared_output_schemas(tmp_path, fault, 
     assert (report["lock"] is not None) == (verdict == "PASS")
 
 
-def test_host_qualification_cannot_replace_expected_output_hash_with_schema(observed_inventory):
+def test_host_qualification_cannot_replace_expected_output_hash_with_schema(observed_inventory):  # noqa: F811
     host_tool = adapter("provider.model")
     graph = reader_blueprint()
     graph["quality_contract"]["adapter_cases"] = {"read": [

@@ -253,8 +253,9 @@ def test_distributions_never_bundle_environment_or_models():
         version = tomllib.loads((project/'pyproject.toml').read_text())['project']['version']
         with zipfile.ZipFile(RELEASE/f'{archive_name}-{version}.zip') as z:
             folder = 'flow_base' if name == 'flow_base' else 'workflows/FLOW_' + folder
-            allowed = {'workflows/', 'blueprints/'}
+            allowed = set()
             if name == 'flow_base':
+                allowed = {'workflows/', 'blueprints/'}
                 for guide in (ROOT / 'blueprints/binding-guides').glob('*.json'):
                     member = guide.relative_to(ROOT).as_posix()
                     assert z.read(member) == guide.read_bytes()

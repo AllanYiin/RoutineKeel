@@ -61,7 +61,9 @@ def test_wheel_cannot_add_untracked_or_private_material(tmp_path, monkeypatch, f
 
 
 @pytest.mark.parametrize("reuse_runtime", [False, True])
-def test_archive_inventory_excludes_even_tracked_private_state(tmp_path, monkeypatch, reuse_runtime):
+def test_archive_inventory_excludes_even_tracked_private_state(
+    tmp_path, monkeypatch, reuse_runtime
+):
     builder = load_builder(monkeypatch)
     root = tmp_path / "repo"
     project, base = root / "workflow_studio", root / "flow_base"

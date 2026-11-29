@@ -4,7 +4,6 @@ import sys
 import zipfile
 
 import pytest
-
 from flow_base.adapters.host_dispatch import dispatch_host
 from flow_base.blueprints.sessions import Assets
 from flow_base.graph.external import receipt_path
@@ -14,7 +13,6 @@ from test_capability_resolver import observed_inventory  # noqa: F401
 from test_cli_binding import _ffprobe_recipe, _wave
 from test_host_model_dispatch import DIGEST, MODEL, model_server  # noqa: F401
 from test_toolchain_completion import report_graph
-
 
 TEXT = {"type": "string", "required": True}
 
@@ -43,7 +41,7 @@ def _media_cases(workspace):
 
 
 @pytest.mark.parametrize("backend", ["python", "ffprobe"])
-def test_bound_adapter_runs_in_host_model_tool_round(observed_inventory, monkeypatch, model_server, backend):
+def test_bound_adapter_runs_in_host_model_tool_round(observed_inventory, monkeypatch, model_server, backend):  # noqa: F811
     workspace = observed_inventory()
     monkeypatch.setenv("FLOW_BASE_CODEX_SESSION_FILE", str(workspace / "unused-session.jsonl"))
     endpoint, posts = model_server

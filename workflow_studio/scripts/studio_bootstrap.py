@@ -179,8 +179,11 @@ def prepare(root, bundle, workspace=None):
                 valid_marker = False
             if valid_marker and check_environment(python, studio_env, bundle["studio_version"]):
                 return python, runtime_python
-        uv = find_uv(owner / "flow_base" if (owner / "workflows").is_dir() and
-                     (owner / "flow_base").is_dir() else owner)
+        uv = find_uv(
+            owner / "flow_base"
+            if (owner / "workflows").is_dir() and (owner / "flow_base").is_dir()
+            else owner
+        )
         retired = owned(root, state / "retired_studio_envs")
         retired.mkdir(exist_ok=True)
         old = None
@@ -257,15 +260,21 @@ def main(argv=None):
     )
     args = parser.parse_args(argv)
     root = Path(__file__).resolve().parent
-    workspace = (args.workspace or (root.parent if (root.parent / "workflows").is_dir() else root)).resolve()
+    workspace = (
+        args.workspace or (root.parent if (root.parent / "workflows").is_dir() else root)
+    ).resolve()
     try:
         bundle = verify_bundle(root)
         python, runtime = prepare(root, bundle, workspace)
         if args.prepare_only:
             print(
                 json.dumps(
-                    {"ok": True, "studio_python": str(python), "runtime_python": str(runtime),
-                     "workspace": str(workspace)}
+                    {
+                        "ok": True,
+                        "studio_python": str(python),
+                        "runtime_python": str(runtime),
+                        "workspace": str(workspace),
+                    }
                 )
             )
             return 0

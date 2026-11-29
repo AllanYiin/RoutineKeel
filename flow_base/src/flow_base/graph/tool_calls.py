@@ -335,7 +335,7 @@ class ToolRoundJournal:
             started = perf_counter_ns() - self.started_ns
             try:
                 result, error = self._invoke(target, entry), None
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - Persist each tool outcome independently.
                 result, error = None, exc
             return result, error, started, perf_counter_ns() - self.started_ns
 
@@ -362,7 +362,7 @@ class ToolRoundJournal:
                         from ..efficiency.tool_observation import received_tool
 
                         entry["tool_observation"] = received_tool(entry["tool_observation"], outputs, entry["outputs_hash"])
-                except Exception as error:
+                except Exception as error:  # noqa: BLE001 - Persist each tool outcome independently.
                     code = getattr(error, "code", type(error).__name__)
                     entry.update(outcome="unknown" if code == "TOOL_RESULT_UNKNOWN" else "failed", error=code)
                 self._save()

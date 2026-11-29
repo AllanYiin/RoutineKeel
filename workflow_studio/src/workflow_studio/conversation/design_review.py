@@ -385,7 +385,8 @@ def review_sections(proposal):
                         "補充技能": "目前沒有已選的技能。宿主先盤點可用技能，再於本輪詢問是否有完整技能資料夾或 ZIP 要補充。"
                         "使用者可確認沿用目前規則繼續。"
                     }
-                    if not proposal["skill_sources"] else {}
+                    if not proposal["skill_sources"]
+                    else {}
                 ),
                 "採用的 Pattern 與能力需求": graph["provenance"].get("pattern_compositions", []),
                 "工具配置及權限": (final or draft)["tools"],
@@ -499,8 +500,12 @@ def design_progress(state):
     open_domains = proposal.get("open_design_domains", [])
     return {
         "stage": "decisions_required" if open_domains else "draft_review_required",
-        "next_action": "reply_batch" if open_domains else (
-            "prepare_workflow_submission" if proposal.get("workflow_submission") else "finalize_workflow_design"
+        "next_action": "reply_batch"
+        if open_domains
+        else (
+            "prepare_workflow_submission"
+            if proposal.get("workflow_submission")
+            else "finalize_workflow_design"
         ),
         "proposal_id": proposal["proposal_id"],
         "open_design_domains": open_domains,
@@ -705,12 +710,14 @@ def finalize(
             if reply not in {"初稿可進入定稿", "確認初稿", "同意進入定稿", "approve draft"}:
                 fail("請先在對話展示同一版初稿，並轉交使用者明確同意進入定稿的實際回覆。")
             require_shown_sections(current, shown_sections)
-            confirmation = {"draft_confirmation": {
-                "draft_id": draft_id,
-                "revision": expected_revision,
-                "user_text": draft_reply,
-                "shown_sections": shown_sections,
-            }}
+            confirmation = {
+                "draft_confirmation": {
+                    "draft_id": draft_id,
+                    "revision": expected_revision,
+                    "user_text": draft_reply,
+                    "shown_sections": shown_sections,
+                }
+            }
         graph, presentation, proof = final_presentation(studio.repository, current, review)
         final = {
             **current,
@@ -736,8 +743,13 @@ def finalize(
         project_id,
         expected_revision,
         request_id,
-        ["prepare_workflow_submission" if workflow_submission else "finalize_workflow_design",
-         draft_id, review, draft_reply, shown_sections],
+        [
+            "prepare_workflow_submission" if workflow_submission else "finalize_workflow_design",
+            draft_id,
+            review,
+            draft_reply,
+            shown_sections,
+        ],
         edit,
     )
     return updated["blueprint_proposal"]

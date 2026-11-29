@@ -10,7 +10,6 @@ from pathlib import Path
 import pytest
 from flow_base.blueprints.wheel import write_wheel
 
-
 PWSH = shutil.which("powershell")
 UV = shutil.which("uv")
 pytestmark = pytest.mark.skipif(os.name != "nt" or not PWSH or not UV or sys.version_info[:2] != (3, 12),
@@ -46,7 +45,7 @@ def run_launcher(script):
     env = {**os.environ, "UV_OFFLINE": "1", "PATH": os.pathsep.join((str(base_dir), os.environ["PATH"]))}
     return subprocess.run([PWSH, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
                            "-File", str(script), "--bootstrap-only"], env=env,
-                          capture_output=True, encoding="utf-8", errors="replace", timeout=60)
+                          capture_output=True, encoding="utf-8", errors="replace", timeout=60, check=False)
 
 
 def test_uses_existing_cpython_when_managed_install_location_is_unusable(tmp_path):

@@ -2,7 +2,7 @@
 
 ## SNAPSHOT — 當前狀態
 
-最後更新：2026-11-29T17:37+08:00
+最後更新：2026-11-29T19:03+08:00
 交接狀態：verified
 
 ### 目標與授權範圍
@@ -11,7 +11,7 @@
 
 ### 目前進度
 
-本機候選已完成封裝與隔離驗證。Stage 4D 工具、Graph 及分項費用證據已整理。Stage 5 核對 16 組附件案例並修正迴圈進展欄位的公開 Schema。Stage 6 提供 Windows 與 WSL 實測、操作指引、五份 ZIP 及 SHA-256。
+本機候選已完成封裝與隔離驗證。Stage 4D 工具、Graph 及分項費用證據已整理。Stage 5 核對 16 組附件案例並修正迴圈進展欄位的公開 Schema。Stage 6 提供 Windows 與 WSL 實測、操作指引、五份 ZIP 及 SHA-256。 已依候選時間順序保存 19 筆主題提交（77c7795 至 658ce80）。依推送請求整合遠端 main 的四筆提交，保留兩側歷史及 0.4.0 版本。
 
 ### 下一步
 
@@ -23,6 +23,7 @@
 - 原生集合介面核對實際 HTTP 請求、項目數、順序及完整輸出。100 筆從 100 次往返降至 1 次，單筆兩路都送出 1 次。
 - 正式費用、估算與本機運算分項。具有真實外部副作用的工作沿原確認與待對帳流程。
 - 同步 Repeat.progress 的靜態 Schema，藍圖執行模型與舊版相容範圍由回歸驗證。
+- 推送前以正常合併整合遠端 main。字幕觀測保留可配置本機端點、逐項收據與非同步模型清冊讀取。
 
 ### LANDMINES
 
@@ -40,6 +41,9 @@
 - dist/workflow-efficiency-audit/stage4d/workflow-efficiency-audit-stage6-audit.json
 - dist/workflow-efficiency-audit/stage4d/stage6-windows.xml
 - dist/workflow-efficiency-audit/stage4d/stage6-wsl.xml
+- dist/workflow-efficiency-audit/push-merge-runtime.xml
+- dist/workflow-efficiency-audit/push-merge-studio.xml
+- dist/workflow-efficiency-audit/push-merge-package.xml
 
 ### VALIDATION
 
@@ -48,6 +52,10 @@
 - 最終 WSL 已安裝 wheel — PASS：stage6-wsl.xml 132 項全過，零跳過。包含已安裝 CLI／MCP、試做、採用／回復、原生集合查詢與 SQLite 備份。
 - 最終封裝及文件索引 — PASS：APSM strict、5 ZIP SHA-256/CRC、20 份 wheel 來源、5 份共用合約 wheel/RECORD、2 份 MCP 指引相符。比對原附件 117 個規則 ID、16 個案例及 71 個本機連結與錨點。
 - 正式環境覆蓋 — NOT_RUN：正式長片、原生 macOS、外部供應商實收與正式發布不屬於本機候選實測範圍。已完成及暫置項目見 verification.md。
+- 合併後 Runtime 專項 — PASS：push-merge-runtime.xml，134 項通過、0 項跳過。
+- 合併後 Studio 專項 — PASS：push-merge-studio.xml，58 項通過、0 項跳過。
+- 合併後 0.4.0 隔離封裝 — PASS：push-merge-package.xml，41 項通過、0 項跳過。
+- 合併變更 lint — PASS：衝突修正與路由回執的變更檔通過 Ruff；Repo 全庫仍有 43 項 lint 檢查未通過。
 
 # HISTORY
 
@@ -1302,3 +1310,10 @@ GRAPH-05 至 08 接上未選分支、輸出消費者、純順序依賴、實際 
 <!-- devnote-review:571d48c8c7d2824883e50277 -->
 
 完成工具同輪、純結果重用及 MCP 集合往返驗收，整合回歸修正公開 Schema，重建 Stage 6 本機候選。Windows 與 WSL 的必要本機範圍通過，候選、操作及回復證據已定位，實機品質與負效能案例依使用者指示暫置。
+
+
+## [2026-11-29T19:03+08:00] 效率檢核主題提交與 main 上游整合驗證
+
+<!-- devnote-review:2b941acd99578379395ac743 -->
+
+沿階段快照完成 19 筆主題提交。初次推送因上游較新遭拒，合併 0568c9d 並解開五個檔案的衝突。保留 0.4.0 發行修正與效率檢核，重跑 Runtime、Studio 及隔離套件驗證。

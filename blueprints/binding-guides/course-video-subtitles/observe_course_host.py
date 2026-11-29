@@ -1,26 +1,25 @@
 """Observe the dedicated copyediting tool over a real local MCP connection."""
 
-import asyncio
 import argparse
-from contextlib import asynccontextmanager
+import asyncio
 import hashlib
 import json
-from pathlib import Path
 import sys
-from time import monotonic
+from contextlib import asynccontextmanager
+from pathlib import Path
 from tempfile import TemporaryDirectory
+from time import monotonic
 from urllib.request import ProxyHandler, build_opener
 
-from mcp import ClientSession, StdioServerParameters
-from mcp.client.stdio import stdio_client
 from flow_base.adapters.host_model import NoRedirect
 from flow_base.graph.external import record_observation
 from flow_base.graph.model_budget import batch_ids_match, usage_evidence
 from flow_base.graph.session import GraphSession
 from flow_base.runtime import digest, read_json
 from flow_base.workspace import Workspace
+from mcp import ClientSession, StdioServerParameters
+from mcp.client.stdio import stdio_client
 from routinekeel_contracts.domain_assets import content_hash
-
 
 DEFAULT_ENDPOINT = "http://127.0.0.1:11434"
 DEFAULT_MODEL = "gemma4:e2b"
@@ -35,10 +34,9 @@ async def connect(journal, *, batch_size=4, endpoint=DEFAULT_ENDPOINT, model=DEF
     if cancellation is not None:
         args.extend(["--cancel-file", str(cancellation)])
     command = StdioServerParameters(command=sys.executable, args=args)
-    async with stdio_client(command) as (reader, writer):
-        async with ClientSession(reader, writer) as session:
-            connection = await session.initialize()
-            yield session, connection, provider
+    async with stdio_client(command) as (reader, writer), ClientSession(reader, writer) as session:
+        connection = await session.initialize()
+        yield session, connection, provider
 
 
 async def dispatch(workspace, claimed, journal, *, reconcile=False):
@@ -97,6 +95,11 @@ async def dispatch(workspace, claimed, journal, *, reconcile=False):
     return {"outcome": result["outcome"], "measurement": measurement}
 
 
+def _local_models(endpoint):
+    with urlopen(endpoint.rstrip("/") + "/api/tags", timeout=5) as response:
+        return json.load(response)["models"]
+
+
 async def observe(cases, journal, *, batch_size=4, endpoint=DEFAULT_ENDPOINT, model=DEFAULT_MODEL):
     tool_name = "course_ollama_copyedit"
     async with connect(journal, batch_size=batch_size, endpoint=endpoint, model=model) as (session, connection, provider):
@@ -114,8 +117,7 @@ async def observe(cases, journal, *, batch_size=4, endpoint=DEFAULT_ENDPOINT, mo
             "model": model,
             "endpoint": endpoint,
         }
-        with urlopen(endpoint.rstrip("/") + "/api/tags", timeout=5) as response:
-            models = json.load(response)["models"]
+        models = await asyncio.to_thread(_local_models, endpoint)
         installed = next(item for item in models if item["name"] == model)
         facts["model_version"] = installed["digest"]
         observations = []

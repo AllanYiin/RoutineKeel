@@ -10,13 +10,12 @@ from typing import Literal
 from urllib.parse import urlsplit
 from urllib.request import ProxyHandler, Request, build_opener
 
-from mcp.server.mcpserver import MCPServer
 from filelock import FileLock
 from flow_base.adapters.host_model import NoRedirect
 from flow_base.outputs import reject_links
 from flow_base.runtime import atomic_json, digest, read_json
+from mcp.server.mcpserver import MCPServer
 from pydantic import BaseModel, ConfigDict, Field
-
 
 MODEL = "gemma4:e2b"
 ENDPOINT = "http://127.0.0.1:11434"

@@ -60,7 +60,7 @@ def _run_model(operation, data):
 
 def _wav(stream):
     try:
-        audio = wave.open(stream, "rb")
+        audio = wave.open(stream, "rb")  # noqa: SIM115 - The caller enters the validated reader.
     except (wave.Error, EOFError) as exc:
         raise ValueError("素材不是有效的 PCM WAV") from exc
     if (audio.getframerate(), audio.getnchannels(), audio.getsampwidth()) != (RATE, 1, 2):

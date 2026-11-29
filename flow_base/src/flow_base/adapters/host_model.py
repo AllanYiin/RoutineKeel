@@ -117,7 +117,7 @@ def _stream_delta(service, session_id, task_id, view, sequence, text):
 
 def _collect_proposals(proposals, fragments):
     if not isinstance(fragments, list):
-        raise ValueError("Invalid native tool call list")
+        raise ValueError("Invalid native tool call list")  # noqa: TRY004 - Invalid provider payload.
     for item in fragments:
         function = item.get("function", {})
         ident, name, arguments = item.get("id"), function.get("name"), function.get("arguments")

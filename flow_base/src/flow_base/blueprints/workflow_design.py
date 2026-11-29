@@ -14,7 +14,6 @@ from .finalized_versions import get_version, publish, release_reservation, reser
 from .source import require
 from .workflow_questions import collect_answers, reviewed_questions
 
-
 WORK_ID = re.compile(r"design_[a-f0-9]{32}")
 STUDIO_WRITES = {
     "prepare": "prepare_workflow_draft",
@@ -192,8 +191,8 @@ def _read_history(store, state, body):
 
 
 def _start_completion(service, state):
-    from .completion import completion
     from ..evolution.proposals import from_design
+    from .completion import completion
 
     reserve(service.workspace, state["version_reference"], state["work_id"])
     origin = {"workflow_design_id": state["work_id"], "confirmed_choices": state["confirmed_choices"]}

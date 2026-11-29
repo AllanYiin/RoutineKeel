@@ -8,7 +8,13 @@ from flow_base.outputs import reject_links
 from flow_base.core.run_context import current
 from flow_base.efficiency.resource_signals import cuda_host_evidence
 from flow_base.resources import ensure_resource
-from flow_base.runtime import FlowError, Runtime, atomic_json, inspect_environment, read_json
+from flow_base.runtime import (
+    FlowError,
+    Runtime,
+    atomic_json,
+    inspect_environment,
+    read_json,
+)
 
 from .adapter import resolve_environment
 from .contracts import Options, subtitle_workflow

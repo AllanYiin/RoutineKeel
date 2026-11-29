@@ -205,7 +205,7 @@ def main(argv=None):
                                 timing = measurements[path](workspace, graph, studio_request, review,
                                                             WorkflowService(workspace), args.timeout)
                             samples[path].append({"sample": index, **timing})
-                        except Exception as exc:
+                        except Exception as exc:  # noqa: BLE001 - Record failed samples and keep measuring.
                             samples[path].append({"sample": index, "error": str(exc)})
                             print(f"{key}/{path}/{index}: {exc}", file=sys.stderr, flush=True)
             for path, measured in samples.items():

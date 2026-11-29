@@ -293,9 +293,10 @@ def resolve_task(node, workspace, *, offline=False, catalog=None):
         resources = description.get("resources") or {}
         from .model_budget import batch_rule
 
-        if batch_rule(resources, description["inputs"]):
-            if record.get("kind") == "native" or record.get("network") or "model_budget" in description["inputs"]:
-                unavailable("分批模型工具必須經本機宿主派送，且不得使用保留的模型額度欄位。")
+        if batch_rule(resources, description["inputs"]) and (
+            record.get("kind") == "native" or record.get("network") or "model_budget" in description["inputs"]
+        ):
+            unavailable("分批模型工具必須經本機宿主派送，且不得使用保留的模型額度欄位。")
         for key in ("source_id", "provider_tool"):
             if key in record:
                 description[key] = record[key]

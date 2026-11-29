@@ -16,7 +16,6 @@ from test_graph_builder import data_graph
 from test_graph_review_external import approval
 from test_graph_scheduler import setup
 
-
 GUIDE = Path(__file__).resolve().parents[1] / "blueprints/binding-guides/course-video-subtitles"
 RESOURCES = {"cost_micro_usd": 0, "model_call_batch": {"input": "segments", "size": 4}}
 
@@ -44,8 +43,8 @@ def fake_ollama(monkeypatch, provider, *, second=None):
         if len(calls) == 2 and second == "timeout":
             raise TimeoutError("No model receipt")
         edits = [
-            dict(id=segment["id"], original=segment["original"], revised=segment["original"],
-                 changes=[], needs_review=False, deleted=False)
+            {"id": segment["id"], "original": segment["original"], "revised": segment["original"],
+                 "changes": [], "needs_review": False, "deleted": False}
             for segment in segments
         ]
         if len(calls) == 2 and second == "protected":
@@ -221,9 +220,9 @@ def test_approved_scope_contains_computed_hard_limit_and_requires_measured_recei
     record_observation(*receipt, usage=usage)
     with pytest.raises(FlowError, match="用量觀測"):
         session.interact("reconcile", reply)
-    measurement = dict(model_calls=3, elapsed_ms=3, batches=[
-        dict(index=index, elapsed_ms=1, outcome="succeeded") for index in range(1, 4)
-    ])
+    measurement = {"model_calls": 3, "elapsed_ms": 3, "batches": [
+        {"index": index, "elapsed_ms": 1, "outcome": "succeeded"} for index in range(1, 4)
+    ]}
     record_observation(*receipt, usage=usage, measurement=measurement)
     assert session.interact("reconcile", reply)["outputs"] == data["expected"]
 
@@ -319,15 +318,15 @@ def test_qualification_derives_budget_and_output_verdicts_from_observations(monk
             "output_hash": content_hash({} if defect == "output" and calls == 2 else case["expected"]),
             "measurement": None if defect == "missing" else {
                 "model_calls": calls, "elapsed_ms": calls, "batches": [
-                    dict(index=index, outcome="succeeded", elapsed_ms=1) for index in range(1, calls + 1)
+                    {"index": index, "outcome": "succeeded", "elapsed_ms": 1} for index in range(1, calls + 1)
                 ],
             },
         })
-    observed = dict(
-        observation="executed", request_hash="request", case_hash=case_hash, model_version="model-v1",
-        environment_fingerprint="environment", authorization_hash="a" * 64, results=results,
-        conformance={key: "PASS" for key in ("inputs", "outputs", "permissions", "timeout", "side_effects", "budget")},
-    )
+    observed = {
+        "observation": "executed", "request_hash": "request", "case_hash": case_hash, "model_version": "model-v1",
+        "environment_fingerprint": "environment", "authorization_hash": "a" * 64, "results": results,
+        "conformance": {key: "PASS" for key in ("inputs", "outputs", "permissions", "timeout", "side_effects", "budget")},
+    }
     monkeypatch.setattr(capabilities, "host_catalog", lambda workspace: {"test-copyedit": {"portable_qualification": observed}})
     conformance, behavior = _host_measure(
         None, {"request_hash": "request", "case_hashes": {"edit": case_hash}},

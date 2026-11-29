@@ -233,7 +233,11 @@ class Task:
                     if staging.exists():
                         shutil.rmtree(staging)
         if m.id and m.python_module.startswith('rk_bp_'):
-            from .blueprints.adapter import ADAPTER_SOURCE, BlueprintAdapter, workflow_module
+            from .blueprints.adapter import (
+                ADAPTER_SOURCE,
+                BlueprintAdapter,
+                workflow_module,
+            )
             if (m.python_module == workflow_module(m.id)
                     and files.get(m.python_module + '/adapter.py') == ADAPTER_SOURCE
                     and files.get(m.python_module + '/__init__.py') == b''):
