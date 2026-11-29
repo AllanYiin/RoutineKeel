@@ -15,7 +15,7 @@ uv run --locked --project workflow_studio --group dev python -m pytest tests/stu
 
 ## 建立本機候選包
 
-執行 `python tools/release.py --candidate rk-next-0.3.0-rc1`，取得獨立的 `dist/candidate-rk-next-0.3.0-rc1/release/`、`workspace/` 與 `wheels/`。每個候選名稱對應一份建置，名稱已存在時請使用另一個名稱以保留兩份版本。完整工作區 ZIP 包含使用指南、底座、Studio 與兩個參考流程。用 `SHA256SUMS` 核對下載內容，從 `versions.json` 查閱版本、大小與組成。
+執行 `python tools/release.py --candidate rk-next-0.4.0-rc1`，取得獨立的 `dist/candidate-rk-next-0.4.0-rc1/release/`、`workspace/` 與 `wheels/`。每個候選名稱對應一份建置，名稱已存在時請使用另一個名稱以保留兩份版本。完整工作區 ZIP 包含使用指南、底座、Studio 與兩個參考流程。用 `SHA256SUMS` 核對下載內容，從 `versions.json` 查閱版本、大小與組成。
 
 升級前停寫並備份工作區，特別是底座的 `state.sqlite3`、Studio 的 `studio.sqlite3`、來源、流程與成果。底座升級至 schema v005，Studio 使用 schema v15。只回退已安裝工作流套件時可用該次更新收據。降版元件與資料庫時，在另一個空目錄還原同一份工作區備份，核對資料庫完整性、已安裝版本及代表性成果，再切回使用。
 
