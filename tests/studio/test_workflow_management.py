@@ -9,6 +9,7 @@ from pathlib import Path
 from time import monotonic, sleep
 from unittest.mock import patch
 from uuid import uuid4
+from zipfile import ZipFile
 
 from flow_base.core.service import WorkflowService
 from flow_base.runtime import FlowError, sha256
@@ -114,6 +115,59 @@ class WorkflowManagementTest(unittest.TestCase):
                 break
         self.assertEqual(work["status"], "finalized", work.get("finalization"))
         return work
+
+    def transfer(self, sender, work, receiver, *, intent="build"):
+        preview = sender.workflow_design(
+            "preview_share", work["work_id"], {"destination": "share.zip"}
+        )
+        self.change(
+            sender,
+            "export_share",
+            work,
+            destination="share.zip",
+            scope_hash=preview["scope_hash"],
+            approved_skills=list(preview["skills"]),
+            user_text="確認匯出分享",
+        )
+        package = sender.workspace.root / "share.zip"
+        with ZipFile(package) as archive:
+            self.assertEqual(
+                set(archive.namelist()), {"portable-workflow.json", "source.blueprint"}
+            )
+        (receiver.workspace.root / "incoming.zip").write_bytes(package.read_bytes())
+        imported = self.change(receiver, "import_share", archive="incoming.zip", intent=intent)
+        self.assertEqual(imported["status"], "needs_binding_confirmation")
+        self.assertNotIn("finalization", receiver.workflow_design("status", imported["work_id"]))
+        binding = receiver.workflow_design("preview_import_bindings", imported["work_id"])
+        self.assertIn("copy", binding["tools"]["available_bindings"])
+        with self.assertRaisesRegex(FlowError, "重新預覽"):
+            self.change(
+                receiver,
+                "confirm_import_bindings",
+                imported,
+                scope_hash="stale",
+                user_text="確認接收端工具綁定",
+            )
+        answers = [
+            {
+                "question_id": q["question_id"],
+                "scope_hash": q["scope_hash"],
+                "value": q["options"][0]["id"],
+                "user_text": "採用第一個方案",
+            }
+            for q in binding["questions"]
+        ]
+        return self.wait_final(
+            receiver,
+            self.change(
+                receiver,
+                "confirm_import_bindings",
+                imported,
+                scope_hash=binding["scope_hash"],
+                user_text="確認接收端工具綁定",
+                answers=answers,
+            ),
+        )
 
     def purge(self, app, workflow_id):
         args = {"workflow_id": workflow_id}
@@ -248,6 +302,34 @@ class WorkflowManagementTest(unittest.TestCase):
             [],
         )
 
+    def test_portable_receive_then_purge_finalized_and_installed_files(self):
+        sender, receiver = self.workspace(), self.workspace()
+        work = self.finalize(sender, self.draft(sender, "portable-copy"))
+        received = self.transfer(sender, work, receiver, intent="install")
+        self.assertEqual(received["version_reference"], "portable-copy@1.0.0")
+        self.assertEqual(
+            receiver.workflow_design("versions", payload={"workflow_id": "portable-copy"})[
+                "installed"
+            ],
+            "1.0.0",
+        )
+        self.purge(sender, "portable-copy")
+        self.assertFalse((sender.workspace.root / "share.zip").exists())
+        self.assertEqual(
+            sender.workflow_design("versions", payload={"workflow_id": "portable-copy"})[
+                "verified_versions"
+            ],
+            [],
+        )
+        self.purge(receiver, "portable-copy")
+        self.assertEqual(
+            receiver.workflow_design("versions", payload={"workflow_id": "portable-copy"})[
+                "installed"
+            ],
+            None,
+        )
+        self.assertTrue((receiver.workspace.root / "incoming.zip").is_file())
+
     def adopt_update(self, app, work):
         self.assertEqual(work["finalization"]["status"], "needs_update")
         state = work["finalization"]
@@ -301,6 +383,28 @@ class WorkflowManagementTest(unittest.TestCase):
         self.assertEqual(versions["installed"], "1.0.1")
         self.assertEqual(
             [row["version"] for row in versions["verified_versions"]], ["1.0.1", "1.0.0"]
+        )
+
+    def test_portable_upgrade_is_compared_against_receivers_own_installed_version(self):
+        sender, receiver = self.workspace(), self.workspace()
+        self.finalize(receiver, self.draft(receiver, "shared-upgrade", intent="install"))
+        candidate = self.finalize(
+            sender, self.draft(sender, "shared-upgrade", version="1.0.1", graph_revision=2)
+        )
+        work = self.transfer(sender, candidate, receiver, intent="install")
+        self.assertEqual(work["base_version"]["reference"], "shared-upgrade@1.0.0")
+        self.assertEqual(
+            receiver.workflow_design("versions", payload={"workflow_id": "shared-upgrade"})[
+                "installed"
+            ],
+            "1.0.0",
+        )
+        self.adopt_update(receiver, work)
+        self.assertEqual(
+            receiver.workflow_design("versions", payload={"workflow_id": "shared-upgrade"})[
+                "installed"
+            ],
+            "1.0.1",
         )
 
 

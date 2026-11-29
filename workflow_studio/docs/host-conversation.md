@@ -23,17 +23,21 @@
 5. 用 `status` 取回實際進度。需要補件時以 `resolve` 沿原工作提交具名證據。補齊 Adapter 或工具環境後，可用 `resolve` 的 `refresh_environment` 送入目前缺口、範圍指紋與補強版次，沿用原本的流程確認。試做程序停止且顯示 `next_action=advance` 時，使用目前版次和新請求 ID 繼續原工作。顯示「工作流已定稿」後，以 `plan_workflow` 和 `submit_workflow` 執行指定版本。佇列 Worker 沿用底座的 `queue-worker`。
 
 接續長時間的設計工作時，先用 `status` 取回目前決策和待處理事項。需要查歷史時，向 `history` 傳入 `limit` 和 `after_revision` 讀取版次索引。後續頁面沿用第一頁的 `through_revision`，將 `next_after_revision` 作為下一頁的 `after_revision`。查原始答覆或證據時，以 `history` 的 `revision` 讀取該版完整的宿主視圖。只有目前校閱版次的指紋和實際答覆能用於送交定稿。
-6. 使用者要求分享時，用 `preview_share` 取得內容清單、目的位置及分享範圍指紋，展示後以 `export_share` 送交本次實際確認及同意帶出之技能名稱。接收端以 `import_share` 讀取同一 ZIP，再依自己的工具、權限與環境重新驗證。
+6. 使用者要求分享時，用 `preview_share` 取得內容清單、目的位置及分享範圍指紋，展示後以 `export_share` 送交本次實際確認及同意帶出之技能名稱。接收端以 `import_share` 匯入可攜藍圖，沿同一工作完成本機工具校閱與重新驗證。
 
 ### 對話範例
 
 使用者說「把每次輸入存成原文與大寫兩份結果」。宿主先用文字題請使用者填寫測試輸入，例如 `Gear`。若原請求包含安裝，且有待驗收的案例，宿主用選擇題詢問「先用合成案例試做」或「首次實際執行時驗收」。展示輸出預期 `Gear` 和 `GEAR` 後，用是非題取得本版的送交決定。宿主可以在同一則對話接收這三種答案的純文字回覆。
 
-定稿成功後，使用者可以說「用這版執行 `Gear`」、「安裝這一版」或「把這版匯出分享」。原請求已有安裝授權時，查看同一工作的安裝收據。後續才決定安裝時，先用 `preview_install` 展示目標工作區、版本及目前安裝狀態，取得明確同意後用 `install` 送交當版範圍指紋和實際答覆。安裝受阻時仍可指定版本執行。排除阻礙後用 `advance` 接續安裝同一個建置。將分享檔交給另一工作區安裝時，接收端用 `intent=install` 匯入並驗證。
+定稿成功後，使用者可以說「用這版執行 `Gear`」、「安裝這一版」或「把這版匯出分享」。原請求已有安裝授權時，查看同一工作的安裝收據。後續才決定安裝時，先用 `preview_install` 展示目標工作區、版本及目前安裝狀態，取得明確同意後用 `install` 送交當版範圍指紋和實際答覆。
 
 ### 新版更新與回退
 
 `versions` 依 `workflow_id` 列出目前正式版本與已驗證候選。`start_update` 以該工作流目前正式版建立修訂工作，並固定原版來源指紋。新版須遞增版本號與藍圖修訂序號。定稿和隔離驗證通過後，由同一工作的 `resolve` 依 `finalization.update` 提交回歸、變更與未見案例，比較成功後再取得 `activate_update` 核准。舊式非 Graph 發行 ZIP 沿 `update-workflow` 套用。
+
+### 可攜 ZIP 在接收端重新綁定
+
+新版 ZIP 只封裝藍圖、相容的已核准技能及內容指紋。`import_share` 可指定 `intent=build` 或 `intent=install`，傳回 `needs_binding_confirmation`。用 `preview_import_bindings` 展示接收端現有綁定、缺口、待選工具、安裝目標及驗收選項，轉交使用者實際回覆「確認接收端工具綁定」，並以 `confirm_import_bindings` 保存該版的 `scope_hash` 與選項回覆。環境變更時重新預覽。確認後才資格驗證、隔離試做及安裝。目標已有同名正式版時，更高版可沿目前正式版接續比較和採用。舊式分享 ZIP 仍可匯入，接收端同樣要確認當地綁定。
 
 ### 永久清除指定工作流
 

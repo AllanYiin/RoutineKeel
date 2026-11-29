@@ -524,7 +524,7 @@ def test_share_round_trip_revalidates_in_receiving_workspace(tmp_path, workflow_
         service.workflow_design("preview_share", state["work_id"], {"destination": "share_states/workflow.zip"})
 
     shown = service.workflow_design("preview_share", state["work_id"], request)
-    assert "flow.json" in {member["name"] for member in shown["members"]}
+    assert {member["name"] for member in shown["members"]} == {"portable-workflow.json", "source.blueprint"}
     assert not (sender / "shares").exists()
     approval = {**request, "scope_hash": shown["scope_hash"], "approved_skills": [], "user_text": "確認匯出分享"}
     with pytest.raises(FlowError, match="明確同意"):
@@ -539,11 +539,14 @@ def test_share_round_trip_revalidates_in_receiving_workspace(tmp_path, workflow_
 
     path = receiver / "workflow.zip"
     path.write_bytes((sender / request["destination"]).read_bytes())
+    from io import BytesIO
+
     with ZipFile(path) as package, ZipFile(receiver / "unsafe.zip", "w") as altered:
-        ir = json.loads(package.read("graph_copy/workflow.ir.json"))
-        assert not {"project_id", "proposal_id", "interview_revision"} & ir["provenance"].keys()
+        with ZipFile(BytesIO(package.read("source.blueprint"))) as source:
+            graph = json.loads(source.read("design/blueprint.json"))
+        assert not {"project_id", "proposal_id", "interview_revision"} & graph["provenance"].keys()
         for name in package.namelist():
-            body = b'{"api_key":"fixture"}' if name.endswith("/settings.example.json") else package.read(name)
+            body = b'{"api_key":"fixture"}' if name == "portable-workflow.json" else package.read(name)
             altered.writestr(name, body)
     target = WorkflowService(receiver)
     with pytest.raises(FlowError) as exc:
@@ -556,7 +559,19 @@ def test_share_round_trip_revalidates_in_receiving_workspace(tmp_path, workflow_
                 "archive": "workflow.zip", "archive_sha256": receipt["archive_sha256"], "request_id": "receive",
             })
             assert response["ok"], response
-            return response["result"]
+            imported = response["result"]
+            assert imported["status"] == "needs_binding_confirmation"
+            assert "finalization" not in imported
+            binding = await call(host, "workflow_design", operation="preview_import_bindings",
+                                 work_id=imported["work_id"])
+            assert binding["ok"], binding
+            confirmed = await call(host, "workflow_design", operation="confirm_import_bindings",
+                                   work_id=imported["work_id"], payload={
+                "expected_revision": imported["revision"], "request_id": "local-binding-confirmation",
+                "scope_hash": binding["result"]["scope_hash"], "user_text": "確認接收端工具綁定",
+            })
+            assert confirmed["ok"], confirmed
+            return confirmed["result"]
 
     submitted = asyncio.run(receive())
     incoming = _wait(target, submitted["work_id"], recover_worker=True)

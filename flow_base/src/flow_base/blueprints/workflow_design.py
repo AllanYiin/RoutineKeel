@@ -12,7 +12,7 @@ from . import installer
 from .completion_store import CompletionStore
 from .finalized_versions import get_version, publish, release_reservation, reserve, version_records
 from .source import require
-from .workflow_questions import collect_answers, reviewed_questions
+from .workflow_questions import collect_answers, confirmed_choices, reviewed_questions
 
 WORK_ID = re.compile(r"design_[a-f0-9]{32}")
 STUDIO_WRITES = {
@@ -54,9 +54,8 @@ def _host_contract(workspace):
             "resolve": "work_id, finalization_revision, action, and required scoped evidence. Use refresh_environment after repairing a tool or adapter prerequisite.",
             "preview_install": "work_id for the finalized release and its installation scope",
             "install": "work_id, expected_revision, request_id, preview scope_hash, and actual installation approval",
-            "preview_share": "work_id and destination ZIP inside the selected workspace",
-            "export_share": "work_id, work revision, preview scope_hash, approved_skills, and actual user_text",
-            "import_share": "archive inside the receiving workspace, intent, and request_id",
+            "preview_import_bindings": "show the receiving workspace's bindings, gaps and questions for the imported work",
+            "confirm_import_bindings": "expected_revision, request_id, preview scope_hash, actual user_text and local answers",
             "preview_purge": "workflow_id or design work_id and optional extra_files for the deletion scope",
             "purge": "same selector and extra_files, scope_hash and the exact confirmation from preview_purge",
         },
@@ -222,6 +221,10 @@ def _start_completion(service, state):
 
 def _view(service, store, state, completion=None, *, observing=False):
     view = _public(state)
+    if state["status"] == "needs_binding_confirmation":
+        return {**view, "next_action": "preview_import_bindings"}
+    if state.get("imported_archive_sha256") and not state.get("confirmation_text"):
+        return view
     if not state.get("source_id"):
         return view
     try:
@@ -328,12 +331,12 @@ def _manage(service, store, state, operation, request_id, request_hash):
     allowed = {
         "pause": {"drafting", "needs_review", "finalizing"},
         "resume": {"paused"},
-        "cancel": {"drafting", "needs_review", "finalizing", "paused"},
+        "cancel": {"drafting", "needs_review", "needs_binding_confirmation", "finalizing", "paused"},
         "archive": {"cancelled", "paused", "finalized"},
     }
     require(status in allowed[operation], "目前狀態無法執行這項管理操作。")
     underlying = None
-    if operation != "archive" and state.get("source_id"):
+    if operation != "archive" and state.get("source_id") and state["status"] != "needs_binding_confirmation":
         underlying = _operate_completion(service, state, state["work_id"], operation, request_id)
     target = {"pause": "paused", "resume": state.get("resume_status"), "cancel": "cancelled",
               "archive": "archived"}[operation]
@@ -472,20 +475,24 @@ def _import_share(service, store, work_id, body, request_id, request_hash):
     supplied = supplied if supplied.is_absolute() else service.workspace.root / supplied
     reject_links(supplied)
     archive = service._path(supplied, allow_external=False)
-    manifest, raw, shared_hash = audit_import(service, archive)
+    workflow_id, version, raw, shared_hash = audit_import(service, archive)
     require("archive_sha256" not in body or body["archive_sha256"] == shared_hash,
             "分享 ZIP 與指定的指紋不符。")
-    if intent == "install" and manifest.id in service.workspace.discover(read_only=True):
-        raise FlowError("WORKFLOW_SHARE_UPDATE_REQUIRED", "此工作區已裝有同名流程，請沿用正式更新流程比較及採用。")
+    active = service.workspace.discover(read_only=True).get(workflow_id)
+    base = None
+    if active is not None:
+        require(_version_key(version) > _version_key(active.manifest.version), "可攜更新須高於本機正式版本。")
+        base = _base_design(service, f"{workflow_id}@{active.manifest.version}")
     source_id = installer.recover_embedded_draft(service.workspace, raw, hashlib.sha256(raw).hexdigest())
     completion_request = f"workflow-finalization:{work_id}"
     state = _save(store, {"work_id": work_id}, {
-        "status": "finalizing", "intent": intent, "presentation": "conversation", "workflow_id": manifest.id,
-        "version_reference": f"{manifest.id}@{manifest.version}", "source_id": source_id,
+        "status": "needs_binding_confirmation", "intent": intent, "presentation": "conversation",
+        "workflow_id": workflow_id, "version_reference": f"{workflow_id}@{version}", "source_id": source_id,
         "completion_request": completion_request, "completion_id": "completion_" + digest(completion_request)[:32],
         "confirmed_choices": [], "imported_archive_sha256": shared_hash,
+        **({"base_version": base} if base else {}),
     }, request_id, request_hash)
-    return _view(service, store, state, _start_completion(service, state))
+    return _view(service, store, state)
 
 
 def _version_key(version):
@@ -503,6 +510,58 @@ def _versions(service, body):
     fields = ("reference", "version", "work_id", "archive_sha256")
     return {"workflow_id": workflow_id, "installed": task.manifest.version if task else None,
             "verified_versions": [{key: row[key] for key in fields} for row in rows]}
+
+
+def _preview_import_bindings(service, state):
+    from ..graph.builder import preflight_graph
+    from ..graph.installed import installed_graph
+    from .workflow_questions import preview_tools
+
+    require(state["status"] == "needs_binding_confirmation", "此匯入工作目前無待確認的工具。")
+    workspace = service.workspace
+    active = workspace.discover(read_only=True).get(state["workflow_id"])
+    active_ref = f"{active.manifest.id}@{active.manifest.version}" if active else None
+    base = state.get("base_version", {})
+    require(active_ref == base.get("reference") and (
+        active_ref is None or installed_graph(workspace.root, active_ref)["blueprint_sha256"] == base["source_sha256"]
+    ), "接收端正式版本已更新，請依目前版本重新匯入。")
+    graph = service.install_workflow(draft_id=state["source_id"])["source"]["graph"]
+    readiness = preflight_graph(graph, workspace.root)
+    tools = preview_tools(workspace.root, graph, readiness)
+    questions = reviewed_questions(workspace, state, {
+        "graph": graph, "proposal_id": state["source_id"], "review_hash": readiness["fingerprint"],
+        "build_preflight": {"tools": tools},
+    })
+    scope = {
+        "workspace": str(workspace.root), "work_id": state["work_id"], "revision": state["revision"],
+        "reference": state["version_reference"],
+        "archive_sha256": state["imported_archive_sha256"], "intent": state["intent"],
+        "binding_fingerprint": readiness["fingerprint"], "tools": tools, "gaps": readiness["gaps"],
+        "build_gaps": readiness["build_gaps"],
+        "installed": {"version": active.manifest.version, "fingerprint": active.fingerprint} if active else None,
+        "questions": [question for question in questions if question["kind"] == "choice"],
+    }
+    return {**scope, "scope_hash": digest(scope)}
+
+
+def _confirm_import_bindings(service, store, state, body, request_id, request_hash):
+    require(set(body) <= {"scope_hash", "answers", "user_text"} and isinstance(body.get("user_text"), str)
+            and body["user_text"].strip().rstrip("。！.!").strip() in {
+                "確認接收端工具綁定", "Confirm local bindings",
+            },
+            "請轉交使用者實際回覆「確認接收端工具綁定」。")
+    preview = _preview_import_bindings(service, state)
+    if body.get("scope_hash") != preview["scope_hash"]:
+        raise FlowError("REVISION_CONFLICT", "接收端的環境、版本或工具已變更，請重新預覽。")
+    questions = preview["questions"]
+    answers = body.get("answers", [])
+    recorded = collect_answers({"questions": questions}, {}, answers) if answers else {}
+    require(all(row["key"] in recorded for row in questions), "請先確認各待選工具及驗收方式。")
+    state = _save(store, state, {
+        "status": "finalizing", "confirmation_text": body["user_text"],
+        "import_binding_scope": preview["scope_hash"], "confirmed_choices": confirmed_choices(questions, recorded),
+    }, request_id, request_hash)
+    return _view(service, store, state, _start_completion(service, state))
 
 
 def workflow_design(service, operation, work_id=None, payload=None):
@@ -532,10 +591,12 @@ def workflow_design(service, operation, work_id=None, payload=None):
 
         return manage_purge(service, operation, work_id, body)
     if (runtime.home / "workflow_purge_pending.json").is_file():
-        require(operation in {"history", "questions", "review_section", "preview_share", "preview_install"}, "請先接續尚未完成的工作流清除。")
+        require(operation in {"history", "questions", "review_section", "preview_share", "preview_install",
+                              "preview_import_bindings"}, "請先接續尚未完成的工作流清除。")
     request_id = body.pop("request_id", None)
     expected = body.pop("expected_revision", None)
-    observing = operation in {"status", "questions", "history", "review_section", "preview_share", "preview_install"}
+    observing = operation in {"status", "questions", "history", "review_section", "preview_share", "preview_install",
+                             "preview_import_bindings"}
     require(observing or (
         isinstance(request_id, str) and request_id.strip() and len(request_id) <= 96
         and not request_id.startswith("internal:")
@@ -562,6 +623,9 @@ def workflow_design(service, operation, work_id=None, payload=None):
             runtime.initialize()
         if observing:
             require(state is not None, "找不到這項工作流設計。")
+            if operation == "preview_import_bindings":
+                require(not body, "匯入工具預覽只接受原工作識別碼。")
+                return _preview_import_bindings(service, state)
             if operation == "preview_install":
                 require(not body, "安裝預覽只接受定稿工作識別碼。")
                 return _preview_install(service, state)
@@ -605,7 +669,9 @@ def workflow_design(service, operation, work_id=None, payload=None):
         if state is not None:
             replay = store.replay(work_id, request_id, request_hash)
             if replay is not None:
-                return _view(service, store, state) if operation in {"submit_for_finalization", "import_share", "install"} else _public(replay)
+                return _view(service, store, state) if operation in {
+                    "submit_for_finalization", "import_share", "confirm_import_bindings", "install",
+                } else _public(replay)
         if operation == "import_share":
             require(state is None, "這項移轉工作已存在。")
             return _import_share(service, store, work_id, body, request_id, request_hash)
@@ -644,6 +710,8 @@ def workflow_design(service, operation, work_id=None, payload=None):
         require(state is not None, "找不到這項工作流設計。")
         if type(expected) is not int or state["revision"] != expected:
             raise FlowError("REVISION_CONFLICT", "設計工作已更新，請先取得目前版次。")
+        if operation == "confirm_import_bindings":
+            return _confirm_import_bindings(service, store, state, body, request_id, request_hash)
         if operation == "export_share":
             from .workflow_share import export_share
 
@@ -705,17 +773,7 @@ def workflow_design(service, operation, work_id=None, payload=None):
             )
             completion_request = f"workflow-finalization:{work_id}"
             workflow = state["proposal"]["graph"]["workflow"]
-            choices = []
-            for row in questions:
-                answer = recorded[row["key"]]
-                choice = {**answer, "key": row["key"]}
-                if "cases_hash" in row:
-                    choice["cases_hash"] = row["cases_hash"]
-                else:
-                    selected = next(option for option in row["options"] if option["id"] == answer["value"])
-                    choice["selection_hash"] = digest([row["contract"], selected])
-                    choice["title"] = selected["title"]
-                choices.append(choice)
+            choices = confirmed_choices(questions, recorded)
             state = _save(store, state, {
                 "status": "finalizing", "source_id": source_id,
                 "completion_request": completion_request,

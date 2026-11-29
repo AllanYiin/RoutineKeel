@@ -155,8 +155,18 @@ def _regression_cases(root, graph, coverage):
 
 def compare(service, folder, state, baseline, params):
     source = service.install_workflow(draft_id=state["candidate_key"])["source"]
+    local_import = False
+    if state.get("design_work_id"):
+        from ..blueprints.completion_store import CompletionStore
+
+        design = CompletionStore(service.workspace.runtime).observe(state["design_work_id"]) or {}
+        local_import = bool(
+            design.get("import_binding_scope")
+            and design.get("source_id") == state["candidate_key"]
+            and design.get("base_version", {}).get("source_sha256") == state["base_source_hash"]
+        )
     require(
-        source["graph"]["provenance"].get("lineage")
+        local_import or source["graph"]["provenance"].get("lineage")
         == {"base_source_hash": state["base_source_hash"], "improvement_id": state["proposal_id"]},
         "候選藍圖與改善提案或原版本不符",
     )

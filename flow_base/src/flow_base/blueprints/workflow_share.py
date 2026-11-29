@@ -31,6 +31,8 @@ _PRIVATE_NAME = re.compile(r"(?:^|[_.-])(?:secrets?|credentials?|passwords?|toke
                            re.IGNORECASE)
 _HISTORY = {"project_id", "interview_revision", "proposal_id", "decisions_hash"}
 _OUTER = {"flow.json", "workflow.ir.json", "AGENTS.md", "README.md", "PROVENANCE.md", "settings.example.json"}
+_PORTABLE = {"portable-workflow.json", "source.blueprint"}
+_PORTABLE_FORMAT = "routinekeel.workflow.portable.v1"
 
 
 def _blocked(member, reason):
@@ -142,19 +144,19 @@ def _export_archive(workspace, item):
     wheel = _audit_wheel(manifest, files)
     source_files, skills = _source_members(wheel["source.blueprint"], remove_history=True)
     raw = _zip_source(source_files)
-    source, _ = inspect_blueprint(raw)
-    ir = _public_graph(json.loads(files["workflow.ir.json"]))
-    plan = {**json.loads(wheel["plan.json"]), "graph": ir, "graph_hash": digest(ir), "source_hash": source["source_hash"]}
-    registry = json.loads(wheel["tool-signatures.json"])
-    resolution = json.loads(wheel["conversion.json"])
-    for name, value in (("plan.json", plan), ("tool-signatures.json", registry), ("conversion.json", resolution)):
-        _audit(name, installer.encoded(value))
-    with installer._temporary_check(workspace.root, "rk-share-pack-") as area:
-        archive = installer.pack(Path(area), source, plan, raw, resolution, ir, registry)
-        manifest, files, _, archive_hash = _read_archive(archive)
-        content = archive.read_bytes()
-    _check_artifact(workspace, manifest, files, registry)
-    return content, archive_hash, files, skills
+    inspect_blueprint(raw)
+    portable = {
+        "format": _PORTABLE_FORMAT, "workflow_id": manifest.id, "version": manifest.version,
+        "source_sha256": hashlib.sha256(raw).hexdigest(),
+    }
+    members = {"portable-workflow.json": installer.encoded(portable), "source.blueprint": raw}
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        for name, data in sorted(members.items()):
+            info = zipfile.ZipInfo(name, (2020, 1, 1, 0, 0, 0))
+            archive.writestr(info, data, zipfile.ZIP_DEFLATED)
+    data = buffer.getvalue()
+    return data, hashlib.sha256(data).hexdigest(), members, skills
 
 
 def _destination(service, value):
@@ -247,7 +249,35 @@ def export_share(service, state, payload, request_id, request_hash):
 
 
 def audit_import(service, path):
+    from ..package_updates import MAX_ZIP
+
+    require(path.is_file() and 0 < path.stat().st_size <= MAX_ZIP, "分享 ZIP 不存在或超過大小限制。")
+    with path.open("rb") as stream:
+        data = stream.read(MAX_ZIP + 1)
+    require(len(data) <= MAX_ZIP and zipfile.is_zipfile(io.BytesIO(data)), "分享 ZIP 格式或大小不符。")
+    archive_digest = hashlib.sha256(data).hexdigest()
+    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        if "portable-workflow.json" in archive.namelist():
+            members = {}
+            for info, _ in _members(archive, limit=MAX_ZIP, count=2):
+                require(not info.is_dir() and info.filename == info.orig_filename
+                        and info.filename in _PORTABLE and info.filename not in members,
+                        "可攜 ZIP 含有不明或重複成員。")
+                members[info.filename] = archive.read(info)
+            require(members.keys() == _PORTABLE, "可攜 ZIP 缺少必要成員。")
+            _audit("portable-workflow.json", members["portable-workflow.json"])
+            manifest = json.loads(members["portable-workflow.json"])
+            raw = members["source.blueprint"]
+            source_files, _ = _source_members(raw, remove_history=False)
+            graph = json.loads(source_files["blueprint.json"])
+            identity = graph["workflow"]["id"], graph["workflow"]["version"]
+            require(manifest == {
+                "format": _PORTABLE_FORMAT, "workflow_id": identity[0], "version": identity[1],
+                "source_sha256": hashlib.sha256(raw).hexdigest(),
+            }, "可攜 ZIP 的工作流版本或藍圖指紋不符。")
+            return identity[0], identity[1], raw, archive_digest
     manifest, files, _, archive_hash = _read_archive(path)
+    require(archive_hash == archive_digest, "分享 ZIP 在匯入期間已變更。")
     wheel = _audit_wheel(manifest, files)
     registry = json.loads(wheel["tool-signatures.json"])
     for name in ("plan.json", "tool-signatures.json", "conversion.json"):
@@ -257,4 +287,4 @@ def audit_import(service, path):
     require((source["workflow"]["id"], source["workflow"]["version"]) == (manifest.id, manifest.version),
             "分享來源與工作流版本不一致。")
     _check_artifact(service.workspace, manifest, files, registry)
-    return manifest, wheel["source.blueprint"], archive_hash
+    return manifest.id, manifest.version, wheel["source.blueprint"], archive_hash

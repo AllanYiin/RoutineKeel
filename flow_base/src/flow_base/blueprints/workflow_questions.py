@@ -110,3 +110,18 @@ def collect_answers(state, previous, answers):
             **({"message_ref": message_ref} if message_ref else {}),
         }
     return recorded
+
+
+def confirmed_choices(questions, recorded):
+    choices = []
+    for row in questions:
+        answer = recorded[row["key"]]
+        choice = {**answer, "key": row["key"]}
+        if "cases_hash" in row:
+            choice["cases_hash"] = row["cases_hash"]
+        else:
+            selected = next(option for option in row["options"] if option["id"] == answer["value"])
+            choice["selection_hash"] = digest([row["contract"], selected])
+            choice["title"] = selected["title"]
+        choices.append(choice)
+    return choices

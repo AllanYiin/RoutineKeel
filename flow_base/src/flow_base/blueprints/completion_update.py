@@ -7,7 +7,8 @@ from .source import require
 
 def _evolution_state(service, work):
     source = service.install_workflow(draft_id=work["draft_id"])["source"]
-    proposal_id = (
+    design_id = work.get("origin", {}).get("workflow_design_id")
+    proposal_id = digest(design_id) if design_id else (
         source.get("graph", {})
         .get("provenance", {})
         .get("lineage", {})
