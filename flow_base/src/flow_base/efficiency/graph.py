@@ -3,6 +3,8 @@
 import json
 import re
 
+from routinekeel_contracts.errors import StudioError
+
 from ..graph.external import receipt_path
 from ..graph.model_budget import batch_item_summary, usage_evidence
 from ..runtime import FlowError, digest, read_json
@@ -10,6 +12,8 @@ from ..usage import number
 from .children import observed_children, tool_round_usage
 from .deterministic import deterministic_options
 from .expansion import graph_expansion
+from .graph_routes import observed_consumers, route_audit, route_observation
+from .graph_work import iteration_progress, pure_work
 from .model_work import model_candidates, model_iteration, model_short_circuit
 from .tool_observation import safe_observation
 
@@ -29,8 +33,9 @@ def inspect_graph_usage(runtime, run_id):
     state, used_bytes = _read_state(root, session_id, _MAX_SNAPSHOT_BYTES)
     if state.get("run_id") != run_id or state.get("owner_session"):
         return result
-    if state.get("cancelled") or any(row.get("status") == "failed" for row in (state.get("nodes") or {}).values()
-                                     if isinstance(row, dict)):
+    records = state.get("nodes")
+    if (isinstance(records, dict) and all(isinstance(row, dict) and "status" in row for row in records.values())
+            and (state.get("cancelled") or any(row["status"] == "failed" for row in records.values()))):
         from ..graph.session import graph_run_status
 
         status = graph_run_status(state)
@@ -68,6 +73,7 @@ def inspect_graph_usage(runtime, run_id):
         result["coverage"] = "partial"
     elif result["external_operations"] or any(
         row.get("model_short_circuit") or row.get("model_iteration")
+        or row.get("iteration_progress") or row.get("pure_work")
         or any(value is not None for value in row["units"].values())
         for row in result["nodes"]
     ):
@@ -85,7 +91,9 @@ def _graph_nodes(state, session_id, prefix):
         (row["step"], row["attempt"]): row["evidence"]
         for row in history if isinstance(row, dict) and isinstance(row.get("step"), str)
         and type(row.get("attempt")) is int and isinstance(row.get("evidence"), dict)
-        and row["evidence"].get("kind") in ("local_cache", "foreach", "iteration", "revision_not_required", "host_receipt")
+        and row["evidence"].get("kind") in (
+            "local_cache", "local_execution", "foreach", "iteration", "revision_not_required", "host_receipt", "route", "join",
+        )
     } if isinstance(history, list) else {}
     graph = (state.get("plan") or {}).get("graph") or {}
     definitions = {node["id"]: node for node in graph.get("nodes", ()) if isinstance(node, dict)
@@ -93,6 +101,14 @@ def _graph_nodes(state, session_id, prefix):
     bindings = state.get("bindings")
     bindings = bindings if isinstance(bindings, dict) else {}
     candidates = model_candidates(state, definitions, records, bindings, completions)
+    audit = route_audit(state) if any(node.get("kind") == "switch" for node in definitions.values()) else None
+    consumed = None
+    if records and not state.get("cancelled") and all(isinstance(record, dict) and record.get("status") in {"succeeded", "skipped"}
+                                                    for record in records.values()):
+        try:
+            consumed = observed_consumers(state["plan"], definitions, records)
+        except StudioError:
+            pass
     nodes, children = [], []
     for node_path, record in records.items():
         if not isinstance(record, dict):
@@ -133,6 +149,11 @@ def _graph_nodes(state, session_id, prefix):
                 definitions.get(node_path), record, completion, bindings,
             )) else {}),
             **({"model_iteration": progress} if (progress := model_iteration(definitions.get(node_path), record)) else {}),
+            **({"iteration_progress": progress} if (progress := iteration_progress(definitions.get(node_path), record)) else {}),
+            **({"pure_work": work} if (work := pure_work(
+                state, prefix, definitions.get(node_path), record, binding or {}, completion,
+            )) else {}),
+            **route_observation(state, definitions.get(node_path, {}), record, completion, definitions, bindings, consumed, audit),
             **({"model_candidate": candidates[node_path]} if node_path in candidates else {}),
             **({"deterministic_options": replacements} if replacements else {}),
         })

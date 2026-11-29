@@ -61,6 +61,15 @@ def graph_run_status(state):
     return "failed" if any(node["status"] == "failed" for node in nodes.values()) else "running"
 
 
+def pure_builtin_outputs(tool, values, outputs):
+    value = next(iter(values.values()))
+    if tool == "text.upper":
+        value = value.upper()
+    else:
+        require(tool in {"text.copy", "json.identity"}, "尚未實作指定工具")
+    return {next(iter(outputs)): value}
+
+
 class GraphSession(Session):
     @classmethod
     def begin(
@@ -77,6 +86,7 @@ class GraphSession(Session):
         owner_node=None,
         known_assets=(),
         run_id=None,
+        iteration_cache_scope=None,
     ):
         session = cls(runtime, "job_" + (key or uuid.uuid4().hex))
         with runtime.lock("blueprint:" + session.id):
@@ -136,6 +146,8 @@ class GraphSession(Session):
                 }
                 if owner_node is not None:
                     state["owner_node"] = owner_node
+                if iteration_cache_scope is not None:
+                    state["iteration_cache_scope"] = iteration_cache_scope
                 if run_id is not None:
                     state["run_id"] = run_id
                     from ..core.run_context import current
@@ -559,15 +571,22 @@ class GraphSession(Session):
                     require(digest(previous["outputs"])==previous["outputs_hash"],"純計算快取指紋不符")
                     self.complete_node(state,node,previous["outputs"],{"kind":"local_cache","source":previous["instance_id"]})
                     return
-        value = next(iter(values.values()))
-        if tool == "text.upper":
-            value = value.upper()
-        else:
-            require(tool in {"text.copy", "json.identity"}, "尚未實作指定工具")
-        output = next(iter(node["outputs"]))
+        if (state.get("iteration_cache_scope") and binding["provider"] == "builtin"
+                and node["side_effect"] == "none" and tool in {"text.copy", "text.upper", "json.identity"}):
+            from .base_steps import cached_step
+
+            reusable, hit = cached_step(
+                self.runtime, "graph.iteration.pure_task",
+                [state["iteration_cache_scope"], state["plan_hash"], binding, values, node["outputs"]],
+                lambda: {"outputs": pure_builtin_outputs(tool, values, node["outputs"]), "source": record["instance_id"]},
+            )
+            evidence = {"kind": "local_cache", "source": reusable["source"]} if hit else {"kind": "local_execution"}
+            self.complete_node(state, node, reusable["outputs"], evidence)
+            return
+        outputs = pure_builtin_outputs(tool, values, node["outputs"])
         if cache_key is not None:
             record["cache_key"]=cache_key
-        self.complete_node(state, node, {output: value}, {"kind": "local_execution"})
+        self.complete_node(state, node, outputs, {"kind": "local_execution"})
 
     def advance(self, state):
         if state.get("lineage"):

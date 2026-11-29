@@ -4,6 +4,8 @@ from ..runtime import digest
 from .cache_activity import cache_findings
 from .cost_accounting import cost_findings
 from .dispatch_assessment import dispatch_findings
+from .graph_routes import route_findings
+from .graph_work import graph_work_findings
 from .inference_assessment import inference_findings
 from .io_activity import io_findings
 from .media_activity import media_findings
@@ -90,7 +92,8 @@ def assess_run(report):
     return assessment_result(subject, digest(report), [
         *findings[:-1], *dispatch_findings(report), *inference_findings(report), *cache_findings(report),
         *io_findings(report), *retry_findings(report), *context_findings(report), *model_work_findings(report),
-        *retrieval_findings(report), *media_findings(report), *cost_findings(report),
+        *retrieval_findings(report), *media_findings(report), *cost_findings(report), *graph_work_findings(report),
+        *route_findings(report),
         queue_finding(report.get("queue_observation", {})), findings[-1],
     ])
 

@@ -160,7 +160,9 @@ def test_abstract_report_keeps_rejections_and_resumes_the_same_completion(observ
     assert candidate["behavioral_verdict"] == "NOT_RUN"
 
 
-def test_nested_general_requirement_qualifies_without_pattern_admission(tmp_path):
+def test_nested_general_requirement_qualifies_without_pattern_admission(tmp_path, monkeypatch):
+    from flow_base.graph import toolchain_plan, toolchain_search
+
     graph = loop_graph()
     graph["graph_contract_version"] = "2.3"
     graph["nodes"][0]["body"]["nodes"][0]["capability_requirement"] = {
@@ -182,6 +184,16 @@ def test_nested_general_requirement_qualifies_without_pattern_admission(tmp_path
     assert initial["gaps"][0]["node"] == "loop/work"
     qualified = qualify(service, key, {"loop/work": "routinekeel.text_upper@1.0.0"})
     assert qualified["status"] == "qualified" and qualified["lock"]["pattern_refs"] == []
+
+    def unexpected_search(*_args, **_kwargs):
+        pytest.fail("replanned locked binding")
+
+    with monkeypatch.context() as locked:
+        locked.setattr(toolchain_plan, "search_toolchains", unexpected_search)
+        locked.setattr(toolchain_search, "search_toolchains", unexpected_search)
+        work = service.blueprint_completion("start", payload={"draft_id": key, "request_id": "locked-planning"})
+        plans = service.inspect_efficiency(work_id=work["work_id"])["planning_observations"]
+        assert plans == [{"node_path": "loop/work", "reused_binding": True, "evaluated": 0}]
     verify_install(service, key)
     request = tmp_path / "rows.json"
     request.write_text('{"inputs":{"rows":["a","b"]}}', encoding="utf-8")
@@ -452,6 +464,12 @@ def test_report_planner_inserts_conversion_and_accounts_for_cost(observed_invent
     assert first_tick["status"] == "search_limit_reached" and first_tick["evaluated"] == 1
     assert "checkpoint" not in first_tick
     assert state["toolchain_searches"] == {"reconcile": first_tick["search_id"]}
+    inspected = service.inspect_efficiency(work_id=state["work_id"])
+    planning, = inspected["planning_observations"]
+    assert planning == {"node_path": "reconcile", "reused_binding": False, "evaluated": 1,
+                        "search_fingerprint": first_tick["search_id"], "limited": True}
+    assert any(rule["rule_id"] == "GRAPH-08" and rule["verdict"] == "pass"
+               for rule in inspected["assessment"]["findings"])
     limited_gap = state["gaps"][0]
     evidence = {
         "action": "propose_toolchain",

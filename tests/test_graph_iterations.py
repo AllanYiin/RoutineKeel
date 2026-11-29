@@ -74,17 +74,172 @@ def test_foreach_empty_single_and_bound_have_ordered_independent_ids(tmp_path, r
     assert [i["index"] for i in items] == list(range(len(rows)))
 
 
+def test_nested_fanout_reports_actual_items_by_parent_without_collapsing_duplicates(tmp_path):
+    from flow_base.efficiency.graph import inspect_graph_usage
+    from flow_base.efficiency.graph_routes import route_findings
+
+    graph = loop_graph(limit=3)
+    outer, = graph["nodes"]
+    inner = loop_graph(limit=2)["nodes"][0]
+    inner["id"] = "inner"
+    inner["items"] = "input://item"
+    array = {"type": "array", "items": {"type": "string"}}
+    nested = {"type": "array", "items": array}
+    outer["body"] = {"inputs": {"item": array}, "nodes": [inner], "outputs": {"result": "artifact://inner/results"}}
+    outer["outputs"] = {"results": nested}
+    outer["limits"]["max_work"] = 40
+    graph["inputs"] = {"rows": nested}
+    values = [["a", "a"], ["b"]]
+    expected = {"answer": [["A", "A"], ["B"]]}
+    graph["quality_contract"]["golden_cases"] = [{"inputs": {"rows": values}, "expected": expected}]
+    runtime, plan, bindings = setup(tmp_path, graph)
+    run_id = "run_" + "a" * 32
+    view = GraphSession.begin(runtime, plan, {"inputs": {"rows": values}}, tmp_path, bindings, key=run_id[4:], run_id=run_id)
+    assert view["outputs"] == expected
+    observed = {row["rule_id"]: row for row in route_findings({"graph": inspect_graph_usage(runtime, run_id)})}
+    rule = observed["GRAPH-07"]
+    assert rule["verdict"] == "pass"
+    assert [(row["node_path"], row["evidence"]["completed_items"], row["evidence"]["declared_limit"])
+            for row in rule["evidence"]["foreach"]] == [("loop", 2, 3), ("loop[0]/inner", 2, 2), ("loop[1]/inner", 1, 2)]
+
+
 @pytest.mark.parametrize(
     "start,count,status", [("OK", 0, "complete"), ("ok", 1, "complete"), ("x", 2, "failed")]
 )
 def test_repeat_checks_quality_and_never_returns_success_only_because_limit_was_reached(
     tmp_path, start, count, status
 ):
+    from flow_base.efficiency.graph import inspect_graph_usage
+    from flow_base.efficiency.graph_work import graph_work_findings
+
     rt, plan, bindings = setup(tmp_path, loop_graph(False, limit=2))
-    view = GraphSession.begin(rt, plan, {"inputs": {"start": start}}, tmp_path, bindings)
+    run_id = "run_" + "d" * 32
+    view = GraphSession.begin(rt, plan, {"inputs": {"start": start}}, tmp_path, bindings, key=run_id[4:], run_id=run_id)
     assert view["status"] == status and view["nodes"]["loop"]["loop"]["index"] == count
     if status == "failed":
         assert view["nodes"]["loop"]["error"] == "MAX_ITERATIONS" and "outputs" not in view
+        rule = graph_work_findings({"graph": inspect_graph_usage(rt, run_id)})[0]
+        assert rule["rule_id"] == "GRAPH-02" and rule["verdict"] == "warning"
+        assert rule["evidence"]["iterations"][0]["stop_reason"] == "MAX_ITERATIONS"
+
+
+def test_repeat_progress_stop_survives_restart_and_requests_review(tmp_path, monkeypatch):
+    from flow_base.efficiency.graph import inspect_graph_usage
+    from flow_base.efficiency.graph_work import graph_work_findings
+
+    graph = loop_graph(False)
+    node, = graph["nodes"]
+    node.update(progress={"outputs": ["value"], "max_no_new_rounds": 1}, on_limit="review_required")
+    rt, plan, bindings = setup(tmp_path, graph)
+    checkpoint = GraphSession.checkpoint
+
+    def interrupt(session, state, node, event, **details):
+        checkpoint(session, state, node, event, **details)
+        if event == "iteration_finished":
+            raise KeyboardInterrupt
+
+    with monkeypatch.context() as patch:
+        patch.setattr(GraphSession, "checkpoint", interrupt)
+        with pytest.raises(KeyboardInterrupt):
+            GraphSession.begin(rt, plan, {"inputs": {"start": "NO"}}, tmp_path, bindings,
+                               key="c" * 32, run_id="run_" + "c" * 32)
+    session = GraphSession(rt, "job_" + "c" * 32)
+    first = session.interact("next", {})
+    assert first["status"] == "waiting" and first["pending"]["kind"] == "iteration_review"
+    assert first["pending"]["inputs"]["last"] == "NO"
+    assert first["pending"]["inputs"]["reason"] == "NO_NEW_PROGRESS"
+    loop = first["nodes"]["loop"]["loop"]
+    assert loop["index"] == loop["progress_repetitions"] == len(loop["items"]) == 1
+    assert session.interact("next", {})["pending"]["id"] == first["pending"]["id"]
+    rule = graph_work_findings({"graph": inspect_graph_usage(rt, "run_" + "c" * 32)})[0]
+    assert rule["rule_id"] == "GRAPH-02" and rule["verdict"] == "pass"
+    observed, = rule["evidence"]["iterations"]
+    assert observed["rounds_completed"] == 1 and observed["stop_reason"] == "NO_NEW_PROGRESS"
+
+
+def test_approved_pure_iteration_reuses_an_identical_input_across_restart(tmp_path, monkeypatch):
+    from flow_base.efficiency.graph import inspect_graph_usage
+    from flow_base.efficiency.graph_work import graph_work_findings
+    from flow_base.graph import session as graph_session
+    from flow_base.quality import save_profile
+
+    graph = loop_graph(limit=4)
+    graph["quality_contract"]["personalization"] = {"parameters": {
+        "cache_pure_tasks": {"type": "boolean"}, "cache_iteration_pure_tasks": {"type": "boolean"},
+    }}
+    runtime, plan, bindings = setup(tmp_path, graph)
+    runtime.initialize()
+    save_profile(runtime, plan["graph"], "legacy", 0, {"cache_pure_tasks": True}, "approved", "同意單一 Graph 內共用")
+    save_profile(runtime, plan["graph"], "local", 0, {"cache_iteration_pure_tasks": True}, "approved", "同意本迴圈共用純計算")
+    inputs = {"rows": ["a", "A", "a", "b"]}
+    original = graph_session.pure_builtin_outputs
+    calls = []
+
+    def calculate(tool, values, ports):
+        calls.append(values["source"])
+        return original(tool, values, ports)
+
+    monkeypatch.setattr(graph_session, "pure_builtin_outputs", calculate)
+
+    def inspect(run_id):
+        finding = {row["rule_id"]: row for row in graph_work_findings({"graph": inspect_graph_usage(runtime, run_id)})}
+        return finding["GRAPH-03"]
+
+    baseline_id = "run_" + "1" * 32
+    baseline = GraphSession.begin(runtime, plan, {"inputs": inputs, "profile_id": "legacy", "profile_revision": 1}, tmp_path, bindings,
+                                  key=baseline_id[4:], run_id=baseline_id)
+    assert calls == ["a", "A", "a", "b"]
+    evidence = inspect(baseline_id)
+    assert evidence["verdict"] == "warning" and evidence["evidence"]["groups"][0]["actual_executions"] == 2
+    calls.clear()
+
+    checkpoint = GraphSession.checkpoint
+    def interrupt(session, state, node, event, **details):
+        checkpoint(session, state, node, event, **details)
+        if event == "iteration_finished":
+            raise KeyboardInterrupt
+
+    request = {"inputs": inputs, "profile_id": "local", "profile_revision": 1}
+    candidate_id = "run_" + "2" * 32
+    with monkeypatch.context() as patch:
+        patch.setattr(GraphSession, "checkpoint", interrupt)
+        with pytest.raises(KeyboardInterrupt):
+            GraphSession.begin(runtime, plan, request, tmp_path, bindings, key=candidate_id[4:], run_id=candidate_id)
+    resumed = GraphSession(runtime, "job_" + candidate_id[4:]).interact("next", {})
+    assert resumed["outputs"] == baseline["outputs"] == {"answer": ["A", "A", "A", "B"]}
+    assert calls == ["a", "A", "b"]
+    assert len({item["id"] for item in resumed["nodes"]["loop"]["loop"]["items"]}) == 4
+    evidence = inspect(candidate_id)
+    group, = evidence["evidence"]["groups"]
+    assert evidence["verdict"] == "pass" and group["actual_executions"] == group["verified_reuses"] == 1
+    assert group["nodes"] == ["loop[0]/work", "loop[2]/work"]
+
+    calls.clear()
+    GraphSession.begin(runtime, plan, request, tmp_path, bindings)
+    assert calls == ["a", "A", "b"]
+
+
+def test_repeat_checks_condition_before_stopping_on_repeated_state(tmp_path):
+    graph = loop_graph(False)
+    node, = graph["nodes"]
+    node["progress"] = {"outputs": ["value"], "max_no_new_rounds": 1}
+    work, = node["body"]["nodes"]
+    node["body"]["nodes"].append({**work, "id": "preserve", "capability": "text.copy"})
+    node["body"]["outputs"].update(value="artifact://preserve/value", condition="artifact://work/value")
+    runtime, plan, bindings = setup(tmp_path, graph)
+    view = GraphSession.begin(runtime, plan, {"inputs": {"start": "ok"}}, tmp_path, bindings)
+    assert view["status"] == "complete" and view["outputs"] == {"answer": "ok"}
+    assert view["nodes"]["loop"]["loop"]["progress_repetitions"] == 1
+
+
+def test_repeat_requires_declared_progress_output():
+    from routinekeel_contracts.errors import StudioError
+    from routinekeel_contracts.graph_validator import validate_blueprint
+
+    graph = loop_graph(False)
+    graph["nodes"][0]["progress"] = {"outputs": ["missing"], "max_no_new_rounds": 1}
+    with pytest.raises(StudioError, match="子圖已宣告"):
+        validate_blueprint(graph)
 
 
 @pytest.mark.parametrize("point", ["iteration_started", "iteration_finished"])
@@ -110,8 +265,9 @@ def test_restart_at_iteration_boundaries_does_not_duplicate_items(tmp_path, monk
     assert len(items) == 2 and final["nodes"]["loop"]["loop"]["spent"]["work"] == 2
 
 
+@pytest.mark.parametrize("expired", [None, "parent", "child"])
 def test_model_item_waits_for_complete_stream_and_metered_host_receipt(
-    tmp_path, desktop_test_catalog
+    tmp_path, desktop_test_catalog, expired,
 ):
     graph = loop_graph()
     node = graph["nodes"][0]
@@ -144,6 +300,24 @@ def test_model_item_waits_for_complete_stream_and_metered_host_receipt(
         },
     )
     task = view["pending"]
+    if expired:
+        from flow_base.runtime import atomic_json, read_json
+
+        parent = read_json(session.path)
+        parent["nodes"]["loop"]["loop"]["started"] = 0
+        atomic_json(session.path, parent)
+        child = GraphSession(rt, task["child_id"])
+        if expired == "child":
+            child_view = child.interact("status", {})
+            with pytest.raises(FlowError) as failure:
+                child.interact("claim", {"revision": child_view["revision"], "task_id": task["child_task_id"]})
+            assert failure.value.code == "PROCESS_TIMEOUT"
+            assert not child.interact("status", {})["pending"].get("claimed")
+        else:
+            view = session.interact("status", {})
+            stopped = session.interact("claim", {"revision": view["revision"], "task_id": task["id"]})
+            assert stopped["nodes"]["loop"]["iteration_stop"] == "TIME_LIMIT" and "dispatch" not in stopped
+        return
     claimed = session.interact("claim", {"revision": view["revision"], "task_id": task["id"]})
     assert claimed["dispatch"]["idempotency_key"] == task["idempotency_key"]
     partial = session.interact(
@@ -177,6 +351,7 @@ def test_model_item_waits_for_complete_stream_and_metered_host_receipt(
         "reconcile", {"revision": partial["revision"], "task_id": cursor["id"]}
     )
     assert final["nodes"]["loop"]["error"] == "RESOURCE_LIMIT"
+    assert final["nodes"]["loop"]["next_item_bound"] == {"work": 1, "model_calls": 1, "cost_micro_usd": 3}
     assert final["nodes"]["loop"]["loop"]["spent"]["cost_micro_usd"] == 2
     assert not final["pending_tasks"] and len(final["nodes"]["loop"]["loop"]["items"]) == 1
 
@@ -234,6 +409,20 @@ def test_over_item_bound_creates_no_child_work(tmp_path):
     assert final["status"] == "failed"
     assert not final["nodes"]["loop"]["loop"]["items"]
     assert final["nodes"]["loop"]["error"] == "MAX_ITEMS"
+
+
+def test_static_expansion_is_evidence_only_for_a_valid_early_stop_graph(tmp_path):
+    from flow_base.efficiency.expansion import graph_expansion
+    from flow_base.efficiency.dispatch_assessment import static_expansion_finding
+
+    graph = loop_graph(False, limit=20)
+    estimates = graph_expansion(graph)
+    assert estimates[0]["projected"]["work"] == 20
+    assert estimates[0]["projected"]["model_calls"] is None
+    assert static_expansion_finding(estimates)["verdict"] == "warning"
+    rt, plan, bindings = setup(tmp_path, graph)
+    result = GraphSession.begin(rt, plan, {"inputs": {"start": "ok"}}, tmp_path, bindings)
+    assert result["status"] == "complete" and result["outputs"] == {"answer": "OK"}
 
 
 def test_retry_resumes_only_the_failed_item(tmp_path, monkeypatch):

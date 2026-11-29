@@ -180,6 +180,7 @@ def run_loop(session, state, node):
                 )
         else:
             request = {"inputs": {"item" if each else "value": value}}
+            share = (state.get("profile") or {}).get("settings", {}).get("cache_iteration_pure_tasks") is True
             view = GraphSession.begin(
                 session.runtime,
                 child,
@@ -190,6 +191,7 @@ def run_loop(session, state, node):
                 owner_session=session.id,
                 known_assets=set(refs(value)),
                 offline=state.get("offline", False),
+                iteration_cache_scope=digest([session.id, key, loop["epoch"], state["plan_hash"]]) if share else None,
             )
         if view["pending_tasks"]:
             return mirror(session, state, node, entry, view)

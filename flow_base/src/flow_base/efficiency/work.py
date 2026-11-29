@@ -4,6 +4,7 @@ import json
 import re
 
 from ..blueprints.completion_store import CompletionStore
+from ..outputs import reject_links
 from ..runtime import FlowError, digest
 from ..usage import number
 from .assessment import assessment_result
@@ -40,7 +41,8 @@ def inspect_work(runtime, work_id):
         })
     revision = state["revision"]
     estimates = _draft_expansion(runtime, state.get("draft_id") or state.get("source_id"))
-    watermark = digest([work_id, revision, qualifications, estimates])
+    planning = _planning_observations(runtime, state)
+    watermark = digest([work_id, revision, qualifications, estimates, planning])
     return {
         "work_id": work_id,
         "revision": revision,
@@ -48,16 +50,54 @@ def inspect_work(runtime, work_id):
         "evidence_watermark": watermark,
         "qualifications": qualifications,
         "graph_expansion": estimates,
+        "planning_observations": planning,
         "assessment": assessment_result({"work_id": work_id, "revision": revision}, watermark, [
             static_expansion_finding(estimates),
             {"rule_id": "DEV-02", "rule_version": 1, "verdict": "needs_evidence",
              "scope": "target_qualification", "evidence": {"qualified_nodes": len(qualifications)}},
+            {"rule_id": "GRAPH-08", "rule_version": 1, "scope": "verified_binding_and_search",
+             "verdict": "pass" if any(row.get("reused_binding") or row.get("search_fingerprint") for row in planning)
+             else "needs_evidence", "evidence": {"observations": planning}},
         ]),
     }
 
 
 def _fingerprint(value):
     return value if isinstance(value, str) and _FINGERPRINT.fullmatch(value) else None
+
+
+def _planning_observations(runtime, state):
+    observations = []
+    references = state.get("toolchain_searches") or {}
+    for decision in state.get("portable_decisions") or ():
+        key = decision.get("node")
+        if not isinstance(key, str):
+            continue
+        planning = decision.get("toolchain_planning") or {}
+        if (decision.get("status") == "bound" and decision.get("code") is None and decision.get("selected_adapter")
+                and (not planning or planning.get("evaluated") == 0)):
+            observations.append({"node_path": key, "reused_binding": True, "evaluated": 0})
+            continue
+        reference = _fingerprint(references.get(key))
+        if reference is None or planning.get("search_id") != reference:
+            continue
+        try:
+            path = runtime.home / "toolchain_searches" / (reference + ".json")
+            reject_links(path)
+            with path.open("rb") as source:
+                raw = source.read(4_000_001)
+            checkpoint = json.loads(raw) if len(raw) <= 4_000_000 else None
+            if not isinstance(checkpoint, dict) or digest(checkpoint) != reference:
+                continue
+            result = checkpoint["result"]
+            evaluated = number(result.get("evaluated"))
+            if evaluated is None or evaluated != planning.get("evaluated"):
+                continue
+        except (FlowError, OSError, ValueError, TypeError, KeyError, AttributeError):
+            continue
+        observations.append({"node_path": key, "reused_binding": False, "evaluated": evaluated,
+                             "search_fingerprint": reference, "limited": result.get("status") == "search_limit_reached"})
+    return observations
 
 
 def _draft_expansion(runtime, draft_id):

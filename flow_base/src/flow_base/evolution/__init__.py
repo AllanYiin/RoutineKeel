@@ -67,7 +67,7 @@ def change(service, identity, expected_revision, action, params):
                 settings = params["settings"]
                 if state["category"] == "performance":
                     require(
-                        set(settings) == {"cache_pure_tasks"},
+                        set(settings) in ({"cache_pure_tasks"}, {"cache_iteration_pure_tasks"}),
                         "效能提案只能調整已支援且核定的純計算快取",
                     )
                 profile = save_profile(

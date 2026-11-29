@@ -4,11 +4,12 @@ from collections import defaultdict
 
 from routinekeel_contracts.base_steps import REVISER
 from routinekeel_contracts.errors import StudioError
-from routinekeel_contracts.references import parse_reference
 
 from ..graph.controls import predicate_value
 from ..runtime import digest
 from ..usage import number
+from .graph_routes import observed_consumers
+from .graph_work import iteration_progress
 
 
 def model_short_circuit(node, record, evidence, bindings):
@@ -77,27 +78,14 @@ def _model_binding(binding):
 
 
 def model_iteration(node, record):
-    if not node or node.get("kind") != "repeat_until":
-        return None
     loop = record.get("loop") or {}
     spent = loop.get("spent") or {}
-    calls, completed = number(spent.get("model_calls")), number(loop.get("index"))
-    if not calls or not completed:
+    calls = number(spent.get("model_calls"))
+    if not calls or (progress := iteration_progress(node, record)) is None:
         return None
-    policy = node.get("progress")
-    stopped = record.get("iteration_stop") == "NO_NEW_PROGRESS"
-    count = number(loop.get("progress_repetitions")) if policy else None
-    if policy is None and set(node["body"]["outputs"]) == {"value"}:
-        seen = {loop.get("inputs_hash")}
-        count = 0
-        for item in loop["items"][:completed]:
-            output = item.get("result_hash")
-            if output is not None:
-                count = count + 1 if output in seen else 0
-                seen.add(output)
-    return {"rounds_completed": completed, "model_calls": calls, "cost_micro_usd": number(spent.get("cost_micro_usd")),
-            "repetitions": count, "repetition_limit": policy["max_no_new_rounds"] if policy else None,
-            "stopped_for_no_progress": stopped, "condition_met": loop.get("satisfied") is True}
+    return {**{key: progress[key] for key in ("rounds_completed", "repetitions", "repetition_limit",
+                                             "stopped_for_no_progress", "condition_met")},
+            "model_calls": calls, "cost_micro_usd": number(spent.get("cost_micro_usd"))}
 
 
 def model_candidates(state, definitions, records, bindings, completions):
@@ -131,27 +119,7 @@ def model_candidates(state, definitions, records, bindings, completions):
 
 
 def _consumed_outputs(plan, definitions, records):
-    references = list((plan.get("graph") or {}).get("outputs", {}).values())
-    for key, node in definitions.items():
-        if records.get(key, {}).get("status") != "succeeded":
-            continue
-        references.extend(port["source"] for port in node.get("inputs", {}).values())
-        references.extend(ref for ref in node.get("evidence", ()) if ref.startswith("artifact://"))
-        kind = node["kind"]
-        if kind == "switch":
-            references.append(node["condition"]["source"])
-        elif kind == "foreach":
-            references.append(node["items"])
-        elif kind == "repeat_until":
-            references.append(node["initial"]["source"])
-        elif kind == "join" and node["policy"] == "selected_branch":
-            route = records.get(node["switch"], {}).get("selected_route")
-            branches = node["branches"]
-            references.extend(branches[route].values() if route in branches else (
-                value for branch in branches.values() for value in branch.values()
-            ))
-    parsed = (parse_reference(reference) for reference in references)
-    return {ref.owner for ref in parsed if ref.scheme == "artifact"}
+    return set(observed_consumers(plan, definitions, records))
 
 
 def model_work_findings(report):

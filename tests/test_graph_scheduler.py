@@ -33,6 +33,29 @@ def setup(tmp_path, graph):
     return runtime, plan, registry["bindings"]
 
 
+def test_graph_order_only_candidate_distinguishes_fixed_data_dependency(tmp_path):
+    from flow_base.efficiency.graph import inspect_graph_usage
+    from flow_base.efficiency.graph_routes import route_findings
+
+    graph = data_graph()
+    upper = graph["nodes"][0]
+    upper["depends_on"] = ["copy"]
+    results = []
+    for label, source, explicit in (("data", "artifact://copy/result", True), ("order", "input://text", True),
+                                    ("independent", "input://text", False)):
+        upper["inputs"]["source"]["source"] = source
+        upper["depends_on"] = ["copy"] if explicit else []
+        root = tmp_path / label
+        runtime, plan, bindings = setup(root, graph)
+        run_id = "run_" + "a" * 32
+        view = GraphSession.begin(runtime, plan, {"inputs": {"text": "test"}}, root, bindings, key=run_id[4:], run_id=run_id)
+        rules = {row["rule_id"]: row for row in route_findings({"graph": inspect_graph_usage(runtime, run_id)})}
+        results.append((view["outputs"], rules["GRAPH-06"]))
+    assert all(output == {"original": "test", "upper": "TEST"} for output, _ in results)
+    assert [rule["verdict"] for _, rule in results] == ["needs_evidence", "warning", "needs_evidence"]
+    assert results[1][1]["evidence"]["order_only_candidates"] == [{"node_path": "upper", "evidence": ["copy"]}]
+
+
 def test_diamond_revises_only_descendants_and_rejects_stale_or_duplicate_change(tmp_path):
     rt, plan, bindings = setup(tmp_path, diamond())
     view = GraphSession.begin(rt, plan, {"inputs": {"text": "v"}}, tmp_path, bindings)

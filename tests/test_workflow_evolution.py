@@ -24,6 +24,8 @@ def test_holdout_compares_fixture_bytes_even_when_the_names_differ(tmp_path):
 
 
 def test_approved_profile_supplies_input_and_reuses_only_identical_pure_work(tmp_path):
+    from flow_base.efficiency.graph import inspect_graph_usage
+    from flow_base.efficiency.graph_work import graph_work_findings
     from flow_base.graph.session import GraphSession
     from flow_base.quality import save_profile
     from flow_base.runtime import read_json
@@ -44,16 +46,29 @@ def test_approved_profile_supplies_input_and_reuses_only_identical_pure_work(tmp
         "approved",
         "同意設定",
     )
+    plain_id = "run_" + "a" * 32
+    plain = GraphSession.begin(runtime, plan, {"inputs": {"text": "default"}}, tmp_path, bindings,
+                               key=plain_id[4:], run_id=plain_id)
+    baseline = graph_work_findings({"graph": inspect_graph_usage(runtime, plain_id)})[-1]
+    assert baseline["rule_id"] == "GRAPH-04" and baseline["verdict"] == "warning"
+    assert baseline["evidence"]["groups"][0]["actual_executions"] == 2
+
+    run_id = "run_" + "b" * 32
     view = GraphSession.begin(
         runtime,
         plan,
         {"inputs": {}, "profile_id": "local", "profile_revision": 1},
         tmp_path,
         bindings,
+        key=run_id[4:],
+        run_id=run_id,
     )
     state = read_json(GraphSession(runtime, view["session_id"]).path)
-    assert view["outputs"] == {"result": "DEFAULT"}
+    assert view["outputs"] == plain["outputs"] == {"result": "DEFAULT"}
     assert any(h["evidence"]["kind"] == "local_cache" for h in state["history"])
+    result = graph_work_findings({"graph": inspect_graph_usage(runtime, run_id)})[-1]
+    group, = result["evidence"]["groups"]
+    assert result["verdict"] == "pass" and group["actual_executions"] == group["verified_reuses"] == 1
     override = GraphSession.begin(
         runtime,
         plan,

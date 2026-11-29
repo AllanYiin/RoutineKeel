@@ -33,13 +33,19 @@ def test_both_routes_replayed_by_installed_runtime_and_only_selected_gate_waits(
     )
     path = tmp_path / "job.json"
     path.write_text(json.dumps({"inputs": {"message": "data", "needs_review": False}}))
-    report = service.run_workflow_sync({"task": "routing", "source": path})["blueprint"]
+    run = service.run_workflow_sync({"task": "routing", "source": path})
+    report = run["blueprint"]
     assert report["outputs"] == {"result": "data"}
     assert (
         report["nodes"]["manual"]["status"] == "skipped"
         and report["nodes"]["manual"]["attempt"] == 0
     )
     assert report["nodes"]["route"]["selected_route"] == "false"
+    inspected = service.inspect_efficiency(run["run_id"])
+    rule = next(row for row in inspected["assessment"]["findings"] if row["rule_id"] == "GRAPH-05")
+    evidence, = rule["evidence"]["route_selections"]
+    assert rule["verdict"] == "pass"
+    assert evidence["evidence"] == {"selected": "false", "skipped_targets": ["manual"], "executed_after_selection": []}
 
 
 @pytest.mark.parametrize("data,expected", [({"flag": False}, "default"), ({}, "error")])
@@ -121,7 +127,8 @@ def test_revising_a_decision_reselects_only_its_downstream_branch(tmp_path):
         }
     )
     rt, plan, bindings = setup(tmp_path, graph)
-    view = GraphSession.begin(rt, plan, {"inputs": {"message": "測試"}}, tmp_path, bindings)
+    run_id = "run_" + "e" * 32
+    view = GraphSession.begin(rt, plan, {"inputs": {"message": "測試"}}, tmp_path, bindings, key=run_id[4:], run_id=run_id)
     session = GraphSession(rt, view["session_id"])
 
     def choose(view, value):
@@ -145,3 +152,34 @@ def test_revising_a_decision_reselects_only_its_downstream_branch(tmp_path):
         waiting["pending"]["step"] == "manual" and waiting["nodes"]["copy"]["status"] == "skipped"
     )
     assert waiting["nodes"]["route"]["attempt"] == 2
+    from flow_base.efficiency.graph import inspect_graph_usage
+
+    graph = inspect_graph_usage(rt, run_id)
+    selection = next(row["route_selection"] for row in graph["nodes"] if row["node_path"] == "route")
+    assert selection == {"selected": "true", "skipped_targets": ["copy"], "executed_after_selection": []}
+
+
+def test_graph_named_join_preserves_array_cardinality_and_duplicate_positions(tmp_path):
+    from flow_base.efficiency.graph import inspect_graph_usage
+    from flow_base.efficiency.graph_routes import route_findings
+
+    graph = routed()
+    array = {"type": "array", "items": {"type": "string"}}
+    inputs = {"left": ["a", "a", "b"], "right": ["x", "y"]}
+    graph.update(inputs={"left": array, "right": array}, nodes=[{
+        "id": "merge", "kind": "join", "policy": "all_success",
+        "inputs": {name: {"source": "input://" + name, "port": array} for name in inputs},
+        "outputs": {name: array for name in inputs},
+    }], outputs={name: "artifact://merge/" + name for name in inputs})
+    graph["quality_contract"]["golden_cases"] = [{"inputs": inputs, "expected": inputs}]
+    runtime, plan, bindings = setup(tmp_path, graph)
+    run_id = "run_" + "f" * 32
+    view = GraphSession.begin(runtime, plan, {"inputs": inputs}, tmp_path, bindings, key=run_id[4:], run_id=run_id)
+    assert view["outputs"] == inputs
+    rules = {row["rule_id"]: row for row in route_findings({"graph": inspect_graph_usage(runtime, run_id)})}
+    row, = rules["GRAPH-07"]["evidence"]["joins"]
+    assert rules["GRAPH-07"]["verdict"] == "pass"
+    assert row["evidence"]["array_ports"] == [
+        {"port": "left", "source_items": 3, "output_items": 3},
+        {"port": "right", "source_items": 2, "output_items": 2},
+    ]
