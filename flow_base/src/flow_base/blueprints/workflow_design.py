@@ -10,7 +10,7 @@ from ..runtime import FlowError, digest
 from ..studio import studio_request
 from . import installer
 from .completion_store import CompletionStore
-from .finalized_versions import get_version, publish, release_reservation, reserve
+from .finalized_versions import get_version, publish, release_reservation, reserve, version_records
 from .source import require
 from .workflow_questions import collect_answers, reviewed_questions
 
@@ -40,6 +40,8 @@ def _host_contract(workspace):
         "conversation_presentation": "Pass presentation=conversation when starting a host-guided job.",
         "operations": {
             "start": "name, task, intent (build or install), presentation, request_id",
+            "versions": "workflow_id for the current installed version and verified local candidates",
+            "start_update": "workflow_id of the currently installed workflow, optional name/task, and request_id",
             "questions": "work_id, optional domains",
             "reply": "text response with question_id, domain, and the actual user_text",
             "prepare": "workflow graph and draft decisions",
@@ -288,6 +290,10 @@ def _request_install(service, store, state, body, request_id, request_hash):
             "請提供使用者明確同意安裝此版本的實際答覆。")
     if body["scope_hash"] != preview["scope_hash"]:
         raise FlowError("REVISION_CONFLICT", "安裝範圍已變更，請重新預覽。")
+    if preview["installed"] and preview["installed"]["version"] != state["finalized"]["version"]:
+        from ..evolution.proposals import from_design
+
+        from_design(service, {**state, "intent": "install"})
     approval = {**body, "reference": preview["reference"], "archive_sha256": preview["archive_sha256"]}
     state = _save(store, state, {"installation_approval": approval}, request_id, request_hash)
     return _view(service, store, state, install_workflow_design(service, store, state))
@@ -482,6 +488,23 @@ def _import_share(service, store, work_id, body, request_id, request_hash):
     return _view(service, store, state, _start_completion(service, state))
 
 
+def _version_key(version):
+    require(re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version), "工作流須採三段式數字版本。")
+    return tuple(map(int, version.split(".")))
+
+
+def _versions(service, body):
+    workflow_id = body.get("workflow_id")
+    require(set(body) == {"workflow_id"} and isinstance(workflow_id, str) and workflow_id.strip(),
+            "請指定工作流識別碼。")
+    task = service.workspace.discover(read_only=True).get(workflow_id)
+    rows = sorted(version_records(service.workspace, workflow_id), key=lambda row: _version_key(row["version"]),
+                  reverse=True)
+    fields = ("reference", "version", "work_id", "archive_sha256")
+    return {"workflow_id": workflow_id, "installed": task.manifest.version if task else None,
+            "verified_versions": [{key: row[key] for key in fields} for row in rows]}
+
+
 def workflow_design(service, operation, work_id=None, payload=None):
     """Operate through the same contract for CLI and MCP hosts."""
     require(isinstance(operation, str), "設計操作名稱無效。")
@@ -501,6 +524,9 @@ def workflow_design(service, operation, work_id=None, payload=None):
             {key: item.get(key) for key in fields}
             for item in store.designs(body.get("workflow_id"), archived=body.get("include_archived", False))
         ]}
+    if operation == "versions":
+        require(work_id is None, "以工作流識別碼查詢版本。")
+        return _versions(service, body)
     if operation in {"preview_purge", "purge"}:
         from .workflow_purge import manage_purge
 
@@ -514,7 +540,7 @@ def workflow_design(service, operation, work_id=None, payload=None):
         isinstance(request_id, str) and request_id.strip() and len(request_id) <= 96
         and not request_id.startswith("internal:")
     ), "請提供設計請求識別碼。")
-    if operation in {"start", "import_share"}:
+    if operation in {"start", "start_update", "import_share"}:
         require(work_id is None and expected is None, "建立設計工作由底座分配識別碼。")
         work_id = "design_" + digest(request_id)[:32]
     require(isinstance(work_id, str) and WORK_ID.fullmatch(work_id), "設計工作識別碼無效。")
@@ -583,8 +609,15 @@ def workflow_design(service, operation, work_id=None, payload=None):
         if operation == "import_share":
             require(state is None, "這項移轉工作已存在。")
             return _import_share(service, store, work_id, body, request_id, request_hash)
-        if operation == "start":
+        if operation in {"start", "start_update"}:
             require(state is None, "設計工作已存在。")
+            if operation == "start_update":
+                require(set(body) <= {"workflow_id", "name", "task", "presentation"}, "請指定要升版的正式工作流。")
+                workflow_id = body.pop("workflow_id", None)
+                require(isinstance(workflow_id, str) and workflow_id, "請指定正式工作流識別碼。")
+                task = service.workspace.discover(read_only=True).get(workflow_id)
+                require(task is not None, "找不到已安裝的工作流。")
+                body.update(intent="install", from_version=f"{workflow_id}@{task.manifest.version}")
             require(set(body) <= {"name", "task", "intent", "from_version", "presentation"},
                     "請提供工作流名稱與需求。")
             intent = body.pop("intent", "build")

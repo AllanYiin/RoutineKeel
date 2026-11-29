@@ -58,6 +58,17 @@ def get_version(workspace, reference):
     return item
 
 
+def version_records(workspace, workflow_id):
+    directory = workspace.runtime.home / "finalized_workflows"
+    reject_links(directory)
+    for path in sorted(directory.glob("*.json")):
+        reject_links(path)
+        item = read_json(path)
+        if item.get("workflow_id") == workflow_id:
+            require(path == _path(workspace, item["reference"]), "定稿清單的版本路徑不符。")
+            yield item
+
+
 def _candidate(workspace, item, *, check_live=True):
     require(re.fullmatch(r"[a-f0-9]{32}", item["build_id"]), "定稿建置記錄無效。")
     folder = installer.draft_dir(workspace, item["draft_id"]) / "builds" / item["build_id"]

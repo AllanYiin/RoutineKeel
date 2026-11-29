@@ -248,6 +248,61 @@ class WorkflowManagementTest(unittest.TestCase):
             [],
         )
 
+    def adopt_update(self, app, work):
+        self.assertEqual(work["finalization"]["status"], "needs_update")
+        state = work["finalization"]
+        update = state["update"]
+        self.assertEqual(update["action"], "compare_update")
+
+        def case(text):
+            return {"inputs": {"text": "範例", "note": text}, "expected": {"result": "範例"}}
+
+        (app.workspace.root / "holdout.json").write_text(
+            json.dumps([case("independent")]), encoding="utf-8"
+        )
+        work = self.change(
+            app,
+            "resolve",
+            work,
+            action="compare_update",
+            scope_hash=update["scope_hash"],
+            finalization_revision=state["revision"],
+            comparison={
+                "change_cases": [case("change smoke")],
+                "holdout_file": "holdout.json",
+                "holdout_origin": "independent test fixture",
+                "unseen_by_proposer": True,
+            },
+        )
+        state = work["finalization"]
+        self.assertEqual(state["update"]["action"], "activate_update", state["update"])
+        self.change(
+            app,
+            "resolve",
+            work,
+            action="activate_update",
+            scope_hash=state["update"]["scope_hash"],
+            finalization_revision=state["revision"],
+            user_text="確認更新",
+        )
+
+    def test_installed_workflow_can_start_a_new_version_and_adopt_it(self):
+        app = self.workspace()
+        self.finalize(app, self.draft(app, "update-copy", intent="install"))
+        work = self.change(
+            app, "start_update", workflow_id="update-copy", presentation="conversation"
+        )
+        self.assertEqual(work["base_version"]["reference"], "update-copy@1.0.0")
+        work = self.finalize(
+            app, self.prepare(app, work, "update-copy", version="1.0.1", graph_revision=2)
+        )
+        self.adopt_update(app, work)
+        versions = app.workflow_design("versions", payload={"workflow_id": "update-copy"})
+        self.assertEqual(versions["installed"], "1.0.1")
+        self.assertEqual(
+            [row["version"] for row in versions["verified_versions"]], ["1.0.1", "1.0.0"]
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
