@@ -1,5 +1,7 @@
 """Input-dependent model budgets for independently metered host tools."""
 
+import re
+
 from ..runtime import FlowError, digest
 
 
@@ -80,5 +82,46 @@ def usage_evidence(resources, measured):
         isinstance(row, dict) and type(row.get("index")) is int and row["index"] == index
         and type(row.get("elapsed_ms")) is int and 0 <= row["elapsed_ms"] <= elapsed
         and row.get("outcome") in {"succeeded", "failed", "unknown"}
+        and _valid_item_receipt(row)
         for index, row in enumerate(batches, 1)
     )
+
+
+def _valid_item_receipt(row):
+    fields = {"items", "completed_items", "item_fingerprint", "item_check"}
+    if not fields.intersection(row):
+        return True  # Earlier batch receipts carry call timings only.
+    items, completed, fingerprint, check = (row.get(key) for key in (
+        "items", "completed_items", "item_fingerprint", "item_check",
+    ))
+    if (type(items) is not int or items <= 0 or type(completed) is not int or not 0 <= completed <= items
+            or not isinstance(fingerprint, str) or not re.fullmatch(r"[0-9a-f]{64}", fingerprint)
+            or check not in ("passed", "blocked", "unknown")):
+        return False
+    if row["outcome"] == "succeeded":
+        return check == "passed" and completed == items
+    return check != "passed" and completed == 0
+
+
+def batch_item_summary(measurement):
+    batches = measurement["batches"]
+    if not batches or any("item_fingerprint" not in row for row in batches):
+        return None
+    return {"request_count": len(batches), "attempted_items": sum(row["items"] for row in batches),
+            "completed_items": sum(row["completed_items"] for row in batches),
+            "blocked_item_batches": sum(row["item_check"] == "blocked" for row in batches),
+            "verified_item_batches": sum(row["item_check"] == "passed" for row in batches)}
+
+
+def batch_ids_match(measurement, item_ids, size, *, require_items):
+    """Bind validated batch measurements to the original ordered item IDs."""
+    for index, row in enumerate(measurement["batches"]):
+        batch = item_ids[index * size:(index + 1) * size]
+        if not batch:
+            return False
+        if "item_fingerprint" not in row:
+            if require_items:
+                return False
+        elif row["items"] != len(batch) or row["item_fingerprint"] != digest(batch):
+            return False
+    return True

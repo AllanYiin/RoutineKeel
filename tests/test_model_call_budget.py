@@ -1,13 +1,16 @@
+import hashlib
 import importlib.util
 import io
 import json
 from pathlib import Path
+import runpy
+import sys
 from types import SimpleNamespace
 
 import pytest
 from flow_base.graph.external import record_observation
 from flow_base.graph.session import GraphSession
-from flow_base.runtime import FlowError, read_json
+from flow_base.runtime import FlowError, digest, read_json
 from routinekeel_contracts.domain_assets import content_hash
 from test_graph_builder import data_graph
 from test_graph_review_external import approval
@@ -45,9 +48,12 @@ def fake_ollama(monkeypatch, provider, *, second=None):
                  changes=[], needs_review=False, deleted=False)
             for segment in segments
         ]
+        if len(calls) == 2 and second == "protected":
+            edits[0]["revised"] = "Unrelated output"
         return io.StringIO(json.dumps({
-            "done": True, "done_reason": "length" if len(calls) == 2 and second else "stop",
+            "done": True, "done_reason": "length" if len(calls) == 2 and second == "truncated" else "stop",
             "message": {"content": json.dumps({"edits": edits})},
+            "prompt_eval_count": 17, "eval_count": 7,
         }))
 
     monkeypatch.setattr(provider, "urlopen", send)
@@ -86,6 +92,90 @@ def test_second_batch_failure_preserves_partial_output_without_replay(tmp_path, 
     assert [item["id"] for item in stored["edits"]] == [item.id for item in segments[:4]]
     assert provider.execute_copyedit(segments, budget, tmp_path) == result
     assert calls == [4, 4]
+
+
+def test_packed_batch_rejects_cross_scope_and_isolated_requests_omit_scope_labels(tmp_path, monkeypatch, provider):
+    segments = [provider.Segment(id=str(index), original=text, language="en", isolation_key=f"private-{index}")
+                for index, text in enumerate(("First private transcript.", "Second private transcript."))]
+    budget = provider.ModelBudget(idempotency_key="a" * 64, scope_hash="b" * 64, max_calls=2)
+    calls = fake_ollama(monkeypatch, provider)
+    send = provider.urlopen
+
+    def verify_payload(request, **scope):
+        data = json.loads(json.loads(request.data)["messages"][1]["content"])["segments"]
+        assert len(data) == 1 and "isolation_key" not in data[0]
+        return send(request, **scope)
+
+    monkeypatch.setattr(provider, "urlopen", verify_payload)
+    with pytest.raises(ValueError, match="MODEL_BATCH_SCOPE_MISMATCH"):
+        provider.execute_copyedit(segments, budget, tmp_path)
+    assert calls == []
+    separate = provider.execute_copyedit(segments, budget, tmp_path, batch_size=1)
+    assert calls == [1, 1] and separate["outcome"] == "succeeded"
+    receipt = separate["measurement"]
+    assert receipt["input_tokens"] == 34 and receipt["output_tokens"] == 14
+    assert [row["completed_items"] for row in receipt["batches"]] == [1, 1]
+
+
+def test_protected_item_text_failure_preserves_first_verified_batch(tmp_path, monkeypatch, provider):
+    segments = [provider.Segment(id=str(index), original=f"Keep protected marker A{index}.",
+                                 language="en", preserve=[f"A{index}"]) for index in range(5)]
+    budget = provider.ModelBudget(idempotency_key="a" * 64, scope_hash="b" * 64, max_calls=2)
+    calls = fake_ollama(monkeypatch, provider, second="protected")
+    result = provider.execute_copyedit(segments, budget, tmp_path)
+    assert calls == [4, 1] and result["outcome"] == "failed" and result["completed_segments"] == 4
+    batches = result["measurement"]["batches"]
+    assert [row["item_check"] for row in batches] == ["passed", "blocked"]
+    assert [row["completed_items"] for row in batches] == [4, 0]
+    assert result["measurement"]["input_tokens"] == 34
+    assert provider.execute_copyedit(segments, budget, tmp_path) == result and calls == [4, 1]
+
+
+def test_alternative_model_stays_on_the_isolated_endpoint(tmp_path, monkeypatch, provider):
+    segment = provider.Segment(id="a", original="Keep A17.", language="en")
+    budget = provider.ModelBudget(idempotency_key="a" * 64, scope_hash="b" * 64, max_calls=1)
+    calls = fake_ollama(monkeypatch, provider)
+    send = provider.urlopen
+    endpoint = "http://127.0.0.1:23456"
+
+    def verify_request(request, **options):
+        assert request.full_url == endpoint + "/api/chat"
+        assert json.loads(request.data)["model"] == "gpt-oss:20b"
+        return send(request, **options)
+
+    monkeypatch.setattr(provider, "urlopen", verify_request)
+    with pytest.raises(ValueError, match="isolated local endpoint"):
+        provider.execute_copyedit([segment], budget, tmp_path, model="gpt-oss:20b")
+    with pytest.raises(ValueError, match="isolated local endpoint"):
+        provider.execute_copyedit([segment], budget, tmp_path, endpoint=endpoint, model="gpt-oss:cloud")
+    assert not calls
+    result = provider.execute_copyedit([segment], budget, tmp_path, endpoint=endpoint, model="gpt-oss:20b")
+    assert result["outcome"] == "succeeded" and calls == [1]
+
+
+@pytest.mark.parametrize("reason", ["MODEL_BATCH_CANCELLED", "MODEL_BATCH_DEADLINE"])
+def test_control_between_completed_batches_stops_without_a_second_request(tmp_path, monkeypatch, provider, reason):
+    segments = [provider.Segment(**item) for item in boundary_cases()[-1]["inputs"]["segments"]]
+    budget = provider.ModelBudget(idempotency_key="a" * 64, scope_hash="b" * 64, max_calls=3)
+    calls = fake_ollama(monkeypatch, provider)
+    send = provider.urlopen
+    marker = tmp_path / "cancel-request.json"
+    now = [10]
+    monkeypatch.setattr(provider, "time", lambda: now[0])
+
+    def after_first(request, **kwargs):
+        result = send(request, **kwargs)
+        if reason == "MODEL_BATCH_CANCELLED":
+            marker.write_text("{}", encoding="utf-8")
+        else:
+            now[0] = 12
+        return result
+
+    monkeypatch.setattr(provider, "urlopen", after_first)
+    result = provider.execute_copyedit(segments, budget, tmp_path, deadline=11, cancellation=marker)
+    assert result["error"] == reason and result["outcome"] == "failed"
+    assert result["completed_segments"] == 4 and result["measurement"]["model_calls"] == 1
+    assert provider.execute_copyedit(segments, budget, tmp_path) == result and calls == [4]
 
 
 def host_job(root, catalog_path, resources):
@@ -136,6 +226,39 @@ def test_approved_scope_contains_computed_hard_limit_and_requires_measured_recei
     ])
     record_observation(*receipt, usage=usage, measurement=measurement)
     assert session.interact("reconcile", reply)["outputs"] == data["expected"]
+
+
+def test_graph_efficiency_reports_verified_batch_items_and_provider_units(tmp_path, desktop_test_catalog, provider, monkeypatch):
+    from flow_base.efficiency.graph import _graph_nodes
+    from flow_base.efficiency.model_work import model_work_findings
+
+    graph = host_job(tmp_path, desktop_test_catalog, RESOURCES)
+    runtime, plan, bindings = setup(tmp_path, graph)
+    data = boundary_cases()[-1]
+    program = [provider.Segment(**item) for item in data["inputs"]["segments"]]
+    view = GraphSession.begin(runtime, plan, {"inputs": data["inputs"]}, tmp_path, bindings)
+    session = GraphSession(runtime, view["session_id"])
+    approved = session.interact("authorize", approval(view))
+    task = approved["pending"]
+    dispatch = session.interact("claim", {"task_id": task["id"], "revision": approved["revision"]})["dispatch"]
+    budget = provider.ModelBudget(**dispatch["arguments"]["model_budget"])
+    calls = fake_ollama(monkeypatch, provider)
+    result = provider.execute_copyedit(program, budget, tmp_path)
+    assert len(calls) == 3
+    metrics = result["measurement"]
+    usage = {"model_calls": metrics["model_calls"], "cost_micro_usd": 0,
+             "prompt_tokens": metrics["input_tokens"], "completion_tokens": metrics["output_tokens"]}
+    record_observation(tmp_path, dispatch["idempotency_key"], dispatch["scope_hash"], "scoped-observation", "succeeded",
+                       result["outputs"], usage=usage, measurement=metrics)
+    waiting = session.interact("status", {})
+    done = session.interact("reconcile", {"task_id": task["id"], "revision": waiting["revision"]})
+    assert done["status"] == "complete"
+    rows, _ = _graph_nodes(read_json(session.path), session.id, "")
+    findings = {row["rule_id"]: row for row in model_work_findings({"graph": {"nodes": rows}})}
+    assert findings["LLM-08"]["verdict"] == findings["LLM-09"]["verdict"] == "pass"
+    batch, = findings["LLM-08"]["evidence"]["observations"]
+    assert batch["request_count"] == 3 and batch["completed_items"] == len(program)
+    assert batch["input_tokens"] == 51 and batch["output_tokens"] == 21
 
 
 def test_fixed_one_call_budget_rejects_five_before_any_claim(tmp_path, desktop_test_catalog):
@@ -211,3 +334,91 @@ def test_qualification_derives_budget_and_output_verdicts_from_observations(monk
         "edit", candidate, _adapter_cases(node, cases),
     )
     assert status == ("FAIL" if "FAIL" in (conformance["status"], behavior["status"]) else conformance["status"])
+
+
+@pytest.mark.parametrize("version,defect,output_status,budget_status", [
+    ("0.2.1", None, "PASS", "PASS"),
+    ("0.2.0", "legacy", "PASS", "PASS"),
+    ("0.2.1", "missing_item_proof", "PASS", "FAIL"),
+    ("0.2.1", "wrong_item_order", "PASS", "FAIL"),
+    ("0.2.1", "missing_edit_description", "FAIL", "PASS"),
+    ("0.2.1", "protected_clause", "FAIL", "FAIL"),
+    ("0.2.1", "stale_rules", None, None),
+])
+def test_course_qualification_cli_checks_item_identity_and_text_quality(
+    tmp_path, monkeypatch, provider, version, defect, output_status, budget_status,
+):
+    from flow_base.graph import capabilities
+    from flow_base.graph.qualification import _adapter_cases, _host_measure
+
+    cases = boundary_cases()
+    source = "嗯，只有 A17 顯示未鎖定，才可向左移動 2 mm。"
+    revised = "只有 A17 顯示未鎖定，才可向左移動 2 mm。"
+    if version != "0.2.0":
+        cases.append({"id": "protected-condition-and-filler", "inputs": {"segments": [
+            {"id": "condition", "original": source, "language": "zh-TW", "preserve": ["只有 A17 顯示未鎖定", "2 mm"]},
+        ]}, "expected": {"edits": [dict(id="condition", original=source, revised=revised,
+                                      changes=["移除贅詞"], needs_review=False, deleted=False)]}})
+    entry = GUIDE / "qualify_course_host.py"
+    facts = {"model_version": "test-model", "version": version,
+             "model_call_batch": RESOURCES["model_call_batch"], "input_schema": {
+                 "type": "object", "required": ["segments", "model_budget"], "properties": {
+                     "segments": {"type": "array", "items": provider.Segment.model_json_schema()},
+                 },
+             }}
+    if version != "0.2.0" and defect != "stale_rules":
+        facts["qualification_sha256"] = hashlib.sha256(entry.read_bytes()).hexdigest()
+    candidate = {"tool": "test-copyedit", "model_version": facts["model_version"], "cost_micro_usd": 0,
+                 "environment_fingerprint": "test-scope", "model_budget": RESOURCES}
+    scope = {"request_hash": "test-request", "adapters": {"edit_transcript": candidate},
+             "case_hashes": {"edit_transcript": content_hash(cases)}}
+    catalog = {"tools": {candidate["tool"]: {"receipt_id": content_hash(facts), "allowed": True,
+                                            "destination": "local Ollama", "permissions": [], "network": False,
+                                            "resources": RESOURCES}}}
+    observations = []
+    for case in cases:
+        ids = [segment["id"] for segment in case["inputs"]["segments"]]
+        batches = []
+        for start in range(0, len(ids), 4):
+            batch = ids[start:start + 4]
+            row = dict(index=len(batches) + 1, elapsed_ms=1, outcome="succeeded")
+            if version != "0.2.0":
+                row.update(items=len(batch), completed_items=len(batch), item_check="passed",
+                           item_fingerprint=digest(batch))
+            batches.append(row)
+        observations.append({"id": case["id"], "output": case["expected"], "outcome": "succeeded",
+                             "elapsed_ms": len(batches), "measurement": {
+                                 "model_calls": len(batches), "elapsed_ms": len(batches), "batches": batches,
+                             }})
+    if defect == "missing_item_proof":
+        observations[1]["measurement"]["batches"][0] = dict(index=1, elapsed_ms=1, outcome="succeeded")
+    if defect == "wrong_item_order":
+        ids = [segment["id"] for segment in reversed(cases[1]["inputs"]["segments"])]
+        observations[1]["measurement"]["batches"][0]["item_fingerprint"] = digest(ids)
+    if defect == "missing_edit_description":
+        changed = {**cases[-1]["expected"]["edits"][0], "changes": []}
+        observations[-1]["output"] = {"edits": [changed]}
+    if defect == "protected_clause":
+        observations[-1].update(outcome="failed", output=None, error="MODEL_OUTPUT_INVALID")
+        observations[-1]["measurement"]["batches"][0].update(outcome="failed", completed_items=0, item_check="blocked")
+
+    files = [catalog, {"qualification": {"edit_transcript": {"scope": scope}}}, {"edit_transcript": cases},
+             {"facts": facts, "observations": observations},
+             {"action": "complete_adapter_cases", "user_text": "Test fixture approval", "cases": cases}]
+    paths = [tmp_path / f"{index}.json" for index in range(len(files) + 1)]
+    for path, value in zip(paths[:-1], files, strict=True):
+        path.write_text(json.dumps(value), encoding="utf-8")
+    monkeypatch.setattr(sys, "argv", [str(entry), *(str(path) for path in paths)])
+    if defect == "stale_rules":
+        with pytest.raises(ValueError, match="current copyediting qualification"):
+            runpy.run_path(str(entry), run_name="__main__")
+        assert not paths[-1].exists()
+        return
+    runpy.run_path(str(entry), run_name="__main__")
+    tools = read_json(paths[-1])["tools"]
+    monkeypatch.setattr(capabilities, "host_catalog", lambda workspace: tools)
+    node = SimpleNamespace(inputs={"segments": None}, outputs={"edits": None})
+    conformance, behavior = _host_measure(None, scope, "edit_transcript", candidate, _adapter_cases(node, cases))
+    assert conformance["probes"]["budget"] == budget_status
+    assert conformance["probes"]["outputs"] == behavior["status"] == output_status
+    assert conformance["status"] == ("FAIL" if "FAIL" in (output_status, budget_status) else "PASS")

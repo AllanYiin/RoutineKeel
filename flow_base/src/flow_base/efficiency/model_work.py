@@ -164,7 +164,7 @@ def model_work_findings(report):
         operations.add(key)
         if any(round_["settlement_state"] == "final" for round_ in row.get("local_model_rounds", [])):
             settled.add(key)
-    observations, loops = [], []
+    observations, loops, batches = [], [], []
     candidates = defaultdict(list)
     for node in graph.get("nodes", []):
         if skip := node.get("model_short_circuit"):
@@ -181,6 +181,10 @@ def model_work_findings(report):
             candidates[node["graph_session_id"], candidate["request_fingerprint"]].append({
                 "node_path": node["node_path"], **candidate,
             })
+        if batch := node.get("model_batch_items"):
+            units = node["units"]
+            batches.append({"node_path": node["node_path"], **batch,
+                            "input_tokens": units.get("prompt_tokens"), "output_tokens": units.get("completion_tokens")})
     statuses = {row["verdict"] for row in observations}
     verdict = "needs_evidence"
     if "warning" in statuses:
@@ -194,6 +198,7 @@ def model_work_findings(report):
         {"rule_id": "LLM-02", "rule_version": 1, "scope": "graph_model_short_circuit", "verdict": verdict,
          "evidence": {"observations": observations}},
         _iteration_finding(loops), _candidate_finding(candidates),
+        *_batch_findings(batches),
     ]
 
 
@@ -218,3 +223,15 @@ def _candidate_finding(candidates):
                else "pass" if groups else "needs_evidence")
     return {"rule_id": "LLM-06", "rule_version": 1, "scope": "graph_model_candidates", "verdict": verdict,
             "evidence": {"groups": groups}}
+
+
+def _batch_findings(rows):
+    packed = any(row["completed_items"] > row["request_count"] for row in rows)
+    blocked = any(row["blocked_item_batches"] for row in rows)
+    verified = any(row["verified_item_batches"] for row in rows)
+    return [
+        {"rule_id": "LLM-08", "rule_version": 1, "scope": "metered_model_batches",
+         "verdict": "pass" if packed else "needs_evidence", "evidence": {"observations": rows}},
+        {"rule_id": "LLM-09", "rule_version": 1, "scope": "model_batch_item_integrity",
+         "verdict": "blocked" if blocked else "pass" if verified else "needs_evidence", "evidence": {"observations": rows}},
+    ]

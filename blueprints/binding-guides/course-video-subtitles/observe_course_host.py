@@ -9,23 +9,32 @@ from pathlib import Path
 import sys
 from time import monotonic
 from tempfile import TemporaryDirectory
-from urllib.request import urlopen
+from urllib.request import ProxyHandler, build_opener
 
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
+from flow_base.adapters.host_model import NoRedirect
 from flow_base.graph.external import record_observation
+from flow_base.graph.model_budget import batch_ids_match, usage_evidence
 from flow_base.graph.session import GraphSession
 from flow_base.runtime import digest, read_json
 from flow_base.workspace import Workspace
 from routinekeel_contracts.domain_assets import content_hash
 
 
+DEFAULT_ENDPOINT = "http://127.0.0.1:11434"
+DEFAULT_MODEL = "gemma4:e2b"
+urlopen = build_opener(ProxyHandler({}), NoRedirect()).open
+
+
 @asynccontextmanager
-async def connect(journal):
+async def connect(journal, *, batch_size=4, endpoint=DEFAULT_ENDPOINT, model=DEFAULT_MODEL, cancellation=None):
     provider = Path(__file__).with_name("course_subtitles_host.py")
-    command = StdioServerParameters(
-        command=sys.executable, args=["-I", "-B", "-X", "utf8", str(provider), "--journal-dir", str(journal)]
-    )
+    args = ["-I", "-B", "-X", "utf8", str(provider), "--journal-dir", str(journal),
+            "--batch-size", str(batch_size), "--ollama-endpoint", endpoint, "--model", model]
+    if cancellation is not None:
+        args.extend(["--cancel-file", str(cancellation)])
+    command = StdioServerParameters(command=sys.executable, args=args)
     async with stdio_client(command) as (reader, writer):
         async with ClientSession(reader, writer) as session:
             connection = await session.initialize()
@@ -39,7 +48,8 @@ async def dispatch(workspace, claimed, journal, *, reconcile=False):
     if (request["tool"] != "course_ollama_copyedit"
             or any(request[key] != budget[key] for key in ("scope_hash", "idempotency_key"))):
         raise ValueError("Dispatch budget and claimed operation do not match")
-    state = read_json(GraphSession(Workspace(workspace).runtime, claimed["session_id"]).path)
+    graph = GraphSession(Workspace(workspace).runtime, claimed["session_id"])
+    state = read_json(graph.path)
     task = next((task for task in state["pending_tasks"].values()
                  if task.get("idempotency_key") == budget["idempotency_key"]), None)
     if (
@@ -50,10 +60,15 @@ async def dispatch(workspace, claimed, journal, *, reconcile=False):
         or request["arguments"] != {**task["inputs"], "model_budget": budget}
     ):
         raise ValueError("Run checkpoint does not authorize this model dispatch")
-    async with connect(journal) as (session, _, _):
+    resources = task["scope"]["resources"]
+    size = resources["model_call_batch"]["size"]
+    arguments = {"model_budget": budget} if reconcile else dict(request["arguments"])
+    if not reconcile and request.get("deadline_epoch") is not None:
+        arguments["deadline_epoch"] = request["deadline_epoch"]
+    async with connect(journal, batch_size=size, cancellation=graph.folder / "cancel-request.json") as (session, _, _):
         reply = await session.call_tool(
             "course_copyedit_receipt" if reconcile else "course_ollama_copyedit",
-            {"model_budget": budget} if reconcile else request["arguments"],
+            arguments,
             read_timeout_seconds=max(30, budget["max_calls"] * 185),
         )
     result = reply.structured_content
@@ -65,17 +80,26 @@ async def dispatch(workspace, claimed, journal, *, reconcile=False):
     if any(result[key] != budget[key] for key in ("scope_hash", "idempotency_key")):
         raise ValueError("Receipt belongs to another operation")
     measurement = result["measurement"]
+    item_ids = [item["id"] for item in request["arguments"]["segments"]]
+    if not isinstance(measurement, dict) or not usage_evidence(resources, measurement) or not batch_ids_match(
+        measurement, item_ids, size, require_items=task["scope"]["version"] == "0.2.1",
+    ):
+        raise ValueError("Batch receipt does not match the claimed item IDs")
+    usage = {"model_calls": measurement["model_calls"], "cost_micro_usd": 0}
+    for source, target in (("input_tokens", "prompt_tokens"), ("output_tokens", "completion_tokens")):
+        if type(measurement.get(source)) is int:
+            usage[target] = measurement[source]
     record_observation(
         workspace, budget["idempotency_key"], budget["scope_hash"], content_hash(result),
         result["outcome"], result["outputs"], measurement=measurement,
-        usage={"model_calls": measurement["model_calls"], "cost_micro_usd": 0},
+        usage=usage,
     )
     return {"outcome": result["outcome"], "measurement": measurement}
 
 
-async def observe(cases, journal):
+async def observe(cases, journal, *, batch_size=4, endpoint=DEFAULT_ENDPOINT, model=DEFAULT_MODEL):
     tool_name = "course_ollama_copyedit"
-    async with connect(journal) as (session, connection, provider):
+    async with connect(journal, batch_size=batch_size, endpoint=endpoint, model=model) as (session, connection, provider):
         tools = await session.list_tools()
         tool = next(tool for tool in tools.tools if tool.name == tool_name)
         facts = {
@@ -85,16 +109,19 @@ async def observe(cases, journal):
             "input_schema": tool.input_schema,
             "output_schema": tool.output_schema,
             "implementation_sha256": hashlib.sha256(provider.read_bytes()).hexdigest(),
-            "model_call_batch": {"input": "segments", "size": 4},
+            "qualification_sha256": hashlib.sha256(provider.with_name("qualify_course_host.py").read_bytes()).hexdigest(),
+            "model_call_batch": {"input": "segments", "size": batch_size},
+            "model": model,
+            "endpoint": endpoint,
         }
-        with urlopen("http://127.0.0.1:11434/api/tags", timeout=5) as response:
+        with urlopen(endpoint.rstrip("/") + "/api/tags", timeout=5) as response:
             models = json.load(response)["models"]
-        model = next(item for item in models if item["name"] == "gemma4:e2b")
-        facts["model_version"] = model["digest"]
+        installed = next(item for item in models if item["name"] == model)
+        facts["model_version"] = installed["digest"]
         observations = []
         for case in cases:
             started = monotonic()
-            calls = (len(case["inputs"]["segments"]) + 3) // 4
+            calls = (len(case["inputs"]["segments"]) + batch_size - 1) // batch_size
             identity = content_hash(["qualification", facts, case])
             arguments = {**case["inputs"], "model_budget": {
                 "idempotency_key": identity, "scope_hash": identity, "max_calls": calls,
@@ -122,14 +149,20 @@ if __name__ == "__main__":
     parser.add_argument("--workspace", type=Path)
     parser.add_argument("--journal", type=Path)
     parser.add_argument("--reconcile", action="store_true")
+    parser.add_argument("--batch-size", type=int, choices=(1, 4), default=4)
+    parser.add_argument("--ollama-endpoint", default=DEFAULT_ENDPOINT)
+    parser.add_argument("--model", default=DEFAULT_MODEL)
     args = parser.parse_args()
     if args.claimed_dispatch:
         if not args.workspace or not args.journal:
             parser.error("--claimed-dispatch requires --workspace and a persistent --journal")
         request = json.loads(args.claimed_dispatch.read_text("utf-8-sig"))
+        if args.ollama_endpoint != DEFAULT_ENDPOINT or args.model != DEFAULT_MODEL:
+            parser.error("endpoint and model overrides apply only to isolated observation")
         result = asyncio.run(dispatch(args.workspace, request, args.journal, reconcile=args.reconcile))
     else:
         cases = json.loads(args.cases.read_text("utf-8-sig")) if args.cases else []
         with TemporaryDirectory(prefix="rk-q-", dir=args.journal_parent) as folder:
-            result = asyncio.run(observe(cases, Path(folder)))
+            result = asyncio.run(observe(cases, Path(folder), batch_size=args.batch_size,
+                                         endpoint=args.ollama_endpoint, model=args.model))
     print(json.dumps(result, ensure_ascii=True))

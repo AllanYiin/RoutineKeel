@@ -69,7 +69,11 @@ def inventory(graph_path, facts, previous):
         }
         if host:
             rule = facts.get("model_call_batch")
-            if rule != {"input": "segments", "size": 4} or version != "0.2.0":
+            supported = rule == {"input": "segments", "size": 4} and version == "0.2.0"
+            supported |= version == "0.2.1" and rule in ({"input": "segments", "size": 1}, {"input": "segments", "size": 4})
+            if not supported or facts.get("model", "gemma4:e2b") != "gemma4:e2b" or facts.get(
+                "endpoint", "http://127.0.0.1:11434"
+            ) != "http://127.0.0.1:11434":
                 raise ValueError("Update the copyediting tool and observe its current batch contract first")
             tool["resources"] = {"network": False, "cost_micro_usd": 0, "model_call_batch": rule}
             tool.update(

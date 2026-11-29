@@ -4,7 +4,7 @@ import json
 import re
 
 from ..graph.external import receipt_path
-from ..graph.model_budget import usage_evidence
+from ..graph.model_budget import batch_item_summary, usage_evidence
 from ..runtime import FlowError, digest, read_json
 from ..usage import number
 from .children import observed_children, tool_round_usage
@@ -96,6 +96,7 @@ def _graph_nodes(state, session_id, prefix):
         measurement = record.get("measurement")
         measured = (isinstance(measurement, dict) and measurement.get("model_calls") == units["model_calls"]
                     and usage_evidence({"model_call_batch": True}, measurement))
+        items = batch_item_summary(measurement) if measured else None
         attempt = number(record.get("attempt"))
         completion = completions.get((node_path, attempt), {})
         cached_from = completion.get("source") if completion.get("kind") == "local_cache" else None
@@ -112,6 +113,7 @@ def _graph_nodes(state, session_id, prefix):
             "attempt": attempt,
             "units": units,
             "measured_batches": len(measurement["batches"]) if measured else None,
+            **({"model_batch_items": items} if items else {}),
             "device_verdict": ("not_applicable" if record.get("status") == "succeeded"
                                and (cached_from or device_independent) else "needs_evidence"),
             "cache_evidence": digest(cached_from) if isinstance(cached_from, str) else None,
