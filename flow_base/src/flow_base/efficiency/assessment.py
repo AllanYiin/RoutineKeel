@@ -5,6 +5,7 @@ from .cache_activity import cache_findings
 from .dispatch_assessment import dispatch_findings
 from .inference_assessment import inference_findings
 from .io_activity import io_findings
+from .model_context import context_findings
 from .retry_activity import retry_findings
 from .scheduling import queue_finding
 
@@ -85,7 +86,7 @@ def assess_run(report):
     subject = {field: report[field] for field in ("run_id", "step_attempt_id", "node_path") if field in report}
     return assessment_result(subject, digest(report), [
         *findings[:-1], *dispatch_findings(report), *inference_findings(report), *cache_findings(report),
-        *io_findings(report), *retry_findings(report),
+        *io_findings(report), *retry_findings(report), *context_findings(report),
         queue_finding(report.get("queue_observation", {})), findings[-1],
     ])
 

@@ -5,6 +5,7 @@ import re
 from ..runtime import canonical, digest
 from ..usage import number
 from .evidence import TOKEN_UNITS, reported_token_units
+from .model_context import safe_context, safe_context_limit, safe_duration
 from .tool_observation import received_tool, safe_observation, submitted_tool
 
 MCP_USAGE_KEY = "routinekeel/usage"
@@ -114,7 +115,8 @@ def tool_round_usage(state, parent_key):
     rounds = [
         {"request_key": digest([parent_key, index]), "parent_request_key": parent_key,
          "settlement_state": "final" if model.get("outcome") == "observed" else "unknown",
-         "units": reported_token_units(model.get("usage") if model.get("outcome") == "observed" else None)}
+         "units": reported_token_units(model.get("usage") if model.get("outcome") == "observed" else None),
+         **({"context": context} if (context := safe_context(model.get("context"))) else {})}
         for index, model in enumerate(models) if isinstance(model, dict)
     ]
     submissions = [
@@ -124,7 +126,9 @@ def tool_round_usage(state, parent_key):
         for tool in tools.values() if isinstance(tool, dict)
         and isinstance(tool.get("operation_key"), str) and tool.get("outcome") in {"unknown", "failed", "succeeded"}
     ]
-    return {"local_model_rounds": rounds, "tool_submissions": submissions}
+    limit = safe_context_limit(state.get("context_limit"))
+    return {"local_model_rounds": rounds, "tool_submissions": submissions,
+            **({"context_limit": limit} if limit else {})}
 
 
 def observed_children(value):
@@ -143,10 +147,18 @@ def observed_children(value):
             "provider": inner,
             **({"tool_observation": observed} if (observed := safe_observation(row.get("tool_observation"))) else {}),
         })
+    limit = safe_context_limit(value.get("context_limit"))
+    usable_at = safe_duration(value.get("usable_result_ms"))
     return {
         "provider": provider,
-        "local_model_rounds": [_project_request(row) for row in _rows(value.get("local_model_rounds"), 3)],
+        "local_model_rounds": [
+            {**_project_request(row), **({"context": context} if (context := safe_context(row.get("context"))) else {})}
+            for row in _rows(value.get("local_model_rounds"), 3)
+        ],
         "tool_submissions": submissions,
+        **({"context_limit": limit} if limit else {}),
+        **({"response_repair": "json_fence"} if value.get("response_repair") == "json_fence" else {}),
+        **({"usable_result_ms": usable_at} if usable_at is not None else {}),
     }
 
 

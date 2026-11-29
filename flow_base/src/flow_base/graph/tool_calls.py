@@ -5,7 +5,7 @@ import re
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from copy import deepcopy
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from routinekeel_contracts.domain_assets import canonical_json
 
 from ..blueprints.sessions import refs
@@ -16,12 +16,28 @@ from ..runtime import FlowError, atomic_json, digest
 from .external import receipt_path
 
 
+class ToolContext(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    max_request_bytes: int = Field(ge=1_024, le=2 * 1024**2)
+    output_fields: dict[str, list[str]] = Field(default_factory=dict)
+    reuse_identical_results: bool = False
+
+    @field_validator("output_fields")
+    @classmethod
+    def distinct_fields(cls, value):
+        if any(not fields or len(fields) != len(set(fields)) for fields in value.values()):
+            raise ValueError("回填欄位需要非空且不重複的欄位名稱。")
+        return value
+
+
 class ToolMode(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
     tools: dict[str, str] = Field(min_length=1)
     max_rounds: int = Field(default=3, ge=2, le=3)
     max_tool_calls: int = Field(ge=1, le=12)
+    context: ToolContext | None = None
 
     @field_validator("tools")
     @classmethod
@@ -31,11 +47,18 @@ class ToolMode(BaseModel):
             raise ValueError("工具別名與節點識別碼無效")
         return value
 
+    @model_validator(mode="after")
+    def scoped_output_fields(self):
+        if self.context and not self.context.output_fields.keys() <= self.tools.keys():
+            raise ValueError("回填欄位須屬於已核准的工具。")
+        return self
+
 
 def bind_tools(nodes, bindings, model_key, mode):
     """Freeze sibling task contracts before showing the confirmation scope."""
     prefix = model_key.rpartition("/")[0]
     registry = {}
+    visible_fields = (mode.get("context") or {}).get("output_fields", {})
     for alias, node_id in mode["tools"].items():
         key = f"{prefix}/{node_id}" if prefix else node_id
         node, binding = nodes.get(key), bindings.get(key, {})
@@ -53,6 +76,8 @@ def bind_tools(nodes, bindings, model_key, mode):
             and not resources.get("cost_micro_usd"),
             "工具模式須引用已綁定、無副作用且符合離線範圍的本機或 MCP 節點：" + node_id,
         )
+        require(not (set(visible_fields.get(alias, ())) - node["outputs"].keys()),
+                "模型回填包含工具合約未宣告的輸出欄位：" + alias)
         registry[alias] = {"node": node, "binding": binding}
     return registry
 
@@ -98,6 +123,8 @@ class ToolRoundJournal:
         self.operation_key = task["idempotency_key"]
         self.deadline = deadline
         self.registry = task["scope"]["tool_registry"]
+        self.context = mode.get("context")
+        self.visible_results = {}
         self.asset_refs = set(refs(task["inputs"]))
         self.max_rounds = min(mode["max_rounds"], task["scope"]["resources"]["model_calls"])
         self.max_tool_calls = mode["max_tool_calls"]
@@ -107,18 +134,29 @@ class ToolRoundJournal:
     def _save(self):
         atomic_json(self.path, self.state)
 
-    def begin_model_call(self):
+    def begin_model_call(self, context_observation=None):
         requests = self.state["model_requests"]
         require(len(requests) < self.max_rounds, "已達模型輪次或呼叫額度。")
-        requests.append({"outcome": "unknown"})
+        entry = {"outcome": "unknown"}
+        if context_observation is not None:
+            entry["context"] = context_observation
+        requests.append(entry)
         self._save()
 
-    def end_model_call(self, usage):
-        self.state["model_requests"][-1] = {"outcome": "observed", "usage": usage}
+    def end_model_call(self, usage, *, first_delta_ms=None):
+        entry = self.state["model_requests"][-1]
+        entry.update(outcome="observed", usage=usage)
+        if first_delta_ms is not None and "context" in entry:
+            entry["context"]["first_delta_ms"] = first_delta_ms
         self._save()
 
     def reject_round(self, error):
         self.state["rejection"] = {"code": error.code, "reason": str(error)}
+        self._save()
+
+    def reject_context(self, request_bytes):
+        limit = self.context["max_request_bytes"]
+        self.state["context_limit"] = {"request_bytes": request_bytes, "limit_bytes": limit}
         self._save()
 
     @property
@@ -163,9 +201,36 @@ class ToolRoundJournal:
             history.update(new)
             self._save()
             self._execute(new)
-        return [{"role": "tool", "tool_name": name, "tool_call_id": ident,
-                 "content": canonical_json(history[ident]["outputs"]).decode("utf-8")}
-                for ident, name in approved.items()]
+        return self._replies(approved, history)
+
+    def _replies(self, approved, history):
+        replies, allowed_refs = [], set()
+        policy = self.context or {}
+        requested = policy.get("output_fields", {})
+        # Commit the visible state only after every projection has been validated.
+        visible = self.visible_results.copy()
+        for ident, name in approved.items():
+            output = history[ident]["outputs"]
+            fields = requested.get(name)
+            if fields is not None:
+                require(isinstance(output, dict) and set(fields) <= output.keys(),
+                        "工具結果缺少已核准的回填欄位。")
+                output = {field: output[field] for field in fields}
+            allowed_refs.update(refs(output))
+            content = canonical_json(output)
+            if policy.get("reuse_identical_results"):
+                identity = name, digest(output)
+                previous = visible.setdefault(identity, ident)
+                content = canonical_json({"value": output})
+                if previous != ident:
+                    reference = canonical_json({"$same_tool_result_as": previous})
+                    if len(reference) < len(content):
+                        content = reference
+            replies.append({"role": "tool", "tool_name": name, "tool_call_id": ident,
+                            "content": content.decode("utf-8")})
+        self.visible_results = visible
+        self.asset_refs.update(allowed_refs)
+        return replies
 
     def _execute(self, entries):
         with ThreadPoolExecutor(max_workers=len(entries)) as pool:
@@ -181,8 +246,6 @@ class ToolRoundJournal:
                         entry["provider_receipt"] = receipt
                     if children is not None:
                         entry["provider_usage"] = children
-                    if outcome == "succeeded":
-                        self.asset_refs.update(refs(outputs))
                     entry.update(outcome=outcome, outputs=outputs, outputs_hash=digest(outputs))
                     if outcome == "succeeded" and "tool_observation" in entry:
                         from ..efficiency.tool_observation import received_tool
