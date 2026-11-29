@@ -22,11 +22,13 @@ class ToolContext(BaseModel):
     max_request_bytes: int = Field(ge=1_024, le=2 * 1024**2)
     output_fields: dict[str, list[str]] = Field(default_factory=dict)
     reuse_identical_results: bool = False
+    required_output_fields: dict[str, list[str]] | None = None
+    diagnostic_fields: dict[str, list[str]] | None = None
 
-    @field_validator("output_fields")
+    @field_validator("output_fields", "required_output_fields", "diagnostic_fields")
     @classmethod
     def distinct_fields(cls, value):
-        if any(not fields or len(fields) != len(set(fields)) for fields in value.values()):
+        if value is not None and any(not fields or len(fields) != len(set(fields)) for fields in value.values()):
             raise ValueError("回填欄位需要非空且不重複的欄位名稱。")
         return value
 
@@ -49,8 +51,19 @@ class ToolMode(BaseModel):
 
     @model_validator(mode="after")
     def scoped_output_fields(self):
-        if self.context and not self.context.output_fields.keys() <= self.tools.keys():
+        if self.context is None:
+            return self
+        visible = self.context.output_fields
+        required = self.context.required_output_fields or {}
+        diagnostic = self.context.diagnostic_fields or {}
+        if not (visible.keys() | required.keys() | diagnostic.keys()) <= self.tools.keys():
             raise ValueError("回填欄位須屬於已核准的工具。")
+        for alias in self.tools:
+            if alias in visible and not set(required.get(alias, ())) <= set(visible[alias]):
+                raise ValueError("回填選欄須保留必要欄位：" + alias)
+            if alias in diagnostic and (alias not in required
+                    or set(diagnostic[alias]) & (set(required[alias]) | set(visible.get(alias, ())))):
+                raise ValueError("省略診斷欄位時須指定必要欄位，且省略欄位不得同時回填：" + alias)
         return self
 
 
@@ -58,7 +71,7 @@ def bind_tools(nodes, bindings, model_key, mode):
     """Freeze sibling task contracts before showing the confirmation scope."""
     prefix = model_key.rpartition("/")[0]
     registry = {}
-    visible_fields = (mode.get("context") or {}).get("output_fields", {})
+    policy = mode.get("context") or {}
     for alias, node_id in mode["tools"].items():
         key = f"{prefix}/{node_id}" if prefix else node_id
         node, binding = nodes.get(key), bindings.get(key, {})
@@ -76,7 +89,9 @@ def bind_tools(nodes, bindings, model_key, mode):
             and not resources.get("cost_micro_usd"),
             "工具模式須引用已綁定、無副作用且符合離線範圍的本機或 MCP 節點：" + node_id,
         )
-        require(not (set(visible_fields.get(alias, ())) - node["outputs"].keys()),
+        fields = {field for option in ("output_fields", "required_output_fields", "diagnostic_fields")
+                  for field in (policy.get(option) or {}).get(alias, ())}
+        require(fields <= node["outputs"].keys(),
                 "模型回填包含工具合約未宣告的輸出欄位：" + alias)
         registry[alias] = {"node": node, "binding": binding}
     return registry
@@ -125,6 +140,7 @@ class ToolRoundJournal:
         self.registry = task["scope"]["tool_registry"]
         self.context = mode.get("context")
         self.visible_results = {}
+        self.reply_projections = {}
         self.asset_refs = set(refs(task["inputs"]))
         self.max_rounds = min(mode["max_rounds"], task["scope"]["resources"]["model_calls"])
         self.max_tool_calls = mode["max_tool_calls"]
@@ -143,21 +159,42 @@ class ToolRoundJournal:
         requests.append(entry)
         self._save()
 
-    def end_model_call(self, usage, *, first_delta_ms=None):
+    def end_model_call(self, usage, *, first_delta_ms=None, finish=None):
         entry = self.state["model_requests"][-1]
         entry.update(outcome="observed", usage=usage)
         if first_delta_ms is not None and "context" in entry:
             entry["context"]["first_delta_ms"] = first_delta_ms
+        if finish is not None:
+            entry["finish"] = finish
         self._save()
 
     def reject_round(self, error):
         self.state["rejection"] = {"code": error.code, "reason": str(error)}
+        if error.code == "MODEL_CONTEXT_REQUIRED_FIELDS":
+            self.state["context_rejection"] = "missing_required_output"
         self._save()
 
     def reject_context(self, request_bytes):
         limit = self.context["max_request_bytes"]
         self.state["context_limit"] = {"request_bytes": request_bytes, "limit_bytes": limit}
         self._save()
+
+    def reject_token_budget(self, estimate):
+        self.state["token_budget_refusal"] = estimate
+        self._save()
+
+    def note_context_shortfall(self, issue):
+        self.state["token_budget_shortfall"] = issue
+        self._save()
+
+    def measure_projections(self, messages):
+        included = {message["tool_call_id"] for message in messages if message["role"] == "tool"}
+        projections = [row for ident, row in self.reply_projections.items() if ident in included]
+        if not projections:
+            return None
+        return {"replies": len(projections), **{field: sum(row[field] for row in projections) for field in (
+            "required_fields", "retained_fields", "diagnostic_fields_omitted", "diagnostic_bytes_omitted",
+        )}}
 
     @property
     def usage(self):
@@ -207,15 +244,33 @@ class ToolRoundJournal:
         replies, allowed_refs = [], set()
         policy = self.context or {}
         requested = policy.get("output_fields", {})
+        required = policy.get("required_output_fields") or {}
+        diagnostics = policy.get("diagnostic_fields") or {}
         # Commit the visible state only after every projection has been validated.
         visible = self.visible_results.copy()
+        projections = {}
         for ident, name in approved.items():
             output = history[ident]["outputs"]
             fields = requested.get(name)
+            must_keep = set(required.get(name, ()))
+            if must_keep and (not isinstance(output, dict) or not must_keep <= output.keys()):
+                raise FlowError("MODEL_CONTEXT_REQUIRED_FIELDS", "工具結果缺少必要回填欄位，已保留原回執。")
+            omissions = {key: output[key] for key in diagnostics.get(name, ()) if key in output}
             if fields is not None:
                 require(isinstance(output, dict) and set(fields) <= output.keys(),
                         "工具結果缺少已核准的回填欄位。")
-                output = {field: output[field] for field in fields}
+                selected = {field: output[field] for field in fields}
+            elif omissions:
+                selected = {field: value for field, value in output.items() if field not in omissions}
+            else:
+                selected = output
+            if must_keep and (not isinstance(selected, dict) or not must_keep <= selected.keys()):
+                raise FlowError("MODEL_CONTEXT_REQUIRED_FIELDS", "工具結果缺少必要回填欄位，已保留原回執。")
+            if must_keep:
+                projections[ident] = {"required_fields": len(must_keep), "retained_fields": len(must_keep),
+                                      "diagnostic_fields_omitted": len(omissions),
+                                      "diagnostic_bytes_omitted": len(canonical_json(omissions)) - 2}
+            output = selected
             allowed_refs.update(refs(output))
             content = canonical_json(output)
             if policy.get("reuse_identical_results"):
@@ -229,6 +284,7 @@ class ToolRoundJournal:
             replies.append({"role": "tool", "tool_name": name, "tool_call_id": ident,
                             "content": content.decode("utf-8")})
         self.visible_results = visible
+        self.reply_projections.update(projections)
         self.asset_refs.update(allowed_refs)
         return replies
 

@@ -9,6 +9,7 @@ from ..runtime import FlowError, digest, read_json
 from ..usage import number
 from .children import observed_children, tool_round_usage
 from .expansion import graph_expansion
+from .model_work import model_short_circuit
 from .tool_observation import safe_observation
 
 _COUNTERS = ("model_calls", "tool_calls", "cost_micro_usd", "prompt_tokens", "completion_tokens")
@@ -58,7 +59,8 @@ def inspect_graph_usage(runtime, run_id):
     if partial or queue:
         result["coverage"] = "partial"
     elif result["external_operations"] or any(
-        value is not None for row in result["nodes"] for value in row["units"].values()
+        row.get("model_short_circuit") or any(value is not None for value in row["units"].values())
+        for row in result["nodes"]
     ):
         result["coverage"] = "observed_nodes"
     result["evidence_watermark"] = digest([result["nodes"], result["external_operations"], result["coverage"]])
@@ -70,10 +72,15 @@ def _graph_nodes(state, session_id, prefix):
     if not isinstance(records, dict):
         return [], []
     history = state.get("history")
-    cached = {(row.get("step"), row.get("attempt")): row["evidence"].get("source")
-              for row in history if isinstance(row, dict) and isinstance(row.get("step"), str)
-              and type(row.get("attempt")) is int and isinstance(row.get("evidence"), dict)
-              and row["evidence"].get("kind") == "local_cache"} if isinstance(history, list) else {}
+    completions = {
+        (row["step"], row["attempt"]): row["evidence"]
+        for row in history if isinstance(row, dict) and isinstance(row.get("step"), str)
+        and type(row.get("attempt")) is int and isinstance(row.get("evidence"), dict)
+        and row["evidence"].get("kind") in ("local_cache", "foreach", "iteration", "revision_not_required")
+    } if isinstance(history, list) else {}
+    graph = (state.get("plan") or {}).get("graph") or {}
+    definitions = {node["id"]: node for node in graph.get("nodes", ()) if isinstance(node, dict)
+                   and isinstance(node.get("id"), str)}
     bindings = state.get("bindings")
     bindings = bindings if isinstance(bindings, dict) else {}
     nodes, children = [], []
@@ -87,7 +94,8 @@ def _graph_nodes(state, session_id, prefix):
         measured = (isinstance(measurement, dict) and measurement.get("model_calls") == units["model_calls"]
                     and usage_evidence({"model_call_batch": True}, measurement))
         attempt = number(record.get("attempt"))
-        cached_from = cached.get((node_path, attempt))
+        completion = completions.get((node_path, attempt), {})
+        cached_from = completion.get("source") if completion.get("kind") == "local_cache" else None
         binding = bindings.get(node_path)
         device_independent = (isinstance(binding, dict) and binding.get("provider") == "builtin"
                               and binding.get("tool") in {"text.copy", "json.identity"})
@@ -106,6 +114,9 @@ def _graph_nodes(state, session_id, prefix):
             ) else None,
             "next_item_bound": {unit: number(value) for unit, value in (record.get("next_item_bound") or {}).items()
                                 if unit in ("work", "model_calls", "cost_micro_usd")},
+            **({"model_short_circuit": shortcut} if (shortcut := model_short_circuit(
+                definitions.get(node_path), record, completion, bindings,
+            )) else {}),
         })
         chain, loop = record.get("chain", {}), record.get("loop", {})
         if isinstance(chain, dict) and _is_session_id(chain.get("child_session")):

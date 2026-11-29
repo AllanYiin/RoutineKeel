@@ -5,7 +5,7 @@ import re
 from ..runtime import canonical, digest
 from ..usage import number
 from .evidence import TOKEN_UNITS, reported_token_units
-from .model_context import safe_context, safe_context_limit, safe_duration
+from .model_context import safe_context, safe_context_limit, safe_duration, safe_finish, safe_token_budget, token_budget_issue
 from .tool_observation import received_tool, safe_observation, submitted_tool
 
 MCP_USAGE_KEY = "routinekeel/usage"
@@ -116,7 +116,7 @@ def tool_round_usage(state, parent_key):
         {"request_key": digest([parent_key, index]), "parent_request_key": parent_key,
          "settlement_state": "final" if model.get("outcome") == "observed" else "unknown",
          "units": reported_token_units(model.get("usage") if model.get("outcome") == "observed" else None),
-         **({"context": context} if (context := safe_context(model.get("context"))) else {})}
+         **_round_details(model)}
         for index, model in enumerate(models) if isinstance(model, dict)
     ]
     submissions = [
@@ -126,9 +126,8 @@ def tool_round_usage(state, parent_key):
         for tool in tools.values() if isinstance(tool, dict)
         and isinstance(tool.get("operation_key"), str) and tool.get("outcome") in {"unknown", "failed", "succeeded"}
     ]
-    limit = safe_context_limit(state.get("context_limit"))
     return {"local_model_rounds": rounds, "tool_submissions": submissions,
-            **({"context_limit": limit} if limit else {})}
+            **_context_limits(state)}
 
 
 def observed_children(value):
@@ -147,19 +146,38 @@ def observed_children(value):
             "provider": inner,
             **({"tool_observation": observed} if (observed := safe_observation(row.get("tool_observation"))) else {}),
         })
-    limit = safe_context_limit(value.get("context_limit"))
     usable_at = safe_duration(value.get("usable_result_ms"))
     return {
         "provider": provider,
         "local_model_rounds": [
-            {**_project_request(row), **({"context": context} if (context := safe_context(row.get("context"))) else {})}
+            {**_project_request(row), **_round_details(row)}
             for row in _rows(value.get("local_model_rounds"), 3)
         ],
         "tool_submissions": submissions,
-        **({"context_limit": limit} if limit else {}),
+        **_context_limits(value),
         **({"response_repair": "json_fence"} if value.get("response_repair") == "json_fence" else {}),
         **({"usable_result_ms": usable_at} if usable_at is not None else {}),
     }
+
+
+def _round_details(row):
+    return {key: safe for key, clean in (("context", safe_context), ("finish", safe_finish))
+            if (safe := clean(row.get(key))) is not None}
+
+
+def _context_limits(value):
+    projected = {}
+    if limit := safe_context_limit(value.get("context_limit")):
+        projected["context_limit"] = limit
+    if (budget := safe_token_budget(value.get("token_budget_refusal"))) and (
+        budget["input_estimate_tokens"] + budget["output_reserve_tokens"] > budget["context_tokens"]
+    ):
+        projected["token_budget_refusal"] = budget
+    if shortfall := token_budget_issue(value.get("token_budget_shortfall")):
+        projected["token_budget_shortfall"] = shortfall
+    if value.get("context_rejection") == "missing_required_output":
+        projected["context_rejection"] = "missing_required_output"
+    return projected
 
 
 def retain_host_receipt(state, session_id, task, attempt, receipt):

@@ -7,7 +7,7 @@ from typing import Literal
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
 from ..blueprints.source import require
 from ..efficiency import collection_enabled
@@ -18,6 +18,14 @@ from ..graph.session import checked_value
 from ..graph.tool_calls import ToolMode, ToolRoundJournal, tool_definitions
 from ..runtime import FlowError, digest
 from .host_dispatch import _reconcile, _validator, dispatch_remaining, record_expired_dispatch
+
+
+class ContextBudget(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    context_tokens: int = Field(gt=0, le=2**31 - 1)
+    template_reserve_tokens: int = Field(ge=0)
+    ollama_version: str = Field(pattern=r"^[0-9]+\.[0-9]+\.[0-9]+(?:[-+][A-Za-z0-9.+-]+)?$", max_length=60)
 
 
 class OllamaBinding(BaseModel):
@@ -32,6 +40,14 @@ class OllamaBinding(BaseModel):
     instructions: str = Field(default="", max_length=8000)
     tool_mode: ToolMode | None = None
     response_envelope: Literal["json_fence"] | None = None
+    context_budget: ContextBudget | None = None
+
+    @model_validator(mode="after")
+    def reserve_context(self):
+        budget = self.context_budget
+        if budget and budget.template_reserve_tokens + self.max_output_tokens >= budget.context_tokens:
+            raise ValueError("模型上下文須為輸入保留空間")
+        return self
 
     @field_validator("endpoint")
     @classmethod
@@ -77,6 +93,11 @@ def _identity(opener, profile):
 def _running(opener, profile):
     return next((row for row in _models(opener, profile, "/api/ps")
                  if row.get("digest") == profile["digest"]), None)
+
+
+def _version(opener, profile):
+    with opener.open(profile["endpoint"] + "/api/version", timeout=5) as response:
+        return json.loads(response.read(4096))["version"]
 
 
 def _stream_delta(service, session_id, task_id, view, sequence, text):
@@ -179,12 +200,14 @@ def _device_matches(running, profile):
             and bool(running["size_vram"]) == (profile["device"] == "gpu"))
 
 
-def _run_model(service, session_id, task, view, body, schema, opener, journal, on_delta, *, deadline=None):
+def _run_model(service, session_id, task, view, body, schema, opener, journal, on_delta, *, deadline=None,
+               standalone=None):
     task_id = task["id"]
     profile = task["scope"]["model_profile"]
     messages, count = body["messages"], 0
     policy = journal.context if journal else None
-    collect = bool(journal) and collection_enabled()
+    collect = (journal is not None or standalone is not None) and collection_enabled()
+    budget = profile.get("context_budget")
     prior_tool_replies = 0
     definitions = tool_definitions(journal.registry) if journal else None
     for turn in range(journal.max_rounds if journal else 1):
@@ -199,12 +222,29 @@ def _run_model(service, session_id, task, view, body, schema, opener, journal, o
                 final_instruction = "\nReturn only one JSON object matching the named output schema."
                 request_body["messages"] = [{**messages[0], "content": messages[0]["content"] + final_instruction},
                                             *messages[1:]]
-        encoding = {"ensure_ascii": False, "separators": (",", ":")} if policy is not None else {}
+        encoding = {"ensure_ascii": False, "separators": (",", ":")} if policy is not None or budget else {}
         payload = json.dumps(request_body, **encoding).encode("utf-8")
         if policy is not None and len(payload) > policy["max_request_bytes"]:
             journal.reject_context(len(payload))
             return "", view, count, journal.usage, False
         context = measure_context(request_body, payload, prior_tool_replies) if collect else None
+        if context is not None and policy and policy.get("required_output_fields"):
+            if projection := journal.measure_projections(request_body["messages"]):
+                context["tool_projection"] = projection
+        if budget:
+            estimate = {"method": "utf8_with_template_reserve", "request_bytes": len(payload),
+                        "template_reserve_tokens": budget["template_reserve_tokens"],
+                        "input_estimate_tokens": len(payload) + budget["template_reserve_tokens"],
+                        "output_reserve_tokens": profile["max_output_tokens"],
+                        "context_tokens": budget["context_tokens"]}
+            if estimate["input_estimate_tokens"] + estimate["output_reserve_tokens"] > estimate["context_tokens"]:
+                if journal:
+                    journal.reject_token_budget(estimate)
+                elif standalone is not None:
+                    standalone["token_budget_refusal"] = estimate
+                return "", view, count, journal.usage if journal else {}, False
+            if context is not None:
+                context["token_budget"] = estimate
         request = Request(profile["endpoint"] + "/api/chat", data=payload,
                           headers={"Content-Type": "application/json"}, method="POST")
         if journal:
@@ -219,9 +259,29 @@ def _run_model(service, session_id, task, view, body, schema, opener, journal, o
         observed = _observed_usage(terminal)
         if observed is None:
             return None
+        reason = terminal.get("done_reason")
+        finish = {"reason": reason if reason in ("stop", "length") else "unknown",
+                  "output_limit_tokens": profile["max_output_tokens"]}
         if journal:
-            journal.end_model_call(observed, first_delta_ms=terminal.get("_first_delta_ms"))
-        device_verified = _device_matches(_running(opener, profile), profile)
+            journal.end_model_call(observed, first_delta_ms=terminal.get("_first_delta_ms"), finish=finish)
+        elif standalone is not None:
+            if context is not None and terminal.get("_first_delta_ms") is not None:
+                context["first_delta_ms"] = terminal["_first_delta_ms"]
+            standalone["model_requests"].append({"outcome": "observed", "usage": observed,
+                                                 "context": context, "finish": finish})
+        running = _running(opener, profile)
+        device_verified = _device_matches(running, profile)
+        if budget:
+            effective_context = (running or {}).get("context_length")
+            required = observed["prompt_tokens"] + profile["max_output_tokens"]
+            if type(effective_context) is not int or required > min(budget["context_tokens"], effective_context):
+                issue = {"required_tokens": required, "context_tokens": budget["context_tokens"],
+                         "effective_context_tokens": effective_context if type(effective_context) is int else None}
+                if journal:
+                    journal.note_context_shortfall(issue)
+                elif standalone is not None:
+                    standalone["token_budget_shortfall"] = issue
+                return text, view, count, journal.usage if journal else observed, False
         if not (device_verified and terminal.get("done_reason") == "stop"
                 and observed["completion_tokens"] <= profile["max_output_tokens"]):
             return text, view, count, journal.usage if journal else observed, False
@@ -269,6 +329,9 @@ def _request_body(profile, dispatch):
     }
     if mode and profile["instructions"]:
         body["messages"].append({"role": "user", "content": profile["instructions"]})
+    if budget := profile.get("context_budget"):
+        options["num_ctx"] = budget["context_tokens"]
+        body.update(truncate=False, shift=False)
     return body
 
 
@@ -307,9 +370,13 @@ def dispatch_model(service, session_id, view, task, *, on_delta=None):
     try:
         same_model = _identity(opener, profile)
         running = _running(opener, profile)
+        budget = profile.get("context_budget")
+        version = _version(opener, profile) if budget else None
     except (OSError, ValueError, KeyError, TypeError) as exc:
         raise FlowError("CAPABILITY_UNAVAILABLE", "無法核對已配置的本機模型。") from exc
     require(same_model, "本機模型的已安裝指紋與綁定不同。")
+    if budget:
+        require(version == budget["ollama_version"], "本機模型服務版本與上下文預算的綁定不同，請先重驗。")
     if running is not None:
         require(_device_matches(running, profile),
                 "本機模型目前以其他裝置載入，請等該次執行結束後再派送。")
@@ -329,10 +396,11 @@ def dispatch_model(service, session_id, view, task, *, on_delta=None):
         return _reconcile(service, session_id, task_id)
     body = _request_body(profile, dispatch)
     journal = ToolRoundJournal(workspace, task, mode, deadline=deadline) if mode else None
+    standalone = {"model_requests": [], "tool_requests": {}} if journal is None else None
     started = monotonic()
     try:
         result = _run_model(service, session_id, task, claimed, body, schema, opener, journal, on_delta,
-                            deadline=deadline)
+                            deadline=deadline, standalone=standalone)
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         result = None
     if result is None:
@@ -355,17 +423,15 @@ def dispatch_model(service, session_id, view, task, *, on_delta=None):
     from ..efficiency.children import tool_round_usage
 
     observation = None
+    source = journal.state if journal else standalone
     if collection_enabled():
-        source = journal.state if journal else {
-            "model_requests": [{"outcome": "observed", "usage": usage}], "tool_requests": {},
-        }
         observation = tool_round_usage(source, operation)
         observation["provider"] = {"coverage": "observed_local", "provider_requests": 0, "requests": []}
         if repaired:
             observation["response_repair"] = "json_fence"
         if stream:
             observation["usable_result_ms"] = (monotonic() - started) * 1000
-    if journal and journal.state.get("context_limit") and not journal.state["model_requests"]:
+    if (source.get("context_limit") or source.get("token_budget_refusal")) and not source["model_requests"]:
         record_observation(workspace, operation, dispatch["scope_hash"], identity, "not_executed", {},
                            efficiency_usage=observation)
         return _reconcile(service, session_id, task_id)
