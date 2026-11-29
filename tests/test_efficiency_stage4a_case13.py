@@ -32,14 +32,14 @@ for batch in req["batches"]:
     arena = bytearray(need)
     peak = max(peak, len(arena))
     for position in batch:
-        start = time.monotonic_ns()
+        start = time.perf_counter_ns()
         if position == req["slow_position"]:
             time.sleep(.03)
         source = Path(req["paths"][position]).read_bytes()
         assert len(source) == size[position]
-        prepared = time.monotonic_ns()
+        prepared = time.perf_counter_ns()
         digests[position] = hashlib.sha256(source).hexdigest()
-        done = time.monotonic_ns()
+        done = time.perf_counter_ns()
         samples.append({"size": len(source), "prepare_ms": (prepared - start) / 1e6,
                         "inference_ms": (done - prepared) / 1e6})
     del arena
