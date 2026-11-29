@@ -13,11 +13,13 @@ from ..graph.installed import installed_graph
 from ..graph.qualification import complete_bindings, describe_qualification
 from ..graph.session import GraphSession
 from ..runtime import FlowError, canonical, digest, read_json
+from .deterministic import BUILTIN_REPAIRS, deterministic_options, without_model_replies
 from .repair_recipe import batch_uppercase, requalify_device
 
 _ALLOWED_FINDINGS = {
     "batch_uppercase": {"TOOL-01", "GRAPH-01"},
     "requalify_device": {"DEV-02", "DEV-03"},
+    **{action: {"LLM-01"} for action in BUILTIN_REPAIRS},
 }
 _DEVICE_KEYS = frozenset({"device", "actual_device", "observed_device"})
 
@@ -66,7 +68,20 @@ def prepare(service, origin, *, action, node_path, finding_ref, expected_version
                                   "preparation_hash": fingerprint, "source_scope": selected["scope"],
                                   "adapter": adapter},
         }
+        if action in BUILTIN_REPAIRS:
+            body["efficiency_repair"]["recorded_baseline"] = {
+                "base_source_hash": original["draft_id"], "base_version": expected_version,
+                "workflow_id": workflow["id"], "bindings_hash": digest(bindings), "node_path": node_path,
+            }
         body = append(folder, body, "repair_qualifying")
+        if action in BUILTIN_REPAIRS:
+            from .paired_trial import isolated_bindings
+
+            qualified = service.resolve_blueprint_capabilities(draft_id, offline=True)
+            ready = qualified["status"] == "ready" and isolated_bindings(qualified["bindings"])
+            result = {"verdict": "PASS" if ready else "needs_evidence", "scope": "isolated_builtin_binding",
+                      "fingerprint": qualified["fingerprint"]}
+            return append(folder, {**body, "qualification": result}, "exported" if ready else "repair_pending")
         try:
             qualified = _qualify(service, draft_id, node_path, adapter)
         except FlowError as error:
@@ -133,6 +148,21 @@ def _candidate(graph, node, action, bindings):
         suites = candidate["quality_contract"].setdefault("adapter_cases", {})
         suites[node] = [_batch_case(count) for count in sorted({0, 1, maximum})]
         return candidate, adapter
+    if action in BUILTIN_REPAIRS:
+        from copy import deepcopy
+
+        candidate = deepcopy(graph)
+        target = next((value for value in candidate["nodes"] if value["id"] == node), {})
+        require(bindings is not None and action in deterministic_options(target, bindings.get(node, {})),
+                "確定性替代需要同版已完成的本機模型節點及相容的輸入與輸出。")
+        require(not any(node in composition.get("members", {})
+                        for composition in graph["provenance"].get("pattern_compositions", [])),
+                "此節點屬於已確認的 Pattern，須保留原成員及授權。")
+        tool = BUILTIN_REPAIRS[action]
+        target.update(capability=tool, capability_version="1")
+        quality = candidate["quality_contract"]
+        quality["golden_cases"] = without_model_replies(quality.get("golden_cases", []), node)
+        return candidate, tool
     original = next((value for value in graph["nodes"] if value["id"] == node), {})
     rule = original.get("capability_requirement") or {}
     selected = rule.get("pinned_adapter")

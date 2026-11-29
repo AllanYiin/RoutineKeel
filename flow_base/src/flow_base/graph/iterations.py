@@ -41,7 +41,7 @@ def merged_meter(nodes):
 
 def bounded_failure(session, state, node, reason):
     record = state["nodes"][node["id"]]
-    if reason in {"MAX_ITEMS", "MAX_ITERATIONS", "RESOURCE_LIMIT", "TIME_LIMIT"}:
+    if reason in {"MAX_ITEMS", "MAX_ITERATIONS", "RESOURCE_LIMIT", "TIME_LIMIT", "NO_NEW_PROGRESS"}:
         record["iteration_stop"] = reason
     policy = node.get("on_limit", node.get("on_item_failure"))
     strict = state["plan"]["graph"]["quality_contract"].get("execution_review", {}).get("mode") == "stop_on_error"
@@ -130,6 +130,8 @@ def run_loop(session, state, node):
     while loop["index"] < count and not loop.get("satisfied"):
         if session.cancellation(state):
             return
+        if _progress_exhausted(loop, node):
+            return bounded_failure(session, state, node, "NO_NEW_PROGRESS")
         index = loop["index"]
         if now() - loop["started"] > limits["timeout_seconds"]:
             return bounded_failure(session, state, node, "TIME_LIMIT")
@@ -238,6 +240,8 @@ def run_loop(session, state, node):
                 if ref == node["condition"]["source"]
             )
             loop["satisfied"] = predicate_value(node["condition"], view["outputs"][outcome])
+            if progress := node.get("progress"):
+                _record_progress(loop, entry, view["outputs"], progress)
         session.checkpoint(state, key, "iteration_finished", iteration_id=entry["id"], index=index)
         if loop.get("satisfied"):
             break
@@ -257,7 +261,24 @@ def run_loop(session, state, node):
         return session.complete_node(
             state, node, {"value": loop["value"]}, {"kind": "repeat_until", "count": loop["index"]}
         )
+    if _progress_exhausted(loop, node):
+        return bounded_failure(session, state, node, "NO_NEW_PROGRESS")
     return bounded_failure(session, state, node, "MAX_ITERATIONS")
+
+
+def _record_progress(loop, entry, outputs, policy):
+    names = policy["outputs"]
+    # For the state itself, the first round can already be compared with its input.
+    value = digest(outputs["value"]) if names == ["value"] else digest([outputs[name] for name in names])
+    seen = names == ["value"] and value == loop["inputs_hash"]
+    seen = seen or any(value == previous.get("progress_fingerprint") for previous in loop["items"])
+    entry["progress_fingerprint"] = value
+    loop["progress_repetitions"] = loop.get("progress_repetitions", 0) + 1 if seen else 0
+
+
+def _progress_exhausted(loop, node):
+    policy = node.get("progress")
+    return policy and loop.get("progress_repetitions", 0) >= policy["max_no_new_rounds"]
 
 
 def forward_reply(session, state, pending, operation, payload, request_id, stamp, simulation):

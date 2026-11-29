@@ -727,6 +727,17 @@
         },
         "body": {
           "$ref": "#/$defs/Graph"
+        },
+        "progress": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RepeatProgress"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         }
       },
       "required": [
@@ -740,6 +751,32 @@
         "body"
       ],
       "title": "Repeat",
+      "type": "object"
+    },
+    "RepeatProgress": {
+      "additionalProperties": false,
+      "properties": {
+        "outputs": {
+          "items": {
+            "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Outputs",
+          "type": "array"
+        },
+        "max_no_new_rounds": {
+          "exclusiveMinimum": 0,
+          "maximum": 10000,
+          "title": "Max No New Rounds",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "outputs",
+        "max_no_new_rounds"
+      ],
+      "title": "RepeatProgress",
       "type": "object"
     },
     "Review": {

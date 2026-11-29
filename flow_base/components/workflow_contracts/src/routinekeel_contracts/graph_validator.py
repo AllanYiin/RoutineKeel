@@ -193,6 +193,8 @@ def validate_structure(
                 )
                 require(node.condition.source in body.outputs.values(), "迭代條件須來自子圖交付物")
                 check_predicate(node.condition, port_for(body, body_nodes, node.condition.source))
+                if node.progress is not None:
+                    require(set(node.progress.outputs) <= body.outputs.keys(), "進度判定須使用子圖已宣告的交付物")
         for value in refs:
             port_for(graph, nodes, value)
             ref = reference(value)

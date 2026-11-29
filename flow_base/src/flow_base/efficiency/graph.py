@@ -8,8 +8,9 @@ from ..graph.model_budget import usage_evidence
 from ..runtime import FlowError, digest, read_json
 from ..usage import number
 from .children import observed_children, tool_round_usage
+from .deterministic import deterministic_options
 from .expansion import graph_expansion
-from .model_work import model_short_circuit
+from .model_work import model_candidates, model_iteration, model_short_circuit
 from .tool_observation import safe_observation
 
 _COUNTERS = ("model_calls", "tool_calls", "cost_micro_usd", "prompt_tokens", "completion_tokens")
@@ -59,7 +60,8 @@ def inspect_graph_usage(runtime, run_id):
     if partial or queue:
         result["coverage"] = "partial"
     elif result["external_operations"] or any(
-        row.get("model_short_circuit") or any(value is not None for value in row["units"].values())
+        row.get("model_short_circuit") or row.get("model_iteration")
+        or any(value is not None for value in row["units"].values())
         for row in result["nodes"]
     ):
         result["coverage"] = "observed_nodes"
@@ -76,13 +78,14 @@ def _graph_nodes(state, session_id, prefix):
         (row["step"], row["attempt"]): row["evidence"]
         for row in history if isinstance(row, dict) and isinstance(row.get("step"), str)
         and type(row.get("attempt")) is int and isinstance(row.get("evidence"), dict)
-        and row["evidence"].get("kind") in ("local_cache", "foreach", "iteration", "revision_not_required")
+        and row["evidence"].get("kind") in ("local_cache", "foreach", "iteration", "revision_not_required", "host_receipt")
     } if isinstance(history, list) else {}
     graph = (state.get("plan") or {}).get("graph") or {}
     definitions = {node["id"]: node for node in graph.get("nodes", ()) if isinstance(node, dict)
                    and isinstance(node.get("id"), str)}
     bindings = state.get("bindings")
     bindings = bindings if isinstance(bindings, dict) else {}
+    candidates = model_candidates(state, definitions, records, bindings, completions)
     nodes, children = [], []
     for node_path, record in records.items():
         if not isinstance(record, dict):
@@ -99,6 +102,9 @@ def _graph_nodes(state, session_id, prefix):
         binding = bindings.get(node_path)
         device_independent = (isinstance(binding, dict) and binding.get("provider") == "builtin"
                               and binding.get("tool") in {"text.copy", "json.identity"})
+        replacements = deterministic_options(definitions.get(node_path, {}), binding or {}) if (
+            record.get("status") == "succeeded" and units["model_calls"] == 1 and completion.get("kind") == "host_receipt"
+        ) else []
         nodes.append({
             "node_path": prefix + node_path,
             "graph_session_id": session_id,
@@ -110,13 +116,16 @@ def _graph_nodes(state, session_id, prefix):
                                and (cached_from or device_independent) else "needs_evidence"),
             "cache_evidence": digest(cached_from) if isinstance(cached_from, str) else None,
             "iteration_stop": record.get("iteration_stop") if record.get("iteration_stop") in (
-                "MAX_ITEMS", "MAX_ITERATIONS", "RESOURCE_LIMIT", "TIME_LIMIT",
+                "MAX_ITEMS", "MAX_ITERATIONS", "RESOURCE_LIMIT", "TIME_LIMIT", "NO_NEW_PROGRESS",
             ) else None,
             "next_item_bound": {unit: number(value) for unit, value in (record.get("next_item_bound") or {}).items()
                                 if unit in ("work", "model_calls", "cost_micro_usd")},
             **({"model_short_circuit": shortcut} if (shortcut := model_short_circuit(
                 definitions.get(node_path), record, completion, bindings,
             )) else {}),
+            **({"model_iteration": progress} if (progress := model_iteration(definitions.get(node_path), record)) else {}),
+            **({"model_candidate": candidates[node_path]} if node_path in candidates else {}),
+            **({"deterministic_options": replacements} if replacements else {}),
         })
         chain, loop = record.get("chain", {}), record.get("loop", {})
         if isinstance(chain, dict) and _is_session_id(chain.get("child_session")):

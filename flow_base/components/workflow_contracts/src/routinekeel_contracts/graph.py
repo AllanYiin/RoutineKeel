@@ -92,6 +92,17 @@ class ForEach(Node):
     body: "Graph"
 
 
+class RepeatProgress(Contract):
+    outputs: list[Identifier] = Field(min_length=1)
+    max_no_new_rounds: int = Field(gt=0, le=10000)
+
+    @model_validator(mode="after")
+    def distinct_outputs(self):
+        if len(self.outputs) != len(set(self.outputs)):
+            raise ValueError("進度判定輸出不得重複")
+        return self
+
+
 class Repeat(Node):
     kind: Literal["repeat_until"]
     initial: InputBinding
@@ -100,6 +111,7 @@ class Repeat(Node):
     on_limit: Literal["failed", "review_required"]
     limits: Limits
     body: "Graph"
+    progress: RepeatProgress | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 GraphNode = Annotated[Task | Review | Switch | Join | ForEach | Repeat, Field(discriminator="kind")]

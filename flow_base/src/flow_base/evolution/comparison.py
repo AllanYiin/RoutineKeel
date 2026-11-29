@@ -39,7 +39,7 @@ def unique(cases):
     return list(by_key.values())
 
 
-def replay(service, key, cases, *, coverage=None, offline=False, deadline=None):
+def replay(service, key, cases, *, coverage=None, offline=False, deadline=None, output_hashes=False):
     from ..runtime import FlowError
 
     try:
@@ -102,6 +102,7 @@ def replay(service, key, cases, *, coverage=None, offline=False, deadline=None):
         "model_calls": sum(r["usage"]["model_calls"] for r in trials),
         "cost_micro_usd": sum(r["usage"]["cost_micro_usd"] for r in trials),
         "measurement": "local_trial",
+        **({"output_hashes": [r.get("observed_outputs_hash") for r in trials]} if output_hashes else {}),
     }
 
 
@@ -168,6 +169,7 @@ def compare(service, folder, state, baseline, params):
     old = _regression_cases(workspace, baseline, old_coverage)
     new = _regression_cases(workspace, source["graph"], new_coverage)
     efficiency = state.get("efficiency_repair")
+    recorded = (efficiency or {}).get("recorded_baseline")
     if state.get("design_work_id") or efficiency:
         defects = unique(params.get("change_cases"))
         require(defects, "請提供本次流程變更的獨立驗收案例。")
@@ -206,7 +208,16 @@ def compare(service, folder, state, baseline, params):
         and params.get("unseen_by_proposer") is True,
         "請提供獨立資料來源及未提供給提案模型的記錄",
     )
+    holdout_hash = digest(case_content(workspace, held))
+    baseline_records = None
+    if recorded:
+        from ..efficiency.deterministic import match_recorded_runs, without_model_replies
+
+        node_path = recorded["node_path"]
+        old, new, defects, held = (without_model_replies(cases, node_path) for cases in (old, new, defects, held))
     full = unique(old + new + defects + held)
+    if recorded:
+        baseline_records = match_recorded_runs(service.workspace, recorded, full, params.get("baseline_runs"))
     corpus_hash = digest(case_content(workspace, full))
     caps = params.get("limits", {})
     require(
@@ -228,13 +239,26 @@ def compare(service, folder, state, baseline, params):
 
     def checked_replay(key, cases, coverage):
         require(deadline is None or monotonic() < deadline, "自動比較已達時間上限。")
-        return replay(service, key, cases, coverage=coverage, offline=bool(efficiency), deadline=deadline)
+        return replay(service, key, cases, coverage=coverage, offline=bool(efficiency), deadline=deadline,
+                      output_hashes=bool(recorded))
 
     base_key = state["base_source_hash"]
-    prior = {
-        group: checked_replay(base_key, unique(old + extra), old_coverage)
-        for group, extra in (("fixed", []), ("defects", defects), ("holdout", held))
-    }
+    if baseline_records is not None:
+        by_input = {receipt["input_hash"]: receipt for receipt in baseline_records["baseline_runs"]}
+
+        def observed_cases(cases):
+            scope = [(by_input[digest([case_content(workspace, case["inputs"]), case.get("config", {})])], case)
+                     for case in cases]
+            return {"passed": all(receipt["output_hash"] == digest(case["expected"]) for receipt, case in scope),
+                    "case_count": len(cases), "model_calls": sum(row["model_calls"] for row, _ in scope),
+                    "measurement": "recorded_model_runs"}
+
+        prior = {group: observed_cases(cases) for group, cases in (("fixed", old), ("defects", defects), ("holdout", held))}
+    else:
+        prior = {
+            group: checked_replay(base_key, unique(old + extra), old_coverage)
+            for group, extra in (("fixed", []), ("defects", defects), ("holdout", held))
+        }
     candidate = checked_replay(state["candidate_key"], full, new_coverage)
     require(deadline is None or monotonic() < deadline, "自動比較已達時間上限。")
     require(digest(case_content(workspace, full)) == corpus_hash, "比較期間案例素材已改變")
@@ -243,7 +267,7 @@ def compare(service, folder, state, baseline, params):
         "candidate": candidate,
         "base_hash": state["base_wheel_hash"],
         "holdout_origin": params["holdout_origin"],
-        "holdout_hash": digest(case_content(workspace, held)),
+        "holdout_hash": holdout_hash,
         "corpus_hash": corpus_hash,
         "fixed_count": len(old),
         "defect_count": len(defects),
@@ -253,7 +277,7 @@ def compare(service, folder, state, baseline, params):
     if efficiency:
         report["efficiency_scope"] = {
             "action": efficiency["action"], "node_path": efficiency["node_path"],
-            "finding_ref": efficiency["finding_ref"], "coverage": "isolated_trial",
+            "finding_ref": efficiency["finding_ref"], "coverage": "recorded_model_runs" if recorded else "isolated_trial",
             "comparison_round": len(state["efficiency_comparisons"]),
         }
     eligible = (
@@ -261,16 +285,21 @@ def compare(service, folder, state, baseline, params):
         and candidate["passed"]
         and all(candidate[k] <= v for k, v in caps.items())
     )
-    if eligible and efficiency:
-        from ..efficiency.paired_trial import paired_trial
-        from ..runtime import canonical
+    if recorded or eligible and efficiency:
+        if recorded:
+            from ..efficiency.deterministic import recorded_comparison
 
-        representative = max(defects, key=lambda case: len(canonical(case["inputs"])))
-        report["paired"] = paired_trial(
-            service, {"base": (base_key, prior["fixed"]), "candidate": (state["candidate_key"], candidate)},
-            representative, deadline,
-        )
-        eligible = report["paired"]["status"] == "observed"
+            report["paired"] = recorded_comparison(baseline_records, full, candidate)
+        else:
+            from ..efficiency.paired_trial import paired_trial
+            from ..runtime import canonical
+
+            representative = max(defects, key=lambda case: len(canonical(case["inputs"])))
+            report["paired"] = paired_trial(
+                service, {"base": (base_key, prior["fixed"]), "candidate": (state["candidate_key"], candidate)},
+                representative, deadline,
+            )
+        eligible = eligible and report["paired"]["status"] == "observed"
         require(digest(case_content(workspace, full)) == corpus_hash, "配對試做期間素材已變更。")
         if eligible:
             from ..blueprints.installer import draft_dir

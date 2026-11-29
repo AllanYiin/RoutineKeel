@@ -15,7 +15,9 @@ def dispatch_findings(report):
         row.get("fallback_reason") or row.get("selected_device") not in (None, "cpu")
     )]
     blocked_devices = [row["event_id"] for row in devices if row["device_verdict"] == "blocked"]
-    stopped = [row for row in graph.get("nodes", []) if row.get("iteration_stop")]
+    stopped = [row for row in graph.get("nodes", []) if row.get("iteration_stop") in {
+        "MAX_ITEMS", "MAX_ITERATIONS", "RESOURCE_LIMIT", "TIME_LIMIT",
+    }]
     estimates = [row for row in graph.get("expansion_estimates", []) if row["exceeding"]]
     budget = report.get("dispatch_budget") or {}
     scopes = budget.get("scopes", [])

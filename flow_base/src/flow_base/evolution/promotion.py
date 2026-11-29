@@ -150,8 +150,16 @@ def check_efficiency_comparison(workspace, state):
     try:
         require(holdout.stat().st_size <= 2 * 1024**2 and cases.stat().st_size <= 2 * 1024**2,
                 "效率比較案例超出已驗證範圍。")
+        corpus = read_json(cases)
         hashes = (digest(case_content(workspace.root, unique(read_json(holdout)))),
-                  digest(case_content(workspace.root, read_json(cases))))
+                  digest(case_content(workspace.root, corpus)))
     except (OSError, ValueError):
         require(False, "效率比較案例已變更或無法取得。")
     require(hashes == (report["holdout_hash"], scope["candidate_cases_hash"]), "效率比較案例已變更，請重新驗證。")
+    if recorded := state["efficiency_repair"].get("recorded_baseline"):
+        from ..efficiency.deterministic import match_recorded_runs, recorded_comparison
+
+        run_ids = [row["run_id"] for row in report["paired"]["baseline_runs"]]
+        baseline = match_recorded_runs(workspace, recorded, corpus, run_ids)
+        require(recorded_comparison(baseline, corpus, candidate) == report["paired"],
+                "原版模型回執或等值比較已改變，請重新驗證。")
