@@ -82,10 +82,10 @@ async def dispatch_mcp(service, session_id, task_id):
                 and dispatch.get("parameters", {}) == scope.get("parameters", {}),
                 "MCP 領取回覆與目前範圍不符。",
             )
-            outcome, outputs, receipt = await send(dispatch["idempotency_key"])
+            outcome, outputs, receipt, children = await send(dispatch["idempotency_key"])
             record_observation(
                 workspace, dispatch["idempotency_key"], dispatch["scope_hash"],
-                receipt, outcome, outputs,
+                receipt, outcome, outputs, efficiency_usage={"provider": children} if children is not None else None,
             )
     except FlowError:
         raise
@@ -140,7 +140,12 @@ async def _mcp_call(workspace, binding, record, arguments, parameters):
                     outcome = "succeeded"
                 except (FlowError, KeyError):
                     pass
-            return outcome, outputs, digest([record["receipt_id"], operation_key, result.model_dump(mode="json")])
+            from ..efficiency import collection_enabled
+            from ..efficiency.children import provider_children
+
+            children = provider_children(result.meta, operation_key) if collection_enabled() else None
+            return (outcome, outputs, digest([record["receipt_id"], operation_key, result.model_dump(mode="json")]),
+                    children)
 
         yield send
 

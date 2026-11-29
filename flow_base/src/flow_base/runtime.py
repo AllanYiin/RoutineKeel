@@ -498,10 +498,17 @@ class Runtime:
             worker_log = log or ((context.logdir if context else self.logs / 'workers') / (path.stem + '.log'))
             from .presentation import ACTIVE
             reporter = context.reporter if context else ACTIVE.get()
+            worker_started = time.monotonic_ns()
             run_process([python, self.workers[profile], path], timeout=timeout, env=env, log=worker_log,
                         progress=reporter.progress if reporter else None,
                         cancel_event=context.cancel_requested if context else None)
-            return read_json(response)
+            result = read_json(response)
+            if isinstance(result, dict) and isinstance(result.get("execution_device"), dict):
+                from .efficiency.device import record_device
+
+                record_device(self, request, result["execution_device"], context,
+                              elapsed_ms=(time.monotonic_ns() - worker_started) // 1_000_000)
+            return result
         finally:
             path.unlink(missing_ok=True)
             response.unlink(missing_ok=True)

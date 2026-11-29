@@ -52,6 +52,15 @@ def parser():
     from .codex_tokens import add_arguments
     add_arguments(commands.add_parser('tokens', help='讀取指定 Codex Session 的最新累計用量'))
     commands.add_parser('inspect', help='檢查作業系統、CPU、GPU、Python 與空間')
+    c = commands.add_parser('efficiency', help='唯讀查詢工作流效率證據')
+    efficiency = c.add_subparsers(dest='operation', required=True).add_parser(
+        'inspect', help='查閱 Run 或設計工作的收據與涵蓋範圍',
+    )
+    target = efficiency.add_mutually_exclusive_group(required=True)
+    target.add_argument('--run', dest='run_id')
+    target.add_argument('--work', dest='work_id')
+    efficiency.add_argument('--attempt', dest='attempt_id')
+    efficiency.add_argument('--node', dest='node_path')
     c = commands.add_parser('action', help='呼叫流程自行宣告的能力；參數與驗證由流程包定義')
     c.add_argument('--task', required=True)
     c.add_argument('--name', required=True)
@@ -434,6 +443,13 @@ def main(argv=None):
         if command == 'tokens':
             from .codex_tokens import query
             result = query(args)
+        elif command == 'efficiency':
+            try:
+                result = service.inspect_efficiency(args.run_id, work_id=args.work_id,
+                                                    attempt_id=args.attempt_id, node_path=args.node_path)
+            except FlowError as exc:
+                emit({'ok': False, 'error': {'code': exc.code, 'message': str(exc)}})
+                return 2
         elif command == 'list':
             result = service.list_workflows()
         elif command == 'catalog':

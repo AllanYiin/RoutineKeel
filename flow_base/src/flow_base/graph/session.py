@@ -1,6 +1,7 @@
 """Run validated pure-data nodes. Checkpoints use the Runtime's existing job namespace."""
 
 import uuid
+from contextlib import nullcontext
 from datetime import UTC, datetime
 
 from routinekeel_contracts.base_steps import (
@@ -16,6 +17,7 @@ from routinekeel_contracts.references import parse_reference
 
 from ..blueprints.sessions import ASSET, Session, refs
 from ..blueprints.source import require
+from ..efficiency import collection_enabled
 from ..runtime import FlowError, atomic_json, digest, read_json
 from .capabilities import resolve_graph
 from .controls import gate_map, predicate_value, readiness
@@ -120,6 +122,11 @@ class GraphSession(Session):
                     state["owner_node"] = owner_node
                 if run_id is not None:
                     state["run_id"] = run_id
+                    from ..core.run_context import current
+
+                    run = current(runtime)
+                    if collection_enabled() and run and run.run_id == run_id and run.attempt_id:
+                        state["efficiency_step_attempt"] = run.attempt_id
                 if profile is not None:
                     require(not (profile["settings"].keys() & state["config"].keys()),"工作設定與指定的設定版本重複")
                     state.update(profile=profile,config={**profile["settings"],**state["config"]})
@@ -461,7 +468,10 @@ class GraphSession(Session):
         from .base_steps import LOCAL_STEPS, execute_local_step
 
         if tool in LOCAL_STEPS and binding["provider"] == "builtin":
-            outputs, evidence = execute_local_step(self, tool, values, node["parameters"])
+            from ..observability.trace import span
+
+            with span(graph_node=(self.id, key, record["attempt"])) if collection_enabled() else nullcontext():
+                outputs, evidence = execute_local_step(self, tool, values, node["parameters"])
             self.complete_node(state, node, outputs, evidence)
             return
         if tool == REVISER and values["critique"]["passed"]:
@@ -472,14 +482,16 @@ class GraphSession(Session):
             and all(child["provider"] in {"builtin", "portable_local"} and not child["network"]
                     for child in binding["chain_bindings"].values())
         ):
+            from ..observability.trace import span
             from .qualification import execute_local
 
             parameters = node.get("parameters", {})
             checkpoint_key = digest([key, binding.get("implementation_hash"), record["inputs_hash"], parameters])
-            outputs = execute_local(
-                binding, node, values, parameters, workspace=self.runtime.workspace_root,
-                checkpoint_dir=self.folder / "local_checkpoints" / checkpoint_key,
-            )
+            with span(graph_node=(self.id, key, record["attempt"])) if collection_enabled() else nullcontext():
+                outputs = execute_local(
+                    binding, node, values, parameters, workspace=self.runtime.workspace_root,
+                    checkpoint_dir=self.folder / "local_checkpoints" / checkpoint_key,
+                )
             if binding["provider"] == "toolchain":
                 record["chain"] = {"spent": {"work": binding["resources"]["work"]}}
             self.complete_node(state, node, outputs, {
@@ -1046,6 +1058,10 @@ class GraphSession(Session):
         )
         if receipt is None:
             return self.view(state)
+        if not simulation and collection_enabled():
+            from ..efficiency.children import retain_host_receipt
+
+            retain_host_receipt(state, self.id, task, record["attempt"], receipt)
         resource = task["scope"].get("resources") or {}
         batched = "model_call_batch" in resource
         if batched:

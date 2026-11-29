@@ -293,6 +293,17 @@ def dispatch_model(service, session_id, view, task, *, on_delta=None):
             pass
     operation = dispatch["idempotency_key"]
     identity = digest([profile["digest"], operation, completed, text, usage, journal.state if journal else None])
+    from ..efficiency import collection_enabled
+    from ..efficiency.children import tool_round_usage
+
+    observation = None
+    if collection_enabled():
+        source = journal.state if journal else {
+            "model_requests": [{"outcome": "observed", "usage": usage}], "tool_requests": {},
+        }
+        observation = tool_round_usage(source, operation)
+        observation["provider"] = {"coverage": "observed_local", "provider_requests": 0, "requests": []}
     record_observation(workspace, operation, dispatch["scope_hash"], identity,
-                       "succeeded" if stream else "failed", outputs, usage=usage, stream=stream)
+                       "succeeded" if stream else "failed", outputs, usage=usage, stream=stream,
+                       efficiency_usage=observation)
     return _reconcile(service, session_id, task_id)

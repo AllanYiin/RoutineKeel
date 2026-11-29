@@ -57,7 +57,7 @@ def receipt_path(workspace, key):
 
 def record_observation(
     workspace, key, scope_hash, provider_receipt, outcome, outputs, *, usage=None, stream=None,
-    measurement=None,
+    measurement=None, efficiency_usage=None,
 ):
     """Host integration API. No CLI or MCP tool exposes this writer to the workflow."""
     path = receipt_path(workspace, key)
@@ -103,13 +103,18 @@ def record_observation(
             "完成回執需要完整串流指紋",
         )
         receipt["stream"] = stream
+    if efficiency_usage is not None:
+        require(isinstance(efficiency_usage, dict), "效率用量回執格式無效")
+        from ..efficiency.children import observed_children
+
+        receipt["efficiency_usage"] = observed_children(efficiency_usage)
     path.parent.mkdir(exist_ok=True)
     with FileLock(str(path) + ".lock", timeout=10):
         if path.exists():
             previous = read_json(path)
             require(
                 all(receipt.get(k) == v for k, v in previous.items())
-                and set(receipt) - set(previous) <= {"usage", "stream", "measurement"},
+                and set(receipt) - set(previous) <= {"usage", "stream", "measurement", "efficiency_usage"},
                 "同一操作有不一致的回執",
             )
             if previous != receipt:

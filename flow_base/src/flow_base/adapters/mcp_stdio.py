@@ -146,6 +146,13 @@ def create_server(workspace: Path | str):
         return result(lambda: service.get_workflow_status(execution_id))
 
     @server.tool()
+    def efficiency_inspect(run_id: str | None = None, work_id: str | None = None,
+                           attempt_id: str | None = None, node_path: str | None = None) -> dict:
+        """Read efficiency evidence for a Run, Step Attempt, or design work."""
+        return result(lambda: service.inspect_efficiency(run_id, work_id=work_id,
+                                                         attempt_id=attempt_id, node_path=node_path))
+
+    @server.tool()
     def get_workflow_result(execution_id: str) -> dict:
         """Return verified artifact metadata and human review status after completion."""
         return result(lambda: service.get_workflow_result(execution_id))

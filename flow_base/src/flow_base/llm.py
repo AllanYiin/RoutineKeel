@@ -46,7 +46,8 @@ class Ledger:
             db.execute("INSERT INTO requests VALUES(?,?,?,?,?,?,?,?)", (request_id, self.job, key, reserve, None, "reserved", None, time.time(),))
         from .presentation import ACTIVE
         reporter=ACTIVE.get()
-        if reporter:reporter.token_receipt(request_id,pending=True)
+        if reporter:
+            reporter.token_receipt(request_id, pending=True, reserve_micro_usd=reserve)
         return request_id
 
     def settle(self, request_id, response):
@@ -60,7 +61,8 @@ class Ledger:
                        (charged, canonical(response), request_id))
         from .presentation import ACTIVE
         reporter=ACTIVE.get()
-        if reporter:reporter.token_receipt(request_id,usage)
+        if reporter:
+            reporter.token_receipt(request_id, usage, estimate_micro_usd=charged)
         return charged
 
 

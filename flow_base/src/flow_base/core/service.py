@@ -578,13 +578,15 @@ class WorkflowService:
         import sqlite3
         try:
             with closing(sqlite3.connect(database.as_uri() + '?mode=ro&immutable=1', uri=True)) as db:
-                if db.execute('SELECT 1 FROM runs WHERE run_id=?', (run_id,)).fetchone():
-                    return
+                row = db.execute('SELECT flow_id FROM runs WHERE run_id=?', (run_id,)).fetchone()
+                if row:
+                    return row[0]
             wal = database.with_name(database.name + '-wal')
             if wal.is_file() and wal.stat().st_size > 0:
                 with closing(sqlite3.connect(database.as_uri() + '?mode=ro', uri=True, timeout=1)) as db:
-                    if db.execute('SELECT 1 FROM runs WHERE run_id=?', (run_id,)).fetchone():
-                        return
+                    row = db.execute('SELECT flow_id FROM runs WHERE run_id=?', (run_id,)).fetchone()
+                    if row:
+                        return row[0]
         except sqlite3.Error as exc:
             raise FlowError('SCHEMA_MISMATCH', '無法讀取現有 Run 資料') from exc
         raise FlowError('RUN_UNKNOWN', '找不到指定 Run', run_id=run_id)
@@ -610,6 +612,68 @@ class WorkflowService:
             raise FlowError('INVALID_CONFIGURATION', '事件頁數必須介於 1 與 1000')
         self._known_run(run_id)
         return self.workspace.runtime.events(run_id, cursor=cursor, limit=limit)
+
+    def inspect_efficiency(self, run_id=None, *, work_id=None, attempt_id=None, node_path=None):
+        if ((run_id is None) == (work_id is None)
+                or (work_id is not None and (attempt_id is not None or node_path is not None))):
+            raise FlowError("INVALID_CONFIGURATION", "請指定一項 Run 或設計工作。節點及 Attempt 屬於 Run。")
+        if work_id is not None:
+            from ..efficiency.work import inspect_work
+
+            return inspect_work(self.workspace.runtime, work_id)
+
+        from ..efficiency.assessment import assess_run
+        from ..efficiency.device import inspect_devices
+        from ..efficiency.evidence import inspect_usage
+        from ..efficiency.graph import inspect_graph_usage
+        from ..observability.commands import _logdir
+
+        if attempt_id is not None and (
+            not isinstance(attempt_id, str) or not re.fullmatch(r"attempt_[a-f0-9]{32}", attempt_id)
+        ):
+            raise FlowError("INVALID_CONFIGURATION", "請提供有效的 Step Attempt ID")
+        if node_path is not None and (not isinstance(node_path, str) or not 0 < len(node_path) <= 256):
+            raise FlowError("INVALID_CONFIGURATION", "請提供已登記的 Graph 節點路徑")
+        flow_id = self._known_run(run_id)
+        logdir = _logdir(self.workspace.runtime, flow_id, run_id)
+        devices, device_coverage = inspect_devices(logdir, run_id, attempt_id=attempt_id)
+        graph = inspect_graph_usage(self.workspace.runtime, run_id)
+        if attempt_id is not None and graph.get("step_attempt_id") != attempt_id:
+            graph = None
+        graph_node = None
+        if node_path:
+            nodes = [node for node in (graph or {}).get("nodes", []) if node["node_path"] == node_path]
+            if len(nodes) != 1:
+                raise FlowError("INVALID_CONFIGURATION", "此 Run 的保留證據中沒有指定 Graph 節點")
+            graph_node = nodes[0]["graph_session_id"], nodes[0]["graph_node_id"]
+            devices = [row for row in devices
+                       if (row.get("graph_session_id"), row.get("graph_node_id")) == graph_node]
+            if not devices and device_coverage != "partial":
+                device_coverage = "unknown"
+            graph["nodes"] = nodes
+            graph["external_operations"] = [row for row in graph["external_operations"] if row["node_path"] == node_path]
+        if graph is not None:
+            devices.extend({
+                "scope": "graph_node", "observed_device": None, "device_verdict": node["device_verdict"],
+                "graph_session_id": node["graph_session_id"], "graph_node_id": node["graph_node_id"],
+                "graph_attempt": node["attempt"], "step_attempt_id": graph.get("step_attempt_id"),
+                "cache_evidence": node["cache_evidence"], "event_id": None,
+            } for node in graph["nodes"] if node["device_verdict"] == "not_applicable")
+        if devices and device_coverage == "unknown":
+            device_coverage = "observed"
+        result = {
+            "run_id": run_id,
+            "step_attempt_id": attempt_id,
+            "worker_devices": devices,
+            "device_coverage": device_coverage,
+            **inspect_usage(logdir, run_id, attempt_id=attempt_id, graph_node=graph_node),
+        }
+        if graph is not None:
+            result["graph"] = graph
+        if node_path is not None:
+            result["node_path"] = node_path
+        result["assessment"] = assess_run(result)
+        return result
 
     def cancel_run(self, run_id, reason='user'):
         from .lifecycle import RunStore

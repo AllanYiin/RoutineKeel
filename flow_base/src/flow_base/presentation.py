@@ -173,10 +173,28 @@ class Reporter:
         self.last_progress = now
         self.emit('progress', [line], progress=progress, step_elapsed_seconds=elapsed)
 
-    def token_receipt(self, request_id, usage=None, pending=False):
+    def token_receipt(self, request_id, usage=None, pending=False, *,
+                      reserve_micro_usd=None, estimate_micro_usd=None):
+        from .core.run_context import current
+        from .efficiency import collection_enabled
+        from .efficiency.evidence import registered_usage_receipt
+        from .observability.trace import current_span
+
         if pending:self.usage.reserve(request_id)
         else:self.usage.settle(request_id,usage)
-        self.emit('token_usage_updated', token_usage=self.usage.summary())
+        summary = self.usage.summary()
+        if not collection_enabled():
+            self.emit('token_usage_updated', token_usage=summary)
+            return
+        run = current()
+        attempt = run.attempt_id if run and run.run_id == self.run_id else None
+        span = current_span() if attempt else None
+        receipt = registered_usage_receipt(
+            request_id, usage, pending=pending, step_id=self.step_id, attempt_id=attempt,
+            reserve_micro_usd=reserve_micro_usd, estimate_micro_usd=estimate_micro_usd,
+            graph_node=span.graph_node if span else None,
+        )
+        self.emit('token_usage_updated', token_usage=summary, efficiency_usage=receipt)
 
     def end(self, report, summary=None):
         self.finished = True

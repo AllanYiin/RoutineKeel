@@ -10,6 +10,7 @@ from routinekeel_contracts.domain_assets import canonical_json
 
 from ..blueprints.sessions import refs
 from ..blueprints.source import require
+from ..efficiency import collection_enabled
 from ..outputs import reject_links
 from ..runtime import FlowError, atomic_json, digest
 from .external import receipt_path
@@ -168,9 +169,11 @@ class ToolRoundJournal:
             for future in as_completed(futures):
                 entry = futures[future]
                 try:
-                    outcome, outputs, receipt = future.result()
+                    outcome, outputs, receipt, children = future.result()
                     if receipt:
                         entry["provider_receipt"] = receipt
+                    if children is not None:
+                        entry["provider_usage"] = children
                     if outcome == "succeeded":
                         self.asset_refs.update(refs(outputs))
                     entry.update(outcome=outcome, outputs=outputs, outputs_hash=digest(outputs))
@@ -192,4 +195,6 @@ class ToolRoundJournal:
 
         outputs = execute_local(target["binding"], target["node"], arguments,
                                 deepcopy(target["node"].get("parameters", {})), workspace=self.workspace)
-        return "succeeded", outputs, None
+        children = ({"coverage": "observed_local", "provider_requests": 0, "requests": []}
+                    if collection_enabled() and target["binding"]["provider"] == "builtin" else None)
+        return "succeeded", outputs, None, children

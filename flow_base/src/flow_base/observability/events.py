@@ -22,7 +22,10 @@ ATTRIBUTE_KEYS = frozenset({'profile', 'executable_id', 'command_fingerprint', '
                             'artifact_hash', 'status', 'code', 'resource_id', 'duration_ms',
                             'bytes', 'output_layout', 'step_id', 'result_status', 'reason',
                             'child_pid', 'exit_code', 'process_started_at',
-                            'peak_rss_bytes', 'merged'})
+                            'peak_rss_bytes', 'merged', 'worker_action', 'requested_device',
+                            'observed_device', 'selected_device', 'executed_items', 'cached_items',
+                            'device_backend', 'device_precision', 'cache_evidence', 'device_applicability',
+                            'fallback_reason'})
 _PROCESS_MONOTONIC_ORIGIN = time.monotonic()
 _EVENT_LOCK_TIMEOUT = 30
 _WINDOWS_THREAD_LOCKS = WeakValueDictionary()
@@ -146,6 +149,7 @@ class EventRecorder:
         active_span = current_span()
         safe = {key: redact(value) for key, value in attributes.items() if key in ATTRIBUTE_KEYS}
         safe = {key: value[:256] if isinstance(value, str) else value for key, value in safe.items()}
+        graph_node = active_span.graph_node if run and active_span else None
         return {'schema_version': '1.0', 'event_id': 'evt_' + uuid.uuid4().hex,
                 'timestamp_utc': _utc(), 'elapsed_ms': int((time.monotonic()-self.started)*1000),
                 'run_id': self.run_id,
@@ -153,7 +157,9 @@ class EventRecorder:
                 'span_id': span_id or (active_span.span_id if active_span else (run.span_id if run else None)),
                 'parent_span_id': parent_span_id or (active_span.parent_span_id if active_span else (run.parent_span_id if run else None)),
                 'process_id': os.getpid(), 'severity': severity, 'name': name,
-                'event': name, 'attributes': safe}
+                'event': name, 'attributes': safe,
+                **({'graph_session_id': graph_node[0], 'graph_node_id': graph_node[1],
+                    'graph_attempt': graph_node[2]} if graph_node else {})}
 
     def record(self, name, *, severity='INFO', attributes=None, step_attempt_id=None,
                span_id=None, parent_span_id=None):

@@ -14,6 +14,7 @@ def copy_file(ctx, step, dependencies, target):
 
 class Adapter(BaseAdapter):
     handlers: ClassVar[dict] = {'file.copy': copy_file}
+    device_independent_handlers = frozenset({'file.copy'})
 
     def configuration(self, overrides):
         defaults = Workflow(id='file-copy', steps=[Step(id='copy', handler='file.copy')])

@@ -50,6 +50,7 @@ class Context:
 class Adapter:
     """Public task API 0.2. Override domain behavior; runtime remains unaware of it."""
     handlers: ClassVar[dict] = {}
+    device_independent_handlers: ClassVar[frozenset[str]] = frozenset()
 
     def configuration(self, overrides):
         raise NotImplementedError
@@ -487,7 +488,12 @@ def _run_workflow(runtime, task, workflow, source, output, *, run_id, offline=Fa
                         if cacheable:
                             runtime.remember(key, artifact)
                         store.transition_attempt(current(runtime).attempt_id, 'running', 'succeeded')
-                        recorder.record('step.finished', attributes={'step_id': step.id, 'artifact_hash': sha256(artifact)})
+                        attributes = {'step_id': step.id, 'artifact_hash': sha256(artifact)}
+                        from .efficiency import collection_enabled
+
+                        if collection_enabled() and step.handler in getattr(adapter, 'device_independent_handlers', ()):
+                            attributes['device_applicability'] = 'not_applicable'
+                        recorder.record('step.finished', attributes=attributes)
                         status = 'executed'
                     artifacts[step.id] = artifact
                     row = {'id': step.id, 'handler': step.handler, 'status': status, 'cache_key': key}
