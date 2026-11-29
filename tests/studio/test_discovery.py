@@ -89,6 +89,60 @@ def test_text_and_mermaid_stream_validate_and_persist(tmp_path, name, text):
         assert reopened.projects.get_revision(p.project_id, revision.revision_id) == revision
 
 
+def test_analysis_uses_only_selected_version_and_can_discover_a_rare_tool(tmp_path, monkeypatch):
+    def use_rare_tool(payload):
+        payload["ir"]["nodes"][0]["tool"] = "fixture.rare_copy"
+
+    provider = FixtureProvider(use_rare_tool)
+    provider.external = True
+    studio, project, source, planner, _ = setup(tmp_path, provider)
+    with studio:
+        tool = studio.tools.get("file.copy", "1.0.0")["tool"].model_copy(update={"tool_id": "fixture.rare_copy"})
+        studio.tools.register(tool)
+        studio.tools.approve(tool.tool_id, tool.version, tool.fingerprint, actor="fixture", reason="qualified copy")
+        full = planner.prepare(project.project_id, [source.source_id])
+
+        with monkeypatch.context() as lookup:
+            lookup.setattr(studio.tools, "list", lambda **_: pytest.fail("loaded the entire catalog"))
+            scoped = planner.prepare(project.project_id, [source.source_id], tool_refs=["fixture.rare_copy@1.0.0"])
+
+        context = json.loads(json.loads(scoped.messages_json)[1]["content"])
+        assert [row["tool_id"] for row in context["tools"]] == ["fixture.rare_copy"]
+        assert len(scoped.messages_json.encode()) < len(full.messages_json.encode())
+        with pytest.raises(StudioError) as error:
+            list(planner.run(scoped, authorized_hash=full.request_hash))
+        assert error.value.code == "APPROVAL_REQUIRED" and provider.calls == 0
+
+        completed = list(planner.run(scoped, authorized_hash=scoped.request_hash))[-1]
+        revision = studio.projects.get_revision(project.project_id, completed["revision_id"])
+        assert revision.ir["nodes"][0]["tool"] == "fixture.rare_copy"
+        assert revision.ir["evidence"][0]["source_id"] == source.source_id
+
+
+def test_analysis_does_not_expand_the_selected_tools_or_reuse_revoked_authority(tmp_path):
+    studio, project, source, planner, _ = setup(tmp_path)
+    with studio:
+        alias = studio.tools.get("file.copy", "1.0.0")["tool"].model_copy(update={"tool_id": "fixture.rare_copy"})
+        studio.tools.register(alias)
+        refs = ["fixture.rare_copy@1.0.0"]
+        with pytest.raises(StudioError) as error:
+            planner.prepare(project.project_id, [source.source_id], tool_refs=refs)
+        assert error.value.code == "TOOL_NOT_ALLOWED"
+        studio.tools.approve(alias.tool_id, alias.version, alias.fingerprint, actor="fixture", reason="qualified copy")
+        prepared = planner.prepare(project.project_id, [source.source_id], tool_refs=refs)
+
+        # The fixture model proposes the existing built-in copy outside this request's selected scope.
+        with pytest.raises(StudioError):
+            list(planner.run(prepared))
+        attempted = planner.provider.calls
+        assert attempted > 0 and studio.projects.revisions(project.project_id) == []
+        record = studio.tools.get(alias.tool_id, alias.version)
+        studio.tools.set_status(alias.tool_id, alias.version, record["record_version"], "disabled")
+        with pytest.raises(StudioError) as error:
+            list(planner.run(prepared))
+        assert error.value.code == "TOOL_NOT_ALLOWED" and planner.provider.calls == attempted
+
+
 def test_interruption_preserves_previous_revision_and_unknown_usage(tmp_path):
     provider = FixtureProvider(interrupted=True)
     studio, p, _, planner, prepared = setup(tmp_path, provider)

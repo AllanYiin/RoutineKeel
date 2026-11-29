@@ -182,6 +182,28 @@ class CompletionStore:
             ).fetchall()
         return [json.loads(row["body"]) for row in rows]
 
+    def observe_revision(self, work_id, revision):
+        database = self.runtime.home / "state.sqlite3"
+        with closing(sqlite3.connect(database.resolve().as_uri() + "?mode=ro", uri=True, timeout=30)) as db:
+            row = db.execute(
+                "SELECT body FROM blueprint_completion_revisions WHERE work_id=? AND revision=?", (work_id, revision),
+            ).fetchone()
+        return json.loads(row[0]) if row else None
+
+    def history_revisions(self, work_id, after, through, limit):
+        database = self.runtime.home / "state.sqlite3"
+        with closing(sqlite3.connect(database.resolve().as_uri() + "?mode=ro", uri=True, timeout=30)) as db:
+            db.row_factory = sqlite3.Row
+            rows = db.execute(
+                """SELECT revision, json_extract(body, '$.status') AS status,
+                          json_extract(body, '$.updated_at') AS updated_at,
+                          json_extract(body, '$.proposal.review_hash') AS review_hash
+                   FROM blueprint_completion_revisions
+                   WHERE work_id=? AND revision>? AND revision<=?
+                   ORDER BY revision LIMIT ?""", (work_id, after, through, limit),
+            ).fetchall()
+        return [dict(row) for row in rows]
+
     def designs(self, workflow_id, *, archived=False):
         self.runtime.initialize()
         with closing(self.runtime.connect()) as db:

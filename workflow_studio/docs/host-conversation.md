@@ -18,9 +18,11 @@
 
 1. 呼叫 `host_contract`，用 `start` 建立工作，採 `presentation=conversation`。保存底座回傳的工作 ID 與版次。
 2. 用 `questions` 取得需要釐清的題目，從宿主選擇題、是非題或文字方塊收下實際答覆。宿主缺少對應元件時，接受同一則對話中的選項名稱、是非答覆或文字。
-3. 用 `prepare` 草擬流程，再以 `review` 準備確認內容。工具選擇與案例用實際回覆保存。逐項展示 `review_sections`，透過 `review_section` 讀取較長章節，保存範圍指紋。
+3. 用 `prepare` 草擬流程，再以 `review` 準備確認內容。工具選擇與案例用實際回覆保存。逐項展示 `review_sections`，透過 `review_section` 讀取較長章節。分頁時沿用已展示的 `revision`、章節及 `next_offset`，保存同一版的範圍指紋。
 4. 問「是否送交工作流定稿」並等待實際回答。依 `submit_for_finalization_example` 填入目前工作版次、提案和已展示章節的指紋。肯定用 `decision=approve` 和 `value=true`，拒絕用 `decision=decline` 和 `value=false`。將題目識別及範圍置於 `answers`，照錄使用者原話。只有實際答覆才能送交確認。
 5. 用 `status` 取回實際進度。需要補件時以 `resolve` 沿原工作提交具名證據。補齊 Adapter 或工具環境後，可用 `resolve` 的 `refresh_environment` 送入目前缺口、範圍指紋與補強版次，沿用原本的流程確認。試做程序停止且顯示 `next_action=advance` 時，使用目前版次和新請求 ID 繼續原工作。顯示「工作流已定稿」後，以 `plan_workflow` 和 `submit_workflow` 執行指定版本。佇列 Worker 沿用底座的 `queue-worker`。
+
+接續長時間的設計工作時，先用 `status` 取回目前決策和待處理事項。需要查歷史時，向 `history` 傳入 `limit` 和 `after_revision` 讀取版次索引。後續頁面沿用第一頁的 `through_revision`，將 `next_after_revision` 作為下一頁的 `after_revision`。查原始答覆或證據時，以 `history` 的 `revision` 讀取該版完整的宿主視圖。只有目前校閱版次的指紋和實際答覆能用於送交定稿。
 6. 使用者要求分享時，用 `preview_share` 取得內容清單、目的位置及分享範圍指紋，展示後以 `export_share` 送交本次實際確認及同意帶出之技能名稱。接收端以 `import_share` 讀取同一 ZIP，再依自己的工具、權限與環境重新驗證。
 
 ### 對話範例

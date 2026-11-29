@@ -204,8 +204,24 @@ class Catalog:
                 return False, str(exc)
         return supported, reason
 
-    def available(self, policy):
-        return {key: tool for key, tool in self.allowed(policy).items() if self.support(tool)[0]}
+    def available(self, policy, *, tool_refs=None):
+        if tool_refs is None:
+            return {key: tool for key, tool in self.allowed(policy).items() if self.support(tool)[0]}
+        if not isinstance(tool_refs, (list, tuple)) or not tool_refs or any(
+            not isinstance(ref, str) or ref.count("@") != 1 or not all(ref.split("@")) for ref in tool_refs
+        ) or len(tool_refs) != len(set(tool_refs)):
+            raise StudioError("INPUT_INVALID", "分析工具須為不重複的工具識別碼與版本。")
+        tools = {}
+        for ref in sorted(tool_refs):
+            tool_id, version = ref.split("@", 1)
+            item = self.get(tool_id, version)
+            tool = item["tool"]
+            policy.check(tool, trust=item["trust_status"], status=item["status"])
+            supported, reason = self.support(tool)
+            if not supported:
+                raise StudioError("IR_UNSUPPORTED_FEATURE", reason)
+            tools[ref] = tool
+        return tools
 
     def allowed(self, policy: ToolPolicy) -> dict[str, ToolDescription]:
         result = {}

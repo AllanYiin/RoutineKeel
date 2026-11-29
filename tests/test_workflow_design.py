@@ -36,6 +36,74 @@ def test_design_start_initializes_schema_without_recovering_other_runs(tmp_path,
     assert calls == ["previews", "runs"]
 
 
+def test_design_long_history_pages_are_read_only_and_pin_the_revision_range(tmp_path, monkeypatch, record_property):
+    from flow_base.blueprints.completion_store import CompletionStore
+
+    service = WorkflowService(tmp_path)
+    state = service.workflow_design("start", payload={
+        "name": "長期設計", "task": "依每版授權範圍回傳原文", "request_id": "long-history",
+    })
+    work_id = state["work_id"]
+    store = CompletionStore(service.workspace.runtime)
+
+    def save(revision):
+        return store.save({**state, "revision": revision, "updated_at": state["updated_at"],
+                           "answers": {"exception": {"user_text": f"例外答覆 {revision}"}},
+                           "source_refs": [{"id": "POLICY-317", "version": revision}],
+                           "notes": "已存原始訪談資料。" * 1200}, f"fixture-{revision}", str(revision))
+
+    for revision in range(2, 41):
+        save(revision)
+    legacy = service.workflow_design("history", work_id)
+    assert len(legacy) == 40
+    with monkeypatch.context() as readonly:
+        readonly.setattr(service.workspace.runtime, "initialize", lambda: pytest.fail("history initialized storage"))
+        first = service.workflow_design("history", work_id, {"after_revision": 35, "limit": 2})
+    assert first["through_revision"] == 40 and first["next_after_revision"] == 37
+    assert [row["revision"] for row in first["revisions"]] == [36, 37]
+    assert set(first["revisions"][0]) == {"revision", "status", "updated_at", "review_hash"}
+    page_bytes = len(json.dumps(first, ensure_ascii=False).encode())
+    history_bytes = len(json.dumps(legacy, ensure_ascii=False).encode())
+    assert page_bytes * 100 < history_bytes
+    record_property("legacy_history_bytes", history_bytes)
+    record_property("paged_index_bytes", page_bytes)
+
+    save(41)
+    body = {"after_revision": first["next_after_revision"], "through_revision": first["through_revision"], "limit": 5}
+    expected = service.workflow_design("history", work_id, body)
+    assert [row["revision"] for row in expected["revisions"]] == [38, 39, 40]
+    assert expected["next_after_revision"] is None
+    retained = service.workflow_design("history", work_id, {"revision": 4})
+    assert retained == legacy[3]
+    assert retained["answers"]["exception"]["user_text"] == "例外答覆 4"
+    assert retained["source_refs"] == [{"id": "POLICY-317", "version": 4}]
+    assert service.workflow_design("status", work_id)["revision"] == 41
+
+    request = tmp_path / "history.json"
+    request.write_text(json.dumps(body), encoding="utf-8")
+    assert cli(tmp_path, "workflow-design", "history", "--work-id", work_id, "--payload", request)["result"] == expected
+
+    async def check_mcp():
+        async with client_for(tmp_path) as client:
+            reply = await call(client, "workflow_design", operation="history", work_id=work_id, payload=body)
+            assert reply["result"] == expected
+
+    asyncio.run(check_mcp())
+
+
+@pytest.mark.parametrize("body", [
+    {"limit": True}, {"limit": 0}, {"limit": 51}, {"revision": 2**64}, {"revision": 1, "limit": 1},
+    {"through_revision": 2**64}, {"after_revision": 2, "through_revision": 1},
+])
+def test_design_history_rejects_invalid_cursors(tmp_path, body):
+    service = WorkflowService(tmp_path)
+    state = service.workflow_design("start", payload={
+        "name": "歷史索引", "task": "回傳資料", "request_id": "cursor-design",
+    })
+    with pytest.raises(FlowError, match="查詢參數不符"):
+        service.workflow_design("history", state["work_id"], body)
+
+
 def test_ready_tool_preview_keeps_bindings_without_preparing_options(tmp_path, monkeypatch):
     from flow_base.blueprints import workflow_questions
 
@@ -116,6 +184,34 @@ def _change(service, state, operation, request_id=None, **payload):
     return service.workflow_design(operation, state["work_id"], {
         "request_id": request_id or operation, "expected_revision": state["revision"], **payload,
     })
+
+
+def test_design_review_section_can_be_read_from_the_original_revision(tmp_path, workflow_design_review):
+    service = WorkflowService(tmp_path)
+    reviewed = _draft(service, workflow_design_review, "build")
+    work_id = reviewed["work_id"]
+    initial = service.workflow_design("review_section", work_id, {"section": "acceptance"})
+    graph = data_graph()
+    graph["quality_contract"]["success_criteria"] = ["保留原文及產生大寫"]
+    draft = _change(service, reviewed, "prepare", "revised-draft", graph=graph, design={"rules": "保留原文"})
+    review = workflow_design_review(draft["proposal"], workspace=tmp_path)
+    review["policy"]["scope"] = "僅院外的例外情境需要另取核准。"
+    latest = _change(service, draft, "review", "scope-revision", review=review)
+    updated = service.workflow_design("review_section", work_id, {"section": "acceptance"})
+    pinned = service.workflow_design("review_section", work_id, {
+        "section": "acceptance", "revision": initial["revision"],
+    })
+    assert pinned == initial and updated["revision"] == latest["revision"]
+    assert updated["sha256"] != pinned["sha256"]
+    assert "院外的例外情境" in updated["text"]
+    saved = service.workflow_design("history", work_id, {"revision": initial["revision"]})
+    assert saved["questions"] == reviewed["questions"]
+    assert saved["proposal"]["review_sections"]["acceptance"]["sha256"] == pinned["sha256"]
+    submission = _approval(latest)
+    submission["shown_sections"]["acceptance"] = pinned["sha256"]
+    with pytest.raises(FlowError, match="本版所有預填內容"):
+        service.workflow_design("submit_for_finalization", work_id, submission)
+    assert service.workflow_design("status", work_id)["revision"] == latest["revision"]
 
 
 @pytest.mark.parametrize("intent", ["build", "install"])

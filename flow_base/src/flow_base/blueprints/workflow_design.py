@@ -45,10 +45,11 @@ def _host_contract(workspace):
             "reply": "text response with question_id, domain, and the actual user_text",
             "prepare": "workflow graph and draft decisions",
             "review": "step decisions, tool locations, skills, variables, and execution policy",
-            "review_section": "read a complete section by work_id, section, and offset before showing its hash",
+            "review_section": "read by work_id, section, offset and optional pinned revision before showing its hash",
             "answer": "question_id, scope_hash, value, and actual user_text",
             "submit_for_finalization": "Use submit_for_finalization_example with current review values and the actual reply.",
-            "status": "work_id",
+            "status": "work_id for the current decisions, unresolved work and evidence",
+            "history": "Use limit and after_revision for a compact revision index. Reuse through_revision across pages. Read one saved snapshot with revision.",
             "resolve": "work_id, finalization_revision, action, and required scoped evidence. Use refresh_environment after repairing a tool or adapter prerequisite.",
             "preview_install": "work_id for the finalized release and its installation scope",
             "install": "work_id, expected_revision, request_id, preview scope_hash, and actual installation approval",
@@ -166,6 +167,28 @@ def _public(state):
         elif proposal:
             public.pop("proposal")
     return public
+
+
+def _observed_revision(store, state, revision):
+    require(type(revision) is int and 1 <= revision <= state["revision"], "設計版本查詢參數不符。")
+    snapshot = store.observe_revision(state["work_id"], revision)
+    require(snapshot is not None, "找不到這個設計版本。")
+    return snapshot
+
+
+def _read_history(store, state, body):
+    if body.keys() == {"revision"}:
+        return _public(_observed_revision(store, state, body["revision"]))
+    after = body.get("after_revision", 0)
+    through = body.get("through_revision", state["revision"])
+    limit = body.get("limit", 10)
+    require(set(body) <= {"after_revision", "through_revision", "limit"}
+            and type(after) is int and type(through) is int and 0 <= after <= through <= state["revision"]
+            and type(limit) is int and 1 <= limit <= 50, "設計歷史查詢參數不符。")
+    rows = store.history_revisions(state["work_id"], after, through, limit + 1)
+    page = rows[:limit]
+    return {"work_id": state["work_id"], "through_revision": through, "revisions": page,
+            "next_after_revision": page[-1]["revision"] if len(rows) > limit else None}
 
 
 def _start_completion(service, state):
@@ -495,6 +518,10 @@ def workflow_design(service, operation, work_id=None, payload=None):
         state = store.observe(work_id)
         require(state is not None, "找不到這項工作流設計。")
         return _view(service, store, state, observing=True)
+    if operation == "history" and body:
+        state = store.observe(work_id)
+        require(state is not None, "找不到這項工作流設計。")
+        return _read_history(store, state, body)
 
     with runtime.state_lock("workflow-design:" + work_id, timeout=10):
         state = store.observe(work_id)
@@ -512,8 +539,10 @@ def workflow_design(service, operation, work_id=None, payload=None):
             if operation == "review_section":
                 name = body.get("section")
                 offset = body.get("offset", 0)
-                require(set(body) <= {"section", "offset"} and isinstance(name, str)
+                require(set(body) <= {"section", "offset", "revision"} and isinstance(name, str)
                         and type(offset) is int and offset >= 0, "校閱章節查詢參數不符。")
+                if "revision" in body:
+                    state = _observed_revision(store, state, body["revision"])
                 sections = (state.get("proposal") or {}).get("review_sections", {})
                 require(name in sections, "找不到本版的校閱章節。")
                 record = sections[name]

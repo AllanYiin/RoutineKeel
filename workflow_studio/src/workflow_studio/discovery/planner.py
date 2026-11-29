@@ -36,6 +36,7 @@ class PreparedDiscovery:
     request_hash: str
     source_refs: tuple
     repair_limit: int = 2
+    tool_refs: tuple[str, ...] | None = None
 
 
 SYSTEM = """You propose RoutineKeel Workflow IR, not executable commands.
@@ -54,13 +55,18 @@ class DiscoveryPlanner:
         self.studio, self.provider, self.budget, self.policy = studio, provider, budget, tool_policy
         self.events, self.ledger = EventStore(studio.repository), UsageLedger(studio.repository)
 
-    def prepare(self, project_id: str, source_ids: list[str]) -> PreparedDiscovery:
+    def prepare(self, project_id: str, source_ids: list[str], *, tool_refs=None) -> PreparedDiscovery:
         from ..compiler.handlers import generation_contract
 
         project = self.studio.projects.get(project_id)
         if project.status != "active" or not source_ids:
             raise StudioError("INPUT_INVALID", "請先開啟專案並選取來源。")
+        tools = self.studio.tools.available(self.policy, tool_refs=tool_refs)
+        if not tools:
+            raise StudioError("TOOL_NOT_ALLOWED", "目前沒有符合政策的工具。")
+        tool_refs = tuple(tools) if tool_refs is not None else None
         sources, refs, image_parts = [], [], []
+        raw_images, sent_images = {}, {}
         image_size = 0
         for identity in dict.fromkeys(source_ids):
             source = self.studio.sources.get(project_id, identity)
@@ -87,23 +93,24 @@ class DiscoveryPlanner:
                     "sha256": record["sha256"],
                 }
                 if kind == "image":
-                    part, transmission = image_part(data)
-                    image_size += len(part["image_url"]["url"])
-                    if image_size > REQUEST_LIMIT:
-                        raise StudioError(
-                            "INPUT_INVALID", "圖片總量超過單次分析限制，請縮小選取範圍。"
-                        )
-                    item.update(
-                        kind="image", image_index=len(image_parts) + 1, transmission=transmission
-                    )
-                    image_parts.append(part)
+                    cached = raw_images.get(item["sha256"])
+                    if cached is None:
+                        part, transmission = image_part(data)
+                        payload_hash = transmission["sha256"]
+                        if payload_hash not in sent_images:
+                            image_size += len(part["image_url"]["url"])
+                            if image_size > REQUEST_LIMIT:
+                                raise StudioError("INPUT_INVALID", "圖片總量超過單次分析限制，請縮小選取範圍。")
+                            image_parts.append(part)
+                            sent_images[payload_hash] = len(image_parts)
+                        cached = (sent_images[payload_hash], transmission)
+                        raw_images[item["sha256"]] = cached
+                    index, transmission = cached
+                    item.update(kind="image", image_index=index, transmission=transmission)
                 else:
                     item["content"] = data.decode("utf-8-sig")
                 sources.append(item)
             refs.append((identity, source.version, source.content_hash))
-        tools = self.studio.tools.available(self.policy)
-        if not tools:
-            raise StudioError("TOOL_NOT_ALLOWED", "目前沒有符合政策的工具。")
         accepted = [
             r
             for r in self.studio.projects.revisions(project_id, include_discarded=True)
@@ -148,6 +155,14 @@ class DiscoveryPlanner:
                 "input_tokens_reserved_per_image": image_tokens,
                 "note": "User-configured reservation estimate; provider billing may differ. Images follow source image_index order, full resolution with orientation applied and metadata removed.",
             }
+            image_sources = sum(item.get("kind") == "image" for item in sources)
+            if image_sources > len(image_parts):
+                content["image_policy"].update(
+                    source_count=image_sources,
+                    note=("User-configured reservation estimate; provider billing may differ. Each source's one-based "
+                          "image_index points to its full-resolution pixels after orientation and metadata removal. "
+                          "Sources with identical transmitted pixels share the same image part. Cite the selected source path."),
+                )
         if settings.get("runtime_enabled"):
             content["runtime_model_defaults"] = {
                 "endpoint": settings["endpoint"],
@@ -188,6 +203,7 @@ class DiscoveryPlanner:
                     "version": project.version,
                     "budget": vars(self.budget),
                     "repair_limit": 2,
+                    **({"tool_refs": tool_refs} if tool_refs is not None else {}),
                 }
             ).encode()
         ).hexdigest()
@@ -199,6 +215,7 @@ class DiscoveryPlanner:
             encoded,
             digest,
             tuple(refs),
+            tool_refs=tool_refs,
         )
 
     def run(self, prepared: PreparedDiscovery, *, authorized_hash=None, cancelled=lambda: False):
@@ -248,7 +265,7 @@ class DiscoveryPlanner:
 
     def _run_once(self, prepared, *, authorized_hash, cancelled, messages, attempt):
         # Rebuild before any model call: changed source, model, destination or project invalidates consent.
-        fresh = self.prepare(prepared.project_id, [r[0] for r in prepared.source_refs])
+        fresh = self.prepare(prepared.project_id, [r[0] for r in prepared.source_refs], tool_refs=prepared.tool_refs)
         if fresh != prepared:
             raise StudioError("REVISION_CONFLICT", "分析範圍已變動，請重新確認。")
         if self.provider.external and authorized_hash != prepared.request_hash:
@@ -321,7 +338,7 @@ class DiscoveryPlanner:
                 from ..compiler.handlers import verify_examples
                 from ..ir.validator import validate_ir
 
-                tools = self.studio.tools.available(self.policy)
+                tools = self.studio.tools.available(self.policy, tool_refs=prepared.tool_refs)
                 validated = validate_ir(
                     self.studio.handlers.resolve_ir(result.ir.model_dump(), tools),
                     {key: tool.signature() for key, tool in tools.items()},

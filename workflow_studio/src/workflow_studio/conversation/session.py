@@ -3,6 +3,7 @@ import json
 import platform
 import sys
 from pathlib import Path
+
 from routinekeel_contracts.runtime_environment import python_in, workspace_environment
 
 from ..compiler.generator import Compiler
@@ -1218,12 +1219,12 @@ class StudioSession:
         self.provider, self.budget = provider, budget
         self.session_config, self.policy = configuration, policy
 
-    def prepare_analysis(self, source_ids):
+    def prepare_analysis(self, source_ids, *, tool_refs=None):
         if self.provider is None or self.budget is None:
             raise StudioError("PROVIDER_UNAVAILABLE", "請先設定可用模型、確認費率與預算。")
         with self.service() as studio:
             return studio.discovery(self.provider, self.budget, self.policy).prepare(
-                self.project_id, source_ids
+                self.project_id, source_ids, tool_refs=tool_refs
             )
 
     def analyze(self, prepared, callback, cancelled):
@@ -1248,6 +1249,8 @@ class StudioSession:
         )
         return {
             "sources": context["sources"],
+            **({"tools": context["tools"]} if prepared.tool_refs is not None else {}),
+            **({"image_policy": context["image_policy"]} if "image_policy" in context else {}),
             "image_tokens": image_tokens,
             "reserved_micro_usd": self.budget.cost(
                 input_reservation(messages, image_tokens), self.budget.max_output_tokens
