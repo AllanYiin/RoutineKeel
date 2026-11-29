@@ -623,6 +623,7 @@ class WorkflowService:
             return inspect_work(self.workspace.runtime, work_id)
 
         from ..efficiency.assessment import assess_run
+        from ..efficiency.budget import inspect_run_limits
         from ..efficiency.device import inspect_devices
         from ..efficiency.evidence import inspect_usage
         from ..efficiency.graph import inspect_graph_usage
@@ -652,6 +653,9 @@ class WorkflowService:
                 device_coverage = "unknown"
             graph["nodes"] = nodes
             graph["external_operations"] = [row for row in graph["external_operations"] if row["node_path"] == node_path]
+            static_path = re.sub(r"\[\d+\]", "", node_path)
+            graph["expansion_estimates"] = [row for row in graph.get("expansion_estimates", [])
+                                            if row["node_path"] == static_path]
         if graph is not None:
             devices.extend({
                 "scope": "graph_node", "observed_device": None, "device_verdict": node["device_verdict"],
@@ -664,6 +668,7 @@ class WorkflowService:
         result = {
             "run_id": run_id,
             "step_attempt_id": attempt_id,
+            "dispatch_budget": inspect_run_limits(self.workspace.runtime, run_id, node=graph_node),
             "worker_devices": devices,
             "device_coverage": device_coverage,
             **inspect_usage(logdir, run_id, attempt_id=attempt_id, graph_node=graph_node),
@@ -674,6 +679,11 @@ class WorkflowService:
             result["node_path"] = node_path
         result["assessment"] = assess_run(result)
         return result
+
+    def pending_dispatches(self, *, cursor=None, limit=100):
+        from ..efficiency.budget import inspect_pending_dispatches
+
+        return inspect_pending_dispatches(self.workspace.runtime, cursor=cursor, limit=limit)
 
     def cancel_run(self, run_id, reason='user'):
         from .lifecycle import RunStore

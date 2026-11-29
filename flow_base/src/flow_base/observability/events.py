@@ -23,7 +23,7 @@ ATTRIBUTE_KEYS = frozenset({'profile', 'executable_id', 'command_fingerprint', '
                             'bytes', 'output_layout', 'step_id', 'result_status', 'reason',
                             'child_pid', 'exit_code', 'process_started_at',
                             'peak_rss_bytes', 'merged', 'worker_action', 'requested_device',
-                            'observed_device', 'selected_device', 'executed_items', 'cached_items',
+                            'observed_device', 'selected_device', 'required_device', 'executed_items', 'cached_items',
                             'device_backend', 'device_precision', 'cache_evidence', 'device_applicability',
                             'fallback_reason'})
 _PROCESS_MONOTONIC_ORIGIN = time.monotonic()

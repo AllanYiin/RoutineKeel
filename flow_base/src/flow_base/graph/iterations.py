@@ -41,6 +41,8 @@ def merged_meter(nodes):
 
 def bounded_failure(session, state, node, reason):
     record = state["nodes"][node["id"]]
+    if reason in {"MAX_ITEMS", "MAX_ITERATIONS", "RESOURCE_LIMIT", "TIME_LIMIT"}:
+        record["iteration_stop"] = reason
     policy = node.get("on_limit", node.get("on_item_failure"))
     strict = state["plan"]["graph"]["quality_contract"].get("execution_review", {}).get("mode") == "stop_on_error"
     if policy == "review_required" and not strict and reason != "WORKFLOW_CHECK_FAILED":
@@ -59,6 +61,15 @@ def bounded_failure(session, state, node, reason):
     else:
         record.update(status="failed", error=reason)
         session.checkpoint(state, node["id"], "iteration_stopped", reason=reason)
+
+
+def iteration_deadline(parent, child_id):
+    owners = [(node_id, record["loop"]) for node_id, record in parent["nodes"].items()
+              if record.get("loop") and any(row["child_session"] == child_id for row in record["loop"]["items"])]
+    require(len(owners) == 1, "迭代子工作缺少父工作檢查點")
+    node_id, loop = owners[0]
+    node = next(node for node in parent["plan"]["graph"]["nodes"] if node["id"] == node_id)
+    return node_id, loop["started"] + node["limits"]["timeout_seconds"]
 
 
 def mirror(session, state, node, entry, view):
@@ -126,6 +137,7 @@ def run_loop(session, state, node):
         if len(loop["items"]) == index:
             reserve = upper_cost(child, bindings)
             if any(loop["spent"][f] + n > limits["max_" + f] for f, n in reserve.items()):
+                record["next_item_bound"] = reserve
                 return bounded_failure(session, state, node, "RESOURCE_LIMIT")
             identity = digest([session.id, key, loop["epoch"], index, digest(value)])
             entry = {
@@ -151,6 +163,7 @@ def run_loop(session, state, node):
             if record.pop("retry_child", False) and view["status"] == "failed":
                 reserve = upper_cost(child, bindings)
                 if any(loop["spent"][f] + n > limits["max_" + f] for f, n in reserve.items()):
+                    record["next_item_bound"] = reserve
                     return bounded_failure(session, state, node, "RESOURCE_LIMIT")
                 failed = [k for k, r in view["nodes"].items() if r["status"] == "failed"]
                 require(len(failed) == 1, "請先檢視子圖中的多個失敗原因")

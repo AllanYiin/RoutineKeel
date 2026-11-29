@@ -1,4 +1,6 @@
-"""Stage 1 rules evaluated only from their observed scope."""
+"""Efficiency rules evaluated only from their observed scope."""
+
+from .dispatch_assessment import dispatch_findings
 
 
 def assess_run(report):
@@ -74,7 +76,7 @@ def assess_run(report):
         _finding("QA-04", "warning" if report["device_coverage"] == "partial" else "needs_evidence",
                  {"retention_coverage": report["device_coverage"], "paired_cost": None}),
     ]
-    return {"policy_version": 1, "findings": findings}
+    return {"policy_version": 2, "findings": [*findings[:-1], *dispatch_findings(report), findings[-1]]}
 
 
 def _finding(rule, verdict, evidence):

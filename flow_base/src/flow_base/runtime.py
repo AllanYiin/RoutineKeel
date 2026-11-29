@@ -471,9 +471,18 @@ class Runtime:
 
     def worker(self, profile, request, *, timeout=60, log=None, context=None):
         from .core.run_context import current
+
         context = context or current(self)
         if context is not None and context.runtime is not self:
             raise FlowError('RUN_CONTEXT_MISMATCH', 'Worker context belongs to another Runtime')
+        if request.get("required_device") is not None:
+            from .efficiency.device import record_device_block, require_selected_device
+
+            try:
+                require_selected_device(request)
+            except FlowError as error:
+                record_device_block(self, request, context, error.details)
+                raise
         if context is None and log is None:
             warnings.warn('Worker has no RunContext; pass context explicitly across threads', RuntimeWarning, stacklevel=2)
         _, python = self.environment(profile)
@@ -508,6 +517,14 @@ class Runtime:
 
                 record_device(self, request, result["execution_device"], context,
                               elapsed_ms=(time.monotonic_ns() - worker_started) // 1_000_000)
+            if request.get("required_device") is not None:
+                from .efficiency.device import require_observed_device
+
+                try:
+                    require_observed_device(request, result.get("execution_device") if isinstance(result, dict) else None)
+                except FlowError as error:
+                    record_device_block(self, request, context, error.details)
+                    raise
             return result
         finally:
             path.unlink(missing_ok=True)

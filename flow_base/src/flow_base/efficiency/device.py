@@ -10,21 +10,37 @@ from .log import retained_events
 _DEVICES = frozenset({"cpu", "cuda", "mps", "metal", "rocm", "directml", "openvino"})
 _ACTION = re.compile(r"[a-z][a-z0-9_]{0,63}")
 _EVENT = "worker.device_observed"
+_BLOCKED = "worker.device_blocked"
 _LABEL = re.compile(r"[A-Za-z][A-Za-z0-9_.-]{0,63}")
 _FINGERPRINT = re.compile(r"[0-9a-f]{64}")
 
 
-def record_device(runtime, request, observation, context, *, elapsed_ms):
-    from ..core.run_context import current
+def require_selected_device(request):
+    required = request["required_device"]
+    if _valid_device(required) is None or request.get("device") != required:
+        raise FlowError("PREFLIGHT_BLOCKED", "Worker 尚未選定已要求的運算裝置",
+                        required_device=_valid_device(required), selected_device=_valid_device(request.get("device")))
 
-    context = context or current()
-    if (not collection_enabled() or context is None or not context.attempt_id or context.event_sink is None
-            or context.runtime.home != runtime.home):
+
+def require_observed_device(request, observation):
+    expected = request["required_device"]
+    observation = observation if isinstance(observation, dict) else {}
+    actual = _valid_device(observation.get("observed"))
+    executed, cached = number(observation.get("executed")), number(observation.get("cached"))
+    if executed == 0 and cached is not None:
         return
+    if not executed or actual != expected:
+        raise FlowError("PREFLIGHT_BLOCKED", "Worker 回執未證實使用已要求的運算裝置，已停止後續步驟",
+                        required_device=expected, observed_device=actual, executed_items=executed,
+                        reason="device_mismatch" if actual else "device_unverified")
+
+
+def record_device(runtime, request, observation, context, *, elapsed_ms):
     fields = _device_fields({
         "worker_action": request.get("action"),
         "requested_device": request.get("requested_device", request.get("device")),
         "selected_device": observation.get("selected", request.get("device")),
+        "required_device": request.get("required_device"),
         "observed_device": observation.get("observed"),
         "executed_items": observation.get("executed"),
         "cached_items": observation.get("cached"),
@@ -33,10 +49,32 @@ def record_device(runtime, request, observation, context, *, elapsed_ms):
         "fallback_reason": observation.get("fallback_reason"),
         "cache_evidence": observation.get("cache_evidence"),
     })
-    if fields is None:
+    if fields is not None:
+        _trace(runtime, context, _EVENT, {**fields, "duration_ms": elapsed_ms})
+
+
+def record_device_block(runtime, request, context, details):
+    action = request.get("action")
+    if not isinstance(action, str) or not _ACTION.fullmatch(action):
+        return
+    _trace(runtime, context, _BLOCKED, {
+        "worker_action": action, "selected_device": _valid_device(request.get("device")),
+        "required_device": _valid_device(request.get("required_device")),
+        "observed_device": _valid_device(details.get("observed_device")),
+        "executed_items": number(details.get("executed_items")),
+        "reason": details.get("reason", "selection_mismatch"),
+    })
+
+
+def _trace(runtime, context, event, fields):
+    from ..core.run_context import current
+
+    context = context or current()
+    if (not collection_enabled() or context is None or not context.attempt_id or context.event_sink is None
+            or context.runtime.home != runtime.home):
         return
     try:
-        context.event_sink.record(_EVENT, attributes={**fields, "duration_ms": elapsed_ms},
+        context.event_sink.record(event, attributes=fields,
                                   step_attempt_id=context.attempt_id)
     except FlowError:
         # An unavailable observation cannot invalidate work that already finished.
@@ -44,7 +82,7 @@ def record_device(runtime, request, observation, context, *, elapsed_ms):
 
 
 def inspect_devices(folder, run_id, *, attempt_id=None):
-    events, partial = retained_events(folder, "flight", run_id, {_EVENT, "step.cache_hit", "step.finished"})
+    events, partial = retained_events(folder, "flight", run_id, {_EVENT, _BLOCKED, "step.cache_hit", "step.finished"})
     rows = [row for event in events if (row := _device_event(event, attempt_id)) is not None]
     coverage = "partial" if partial else "observed" if rows else "unknown"
     return rows, coverage
@@ -65,6 +103,11 @@ def _device_event(event, attempt):
         return {**identity, "scope": "workflow_step", "step_id": attributes.get("step_id"),
                 "device_verdict": "not_applicable", "observed_device": None,
                 "cache_evidence": attributes.get("cache_key")}
+    if event["event"] == _BLOCKED:
+        return {**identity, "scope": "device_gate", "device_verdict": "blocked",
+                **{name: attributes.get(name) for name in (
+                    "worker_action", "selected_device", "required_device", "observed_device", "executed_items", "reason",
+                )}}
     if event["event"] != _EVENT:
         return None
     fields = _device_fields(attributes)
@@ -97,6 +140,7 @@ def _device_fields(fields):
         "worker_action": action,
         "requested_device": "auto" if requested == "auto" else _valid_device(requested),
         "selected_device": _valid_device(fields.get("selected_device")),
+        "required_device": _valid_device(fields.get("required_device")),
         "observed_device": actual if executed else None,
         "executed_items": executed,
         "cached_items": cached,

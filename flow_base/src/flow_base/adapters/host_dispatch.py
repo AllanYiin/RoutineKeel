@@ -3,6 +3,7 @@
 import asyncio
 import os
 from contextlib import asynccontextmanager
+from time import time
 
 from jsonschema import Draft202012Validator, FormatChecker
 from jsonschema.exceptions import SchemaError
@@ -31,6 +32,16 @@ def _reconcile(service, session_id, task_id):
     if any(task["id"] == task_id and task.get("claimed") for task in view.get("pending_tasks", [])):
         return service.blueprint_task(session_id, "reconcile", {"revision": view["revision"], "task_id": task_id})
     return view
+
+
+def dispatch_remaining(deadline):
+    return max(0, deadline - time()) if deadline is not None else None
+
+
+def record_expired_dispatch(workspace, dispatch):
+    key = dispatch["idempotency_key"]
+    record_observation(workspace, key, dispatch["scope_hash"], digest([key, "deadline_before_send"]),
+                       "not_executed", {})
 
 
 def pending_dispatch(service, session_id, task_id):
@@ -68,30 +79,45 @@ async def dispatch_mcp(service, session_id, task_id):
             "模型或付費工具需要具實際用量回執的宿主執行器。")
     record = live_tool(workspace, scope["tool"], scope["version"])
     dispatched = False
+    claim_error = None
     try:
         async with _mcp_call(workspace, scope, record, task["inputs"], scope.get("parameters", {})) as send:
-            claimed = service.blueprint_task(session_id, "claim", {"revision": view["revision"], "task_id": task_id})
-            dispatch = claimed.get("dispatch")
-            if dispatch is None:
-                return claimed
-            dispatched = True
-            require(
-                dispatch["scope_hash"] == task["scope_hash"]
-                and dispatch["provider_tool"] == scope["provider_tool"]
-                and dispatch["arguments"] == task["inputs"]
-                and dispatch.get("parameters", {}) == scope.get("parameters", {}),
-                "MCP 領取回覆與目前範圍不符。",
-            )
-            outcome, outputs, receipt, children = await send(dispatch["idempotency_key"])
-            record_observation(
-                workspace, dispatch["idempotency_key"], dispatch["scope_hash"],
-                receipt, outcome, outputs, efficiency_usage={"provider": children} if children is not None else None,
-            )
+            try:
+                claimed = service.blueprint_task(session_id, "claim", {"revision": view["revision"], "task_id": task_id})
+            except FlowError as error:
+                # Surface the admission error after the transport's task group has closed.
+                claim_error = error
+            else:
+                dispatch = claimed.get("dispatch")
+                if dispatch is None:
+                    return claimed
+                dispatched = True
+                require(
+                    dispatch["scope_hash"] == task["scope_hash"]
+                    and dispatch["provider_tool"] == scope["provider_tool"]
+                    and dispatch["arguments"] == task["inputs"]
+                    and dispatch.get("parameters", {}) == scope.get("parameters", {}),
+                    "MCP 領取回覆與目前範圍不符。",
+                )
+                remaining = dispatch_remaining(dispatch.get("deadline_epoch"))
+                if remaining == 0:
+                    record_expired_dispatch(workspace, dispatch)
+                else:
+                    async with asyncio.timeout(remaining):
+                        outcome, outputs, receipt, children = await send(dispatch["idempotency_key"])
+                    record_observation(
+                        workspace, dispatch["idempotency_key"], dispatch["scope_hash"], receipt, outcome, outputs,
+                        efficiency_usage={"provider": children} if children is not None else None,
+                    )
     except FlowError:
         raise
     except Exception as exc:
+        if claim_error is not None:
+            raise claim_error from exc
         if not dispatched:
             raise FlowError("CAPABILITY_UNAVAILABLE", "MCP 連線中斷，尚未領取原操作。") from exc
+    if claim_error is not None:
+        raise claim_error
     return _reconcile(service, session_id, task_id)
 
 
@@ -150,7 +176,7 @@ async def _mcp_call(workspace, binding, record, arguments, parameters):
         yield send
 
 
-async def invoke_model_tool_mcp(workspace, target, arguments, operation_key):
+async def invoke_model_tool_mcp(workspace, target, arguments, operation_key, *, deadline=None):
     """Send once within an already reserved, read-only ToolCalling operation."""
     from routinekeel_contracts.graph import Task
 
@@ -169,9 +195,12 @@ async def invoke_model_tool_mcp(workspace, target, arguments, operation_key):
     attempted = False
     observed = None
     try:
-        async with _mcp_call(workspace, binding, record, arguments, node.parameters) as send:
-            attempted = True
-            observed = await send(operation_key)
+        async with asyncio.timeout(dispatch_remaining(deadline)):
+            async with _mcp_call(workspace, binding, record, arguments, node.parameters) as send:
+                if dispatch_remaining(deadline) == 0:
+                    raise FlowError("PROCESS_TIMEOUT", "迭代期限已到，停止工具派送")
+                attempted = True
+                observed = await send(operation_key)
     except Exception as exc:
         if observed is None:
             raise FlowError(

@@ -153,6 +153,11 @@ def create_server(workspace: Path | str):
                                                          attempt_id=attempt_id, node_path=node_path))
 
     @server.tool()
+    def efficiency_pending_dispatches(cursor: str | None = None, limit: int = 100) -> dict:
+        """Read a recovery page of pending dispatches and their held budget."""
+        return result(lambda: service.pending_dispatches(cursor=cursor, limit=limit))
+
+    @server.tool()
     def get_workflow_result(execution_id: str) -> dict:
         """Return verified artifact metadata and human review status after completion."""
         return result(lambda: service.get_workflow_result(execution_id))

@@ -240,7 +240,8 @@ def test_stdio_negotiation_queue_tool_set_and_path_boundary(workspace):
                              'submit_workflow', 'get_workflow_status',
                              'get_workflow_result', 'cancel_workflow', 'preview_workflow_update',
                              'update_workflow', 'rollback_workflow_update', 'recover_workflow_update',
-                             'install_workflow', 'blueprint_task', 'blueprint_completion',
+                             'install_workflow', 'blueprint_task', 'blueprint_completion', 'workflow_design',
+                             'efficiency_inspect', 'efficiency_pending_dispatches',
                              'studio_create_project', 'studio_list_projects', 'studio_get_project',
                              'studio_load_skills', 'studio_attach_skill', 'studio_search_document',
                              'studio_update_project', 'studio_archive_project', 'studio_restore_project',
@@ -265,6 +266,8 @@ def test_stdio_negotiation_queue_tool_set_and_path_boundary(workspace):
             assert 'PRIVATE_SECRET_MARKER' not in json.dumps(forbidden)
             unknown = await call(client, 'get_workflow_status', execution_id='execution_' + 'a' * 32)
             assert unknown['error']['code'] == 'EXECUTION_UNKNOWN'
+            holds = await call(client, 'efficiency_pending_dispatches', limit=1)
+            assert holds['result'] == {'coverage': 'unknown', 'dispatches': [], 'next_cursor': None}
             planned = await call(client, 'plan_workflow', workflow_id='ai_flow02',
                                  source=str(source), output=str(workspace / 'result'), offline=True)
             assert planned['ok'] and planned['result']['execution_spec_hash']

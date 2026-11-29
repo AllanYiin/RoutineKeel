@@ -8,6 +8,8 @@ from ..graph.model_budget import usage_evidence
 from ..runtime import FlowError, digest, read_json
 from ..usage import number
 from .children import observed_children, tool_round_usage
+from .expansion import graph_expansion
+from .tool_observation import safe_observation
 
 _COUNTERS = ("model_calls", "tool_calls", "cost_micro_usd", "prompt_tokens", "completion_tokens")
 _SESSION_ID = re.compile(r"job_[a-f0-9]{32}")
@@ -52,6 +54,7 @@ def inspect_graph_usage(runtime, run_id):
 
     result["external_operations"] = list(external.values())
     result["step_attempt_id"] = state.get("efficiency_step_attempt")
+    result["expansion_estimates"] = graph_expansion((state.get("plan") or {}).get("graph"), state.get("bindings"))
     if partial or queue:
         result["coverage"] = "partial"
     elif result["external_operations"] or any(
@@ -98,6 +101,11 @@ def _graph_nodes(state, session_id, prefix):
             "device_verdict": ("not_applicable" if record.get("status") == "succeeded"
                                and (cached_from or device_independent) else "needs_evidence"),
             "cache_evidence": digest(cached_from) if isinstance(cached_from, str) else None,
+            "iteration_stop": record.get("iteration_stop") if record.get("iteration_stop") in (
+                "MAX_ITEMS", "MAX_ITERATIONS", "RESOURCE_LIMIT", "TIME_LIMIT",
+            ) else None,
+            "next_item_bound": {unit: number(value) for unit, value in (record.get("next_item_bound") or {}).items()
+                                if unit in ("work", "model_calls", "cost_micro_usd")},
         })
         chain, loop = record.get("chain", {}), record.get("loop", {})
         if isinstance(chain, dict) and _is_session_id(chain.get("child_session")):
@@ -123,6 +131,7 @@ def _external_operations(runtime, state, session_id, prefix):
             "node_path": prefix + row["node"], "attempt": number(row.get("attempt")),
             "outcome": row.get("outcome") if row.get("outcome") in ("succeeded", "failed", "not_executed") else "unknown",
             "receipt_fingerprint": row.get("receipt_fingerprint") if _is_fingerprint(row.get("receipt_fingerprint")) else None,
+            **({"tool_observation": observed} if (observed := safe_observation(row.get("tool_observation"))) else {}),
             **observed_children(row.get("usage")),
         }
     tasks = state.get("pending_tasks")

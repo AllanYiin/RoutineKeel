@@ -90,12 +90,13 @@ def tool_definitions(registry):
 class ToolRoundJournal:
     """Only the outer Graph claim owner may create and update this operation journal."""
 
-    def __init__(self, workspace, task, mode):
+    def __init__(self, workspace, task, mode, *, deadline=None):
         path = receipt_path(workspace, task["idempotency_key"])
         self.path = path.with_suffix(".tool-rounds.json")
         reject_links(self.path)
         self.workspace = workspace
         self.operation_key = task["idempotency_key"]
+        self.deadline = deadline
         self.registry = task["scope"]["tool_registry"]
         self.asset_refs = set(refs(task["inputs"]))
         self.max_rounds = min(mode["max_rounds"], task["scope"]["resources"]["model_calls"])
@@ -148,6 +149,12 @@ class ToolRoundJournal:
             if existing is None:
                 new[ident] = {"name": name, "signature": signature, "outcome": "unknown", "arguments": arguments,
                               "operation_key": digest([self.operation_key, ident, signature])}
+                if collection_enabled():
+                    from ..efficiency.tool_observation import submitted_tool
+
+                    new[ident]["tool_observation"] = submitted_tool(
+                        self.registry[name]["binding"], arguments, ordinal=len(history) + len(new),
+                    )
             approved[ident] = name
         require(len(history) + len(new) <= self.max_tool_calls, "已超出本次工具呼叫額度。")
         require(all(history.get(ident, {}).get("outcome", "succeeded") == "succeeded" for ident in approved),
@@ -177,6 +184,10 @@ class ToolRoundJournal:
                     if outcome == "succeeded":
                         self.asset_refs.update(refs(outputs))
                     entry.update(outcome=outcome, outputs=outputs, outputs_hash=digest(outputs))
+                    if outcome == "succeeded" and "tool_observation" in entry:
+                        from ..efficiency.tool_observation import received_tool
+
+                        entry["tool_observation"] = received_tool(entry["tool_observation"], outputs, entry["outputs_hash"])
                 except Exception as error:
                     code = getattr(error, "code", type(error).__name__)
                     entry.update(outcome="unknown" if code == "TOOL_RESULT_UNKNOWN" else "failed", error=code)
@@ -186,11 +197,16 @@ class ToolRoundJournal:
         require(all(entry["outcome"] == "succeeded" for entry in entries.values()), "已派送的工具未全部完成。")
 
     def _invoke(self, target, entry):
+        from ..adapters.host_dispatch import dispatch_remaining
+
+        if dispatch_remaining(self.deadline) == 0:
+            raise FlowError("PROCESS_TIMEOUT", "迭代期限已到，停止工具派送")
         arguments = deepcopy(entry["arguments"])
         if target["binding"]["provider"] == "desktop_host":
             from ..adapters.host_dispatch import invoke_model_tool_mcp
 
-            return asyncio.run(invoke_model_tool_mcp(self.workspace, target, arguments, entry["operation_key"]))
+            return asyncio.run(invoke_model_tool_mcp(self.workspace, target, arguments, entry["operation_key"],
+                                                      deadline=self.deadline))
         from .qualification import execute_local
 
         outputs = execute_local(target["binding"], target["node"], arguments,

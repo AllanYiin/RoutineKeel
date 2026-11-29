@@ -53,7 +53,8 @@ def parser():
     add_arguments(commands.add_parser('tokens', help='讀取指定 Codex Session 的最新累計用量'))
     commands.add_parser('inspect', help='檢查作業系統、CPU、GPU、Python 與空間')
     c = commands.add_parser('efficiency', help='唯讀查詢工作流效率證據')
-    efficiency = c.add_subparsers(dest='operation', required=True).add_parser(
+    efficiency_commands = c.add_subparsers(dest='operation', required=True)
+    efficiency = efficiency_commands.add_parser(
         'inspect', help='查閱 Run 或設計工作的收據與涵蓋範圍',
     )
     target = efficiency.add_mutually_exclusive_group(required=True)
@@ -61,6 +62,9 @@ def parser():
     target.add_argument('--work', dest='work_id')
     efficiency.add_argument('--attempt', dest='attempt_id')
     efficiency.add_argument('--node', dest='node_path')
+    pending = efficiency_commands.add_parser('pending-dispatches', help='列出可保留的待確認派送與額度')
+    pending.add_argument('--cursor')
+    pending.add_argument('--limit', type=int, default=100)
     c = commands.add_parser('action', help='呼叫流程自行宣告的能力；參數與驗證由流程包定義')
     c.add_argument('--task', required=True)
     c.add_argument('--name', required=True)
@@ -445,8 +449,11 @@ def main(argv=None):
             result = query(args)
         elif command == 'efficiency':
             try:
-                result = service.inspect_efficiency(args.run_id, work_id=args.work_id,
-                                                    attempt_id=args.attempt_id, node_path=args.node_path)
+                if args.operation == 'pending-dispatches':
+                    result = service.pending_dispatches(cursor=args.cursor, limit=args.limit)
+                else:
+                    result = service.inspect_efficiency(args.run_id, work_id=args.work_id,
+                                                        attempt_id=args.attempt_id, node_path=args.node_path)
             except FlowError as exc:
                 emit({'ok': False, 'error': {'code': exc.code, 'message': str(exc)}})
                 return 2

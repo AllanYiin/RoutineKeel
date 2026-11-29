@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 from pathlib import Path
 
@@ -10,6 +11,7 @@ from pydantic import Field
 from .contracts import LLM, Contract
 from .engine import merge
 from .llm import Ledger, http_call
+from .observability.diagnostics import guard_secondary
 from .runtime import FlowError, canonical, digest, read_json
 from .workspace import catalog
 
@@ -104,8 +106,15 @@ def model_intent(workspace, text, *, source=None, output=None, transport=None, s
                 raise FlowError('LLM_UNCERTAIN', 'Previous routing request has an unknown outcome and will not be resent')
             response = json.loads(prior['response'])
         else:
+            if transport is None and not os.environ.get(settings.api_key_env):
+                raise FlowError("API_KEY_MISSING", "請先在本機設定 API 金鑰", variable=settings.api_key_env)
             rid = ledger.reserve(key, len(canonical(payload).encode()) + 2048)
-            response = (transport or http_call)(settings, payload)
+            ledger.begin_send(rid)
+            try:
+                response = (transport or http_call)(settings, payload)
+            except (Exception, KeyboardInterrupt) as error:
+                guard_secondary(error, {}, "dispatch_reconciliation", lambda: ledger.require_reconciliation(rid))
+                raise
             ledger.settle(rid, response)
         choice = response['choices'][0]
         if choice.get('finish_reason') not in (None, 'stop'):

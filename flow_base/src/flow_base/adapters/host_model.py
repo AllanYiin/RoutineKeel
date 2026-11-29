@@ -14,7 +14,7 @@ from ..graph.external import record_observation
 from ..graph.session import checked_value
 from ..graph.tool_calls import ToolMode, ToolRoundJournal, tool_definitions
 from ..runtime import FlowError, digest
-from .host_dispatch import _reconcile, _validator
+from .host_dispatch import _reconcile, _validator, dispatch_remaining, record_expired_dispatch
 
 
 class OllamaBinding(BaseModel):
@@ -119,14 +119,19 @@ def _ordered_proposals(proposals):
     return sorted(calls, key=lambda call: call["function"]["index"])
 
 
-def _generate(service, session_id, task_id, view, request, profile, opener, on_delta, *, count, allow_tools):
+def _generate(service, session_id, task_id, view, request, profile, opener, on_delta, *, count, allow_tools,
+              deadline=None):
     started = monotonic()
     chunks, received = [], 0
     proposals = {}
-    with opener.open(request, timeout=90) as response:
+    remaining = dispatch_remaining(deadline)
+    if remaining == 0:
+        return None
+    with opener.open(request, timeout=min(90, remaining) if remaining is not None else 90) as response:
         while line := response.readline(65537):
             received += len(line)
-            if len(line) > 65536 or received > 2 * 1024**2 or monotonic() - started > 180:
+            if (len(line) > 65536 or received > 2 * 1024**2 or monotonic() - started > 180
+                    or dispatch_remaining(deadline) == 0):
                 break
             row = json.loads(line)
             if row.get("error") or row.get("model") != profile["model"]:
@@ -166,12 +171,14 @@ def _device_matches(running, profile):
             and bool(running["size_vram"]) == (profile["device"] == "gpu"))
 
 
-def _run_model(service, session_id, task, view, body, schema, opener, journal, on_delta):
+def _run_model(service, session_id, task, view, body, schema, opener, journal, on_delta, *, deadline=None):
     task_id = task["id"]
     profile = task["scope"]["model_profile"]
     messages, count = body["messages"], 0
     definitions = tool_definitions(journal.registry) if journal else None
     for turn in range(journal.max_rounds if journal else 1):
+        if dispatch_remaining(deadline) == 0:
+            return None
         request_body = {**body, "messages": messages}
         if journal and turn + 1 < journal.max_rounds:
             request_body["tools"] = definitions
@@ -186,7 +193,7 @@ def _run_model(service, session_id, task, view, body, schema, opener, journal, o
         if journal:
             journal.begin_model_call()
         result = _generate(service, session_id, task_id, view, request, profile, opener, on_delta,
-                           count=count, allow_tools=bool(journal))
+                           count=count, allow_tools=bool(journal), deadline=deadline)
         if result is None:
             return None
         text, terminal, view, count, calls = result
@@ -201,6 +208,8 @@ def _run_model(service, session_id, task, view, body, schema, opener, journal, o
             return text, view, count, journal.usage if journal else observed, False
         if not calls:
             return text, view, count, journal.usage if journal else observed, True
+        if dispatch_remaining(deadline) == 0:
+            return text, view, count, journal.usage, False
         try:
             replies = journal.dispatch_tools(calls)
         except FlowError as error:
@@ -252,6 +261,10 @@ def dispatch_model(service, session_id, view, task, *, on_delta=None):
         and dispatch["arguments"] == task["inputs"] and dispatch.get("parameters", {}) == scope.get("parameters", {}),
         "模型派送回覆與目前範圍不符。",
     )
+    deadline = dispatch.get("deadline_epoch")
+    if dispatch_remaining(deadline) == 0:
+        record_expired_dispatch(workspace, dispatch)
+        return _reconcile(service, session_id, task_id)
     options = {"num_predict": profile["max_output_tokens"], "temperature": 0}
     if profile["device"] == "cpu":
         options["num_gpu"] = 0
@@ -272,9 +285,10 @@ def dispatch_model(service, session_id, view, task, *, on_delta=None):
     }
     if mode and profile["instructions"]:
         body["messages"].append({"role": "user", "content": profile["instructions"]})
-    journal = ToolRoundJournal(workspace, task, mode) if mode else None
+    journal = ToolRoundJournal(workspace, task, mode, deadline=deadline) if mode else None
     try:
-        result = _run_model(service, session_id, task, claimed, body, schema, opener, journal, on_delta)
+        result = _run_model(service, session_id, task, claimed, body, schema, opener, journal, on_delta,
+                            deadline=deadline)
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         result = None
     if result is None:

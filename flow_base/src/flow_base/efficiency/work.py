@@ -1,10 +1,13 @@
 """Read qualification evidence from an existing design or completion revision."""
 
+import json
 import re
 
 from ..blueprints.completion_store import CompletionStore
 from ..runtime import FlowError, digest
 from ..usage import number
+from .dispatch_assessment import static_expansion_finding
+from .expansion import graph_expansion
 
 _WORK_ID = re.compile(r"(?:completion|design)_[a-f0-9]{32}")
 _FINGERPRINT = re.compile(r"[a-f0-9]{64}")
@@ -35,14 +38,34 @@ def inspect_work(runtime, work_id):
             "cases": cases,
         })
     revision = state["revision"]
+    estimates = _draft_expansion(runtime, state.get("draft_id") or state.get("source_id"))
     return {
         "work_id": work_id,
         "revision": revision,
         "coverage": "qualification" if qualifications else "unknown",
-        "evidence_watermark": digest([work_id, revision, qualifications]),
+        "evidence_watermark": digest([work_id, revision, qualifications, estimates]),
         "qualifications": qualifications,
+        "graph_expansion": estimates,
+        "assessment": {"policy_version": 2, "findings": [static_expansion_finding(estimates)]},
     }
 
 
 def _fingerprint(value):
     return value if isinstance(value, str) and _FINGERPRINT.fullmatch(value) else None
+
+
+def _draft_expansion(runtime, draft_id):
+    if not _fingerprint(draft_id):
+        return []
+    path = runtime.home / "blueprint_drafts" / draft_id / "blueprint.json"
+    try:
+        if path.resolve() != path:
+            return []
+        with path.open("rb") as source:
+            body = source.read(4_000_001)
+        draft = json.loads(body) if len(body) <= 4_000_000 else None
+    except (OSError, ValueError, RuntimeError):
+        return []
+    if not isinstance(draft, dict) or draft.get("source_hash") != draft_id:
+        return []
+    return graph_expansion(draft.get("graph"))

@@ -5,6 +5,7 @@ import re
 from ..runtime import canonical, digest
 from ..usage import number
 from .evidence import TOKEN_UNITS, reported_token_units
+from .tool_observation import received_tool, safe_observation, submitted_tool
 
 MCP_USAGE_KEY = "routinekeel/usage"
 _MAX_CHILD_REQUESTS = 256
@@ -118,7 +119,8 @@ def tool_round_usage(state, parent_key):
     ]
     submissions = [
         {"request_key": tool["operation_key"], "parent_request_key": parent_key,
-         "outcome": tool["outcome"], "provider": _reported_provider(tool.get("provider_usage"))}
+         "outcome": tool["outcome"], "provider": _reported_provider(tool.get("provider_usage")),
+         **({"tool_observation": tool["tool_observation"]} if "tool_observation" in tool else {})}
         for tool in tools.values() if isinstance(tool, dict)
         and isinstance(tool.get("operation_key"), str) and tool.get("outcome") in {"unknown", "failed", "succeeded"}
     ]
@@ -139,6 +141,7 @@ def observed_children(value):
             "request_key": row["request_key"], "parent_request_key": row["parent_request_key"],
             "outcome": outcome if outcome in ("succeeded", "failed", "unknown") else "unknown",
             "provider": inner,
+            **({"tool_observation": observed} if (observed := safe_observation(row.get("tool_observation"))) else {}),
         })
     return {
         "provider": provider,
@@ -148,6 +151,11 @@ def observed_children(value):
 
 
 def retain_host_receipt(state, session_id, task, attempt, receipt):
+    scope = task["scope"]
+    binding = state["bindings"][task["step"]]
+    observed = submitted_tool(binding, scope["arguments"])
+    if receipt["outcome"] == "succeeded" and not scope.get("model_profile"):
+        observed = received_tool(observed, receipt["outputs"], receipt["outputs_hash"])
     entry = {
         "request_key": task["idempotency_key"],
         "graph_session_id": session_id,
@@ -156,6 +164,7 @@ def retain_host_receipt(state, session_id, task, attempt, receipt):
         "outcome": receipt["outcome"],
         "receipt_fingerprint": digest(receipt["provider_receipt"]),
         "usage": observed_children(receipt.get("efficiency_usage")),
+        "tool_observation": observed,
     }
     entries = state.setdefault("efficiency_external", [])
     retained = number(state.get("efficiency_external_bytes"))

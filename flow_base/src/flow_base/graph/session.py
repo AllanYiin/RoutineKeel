@@ -3,6 +3,7 @@
 import uuid
 from contextlib import nullcontext
 from datetime import UTC, datetime
+from time import time
 
 from routinekeel_contracts.base_steps import (
     CRITIC,
@@ -884,7 +885,7 @@ class GraphSession(Session):
             self.checkpoint(state, payload.get("step"), operation, affected=changed)
             return self.advance(state)
 
-    def root_authority(self, state):
+    def root_authority(self, state, *, claim_deadlines=None):
         authority = state
         owners = set()
         while authority.get("owner_session"):
@@ -907,6 +908,12 @@ class GraphSession(Session):
                     and entry.get("child_session") == child["session_id"],
                     "工具鏈子工作與父節點的已驗證計畫不同。",
                 )
+            elif claim_deadlines is not None:
+                from .iterations import iteration_deadline
+
+                key, deadline = iteration_deadline(authority, child["session_id"])
+                require(authority["plan"]["children"][key] == child["plan"], "迭代子工作計畫不同")
+                claim_deadlines.append(deadline)
         return authority
 
     def external_action(self, state, operation, payload, request_id, stamp, simulation):
@@ -981,7 +988,11 @@ class GraphSession(Session):
                 or not (state.get("offline") and state["bindings"][key].get("network", True)),
                 "離線工作不能領取網路工具操作",
             )
-            authority = self.root_authority(state)
+            deadlines = []
+            authority = self.root_authority(state, claim_deadlines=deadlines)
+            deadline = min(deadlines) if deadlines else None
+            if deadline is not None and time() >= deadline:
+                raise FlowError("PROCESS_TIMEOUT", "迭代期限已到，停止新派送", scope=self.id, node=key)
             live = resolve_graph(
                 authority["plan"]["graph"], self.runtime.workspace_root,
                 admission=authority["bindings"],
@@ -1001,11 +1012,22 @@ class GraphSession(Session):
             skill_documents = task.get("skill_documents") if skill_hash else None
             if skill_hash:
                 require(digest(skill_documents) == skill_hash, "宿主模型的 Skill 內容與派送範圍不符")
+            budget, limits, reserved = None, None, None
+            if not simulation:
+                from ..efficiency.host_budget import prepare_host_claim
+
+                budget, limits, reserved = prepare_host_claim(self.runtime, authority.get("run_id"), task)
+                if budget is not None:
+                    require(reserved != "released", "此額度已釋出，須重新確認是否重試")
+                    task["dispatch_budget"] = True
             task["claimed"] = True
             if task["kind"] == "external":
                 record["external_claim"] = task["idempotency_key"]
             state["requests"][request_id] = stamp
             self.checkpoint(state, key, "claimed", idempotency_key=task["idempotency_key"])
+            if budget is not None and (reserved != "reserved" or
+                                       not budget.begin_send(task["idempotency_key"], limits=limits)):
+                return self.view(state)
             arguments = task["inputs"]
             resources = task["scope"].get("resources") or {}
             if "model_call_batch" in resources:
@@ -1032,6 +1054,7 @@ class GraphSession(Session):
                     ),
                     "idempotency_key": task["idempotency_key"],
                     "scope_hash": task["scope_hash"],
+                    **({"deadline_epoch": deadline} if deadline is not None else {}),
                 },
             }
         require(task.get("claimed"), "尚未領取此操作")
@@ -1056,6 +1079,16 @@ class GraphSession(Session):
         receipt = read_observation(
             self.runtime.workspace_root, task["idempotency_key"], task["scope_hash"]
         )
+        if task.get("dispatch_budget") and not simulation:
+            from ..efficiency.host_budget import reconcile_host_claim
+
+            outcome = reconcile_host_claim(self.runtime, task, receipt)
+            if receipt is None and outcome == "not_executed":
+                record.update(status="failed", error="EXTERNAL_NOT_EXECUTED")
+                del state["pending_tasks"][task["id"]]
+                state["requests"][request_id] = stamp
+                self.checkpoint(state, key, "reconciled", outcome=outcome)
+                return self.advance(state)
         if receipt is None:
             return self.view(state)
         if not simulation and collection_enabled():
