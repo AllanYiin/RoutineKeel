@@ -488,16 +488,20 @@ class GraphSession(Session):
 
             parameters = node.get("parameters", {})
             checkpoint_key = digest([key, binding.get("implementation_hash"), record["inputs_hash"], parameters])
+            cancellation_marker = self.folder / "cancel-request.json"
             with span(graph_node=(self.id, key, record["attempt"])) if collection_enabled() else nullcontext():
                 outputs = execute_local(
                     binding, node, values, parameters, workspace=self.runtime.workspace_root,
                     checkpoint_dir=self.folder / "local_checkpoints" / checkpoint_key,
+                    cancel_requested=cancellation_marker.is_file,
                 )
             if binding["provider"] == "toolchain":
                 record["chain"] = {"spent": {"work": binding["resources"]["work"]}}
             self.complete_node(state, node, outputs, {
                 "kind": "local_execution", "qualification_receipt": binding["qualification_receipt"],
             })
+            if cancellation_marker.is_file():
+                self.cancellation(state)
             return
         if binding["provider"] == "desktop_host":
             from .model_budget import require_verified_budget

@@ -1,5 +1,6 @@
 """Efficiency rules evaluated only from their observed scope."""
 
+from ..runtime import digest
 from .dispatch_assessment import dispatch_findings
 
 
@@ -76,7 +77,22 @@ def assess_run(report):
         _finding("QA-04", "warning" if report["device_coverage"] == "partial" else "needs_evidence",
                  {"retention_coverage": report["device_coverage"], "paired_cost": None}),
     ]
-    return {"policy_version": 2, "findings": [*findings[:-1], *dispatch_findings(report), findings[-1]]}
+    subject = {field: report[field] for field in ("run_id", "step_attempt_id", "node_path") if field in report}
+    return assessment_result(subject, digest(report), [*findings[:-1], *dispatch_findings(report), findings[-1]])
+
+
+def assessment_result(subject, watermark, findings):
+    """Bind a repairable finding to the exact read-only evidence it was evaluated against."""
+    version = 2
+    identity = digest([version, subject, watermark, findings])
+    return {
+        "policy_version": version,
+        "assessment_id": identity,
+        "subject": subject,
+        "evidence_watermark": watermark,
+        "findings": [{**finding, "finding_ref": digest([identity, index, finding])}
+                     for index, finding in enumerate(findings)],
+    }
 
 
 def _finding(rule, verdict, evidence):

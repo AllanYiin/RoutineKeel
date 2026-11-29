@@ -260,7 +260,10 @@ def pack(directory, src, plan, raw, resolution, ir, registry):
 
 
 def verify(ws, key, resolution, cases, *, build_id=None, coverage=None, offline=False,
-           deferred_acceptance=None, plan_in_trial=False):
+           deferred_acceptance=None, plan_in_trial=False, deadline=None):
+    from time import monotonic
+
+    require(deadline is None or monotonic() < deadline, "隔離試做已達時間上限。")
     folder = draft_dir(ws, key)
     raw = read_archive(folder / "source.zip")
     src, files = inspect_blueprint(raw)
@@ -322,7 +325,7 @@ def verify(ws, key, resolution, cases, *, build_id=None, coverage=None, offline=
                 from ..graph.capabilities import read_host_inventory
 
                 # The trial can inspect already observed tool metadata; its receipts are disposable.
-                source_catalog = read_host_inventory(ws.root)
+                source_catalog = read_host_inventory(ws.root, refresh=not offline)
             atomic_json(trial_catalog, source_catalog or {
                 "version": 1, "expires_at": "2099-01-01T00:00:00+00:00", "tools": {},
             })
@@ -359,6 +362,7 @@ def verify(ws, key, resolution, cases, *, build_id=None, coverage=None, offline=
                 trial, task.name, dest, trial_catalog, cases, deferred_acceptance,
                 repeat=build_id is not None,
                 plan_in_trial=plan_in_trial and src.get("blueprint_schema_version") == 2,
+                deadline=deadline,
             )
         record = {
             "status": "verified",
@@ -408,7 +412,10 @@ def _copy_trial_artifact(source, target):
     return target
 
 
-def _exercise_candidate(trial, workflow, dest, catalog, cases, deferred, *, repeat, plan_in_trial=False):
+def _exercise_candidate(trial, workflow, dest, catalog, cases, deferred, *, repeat, plan_in_trial=False,
+                        deadline=None):
+    from time import monotonic
+
     if deferred is None:
         atomic_json(trial / "cases.json", cases)
     args = [
@@ -422,9 +429,11 @@ def _exercise_candidate(trial, workflow, dest, catalog, cases, deferred, *, repe
     env = worker_environment() | {"ROUTINEKEEL_HOST_CATALOG": str(catalog)}
     if sys.platform == "win32" and len(str(trial.parent)) < len(tempfile.gettempdir()):
         env.update(TEMP=str(trial.parent), TMP=str(trial.parent))
+    timeout = 300 if deadline is None else min(300, deadline - monotonic())
+    require(timeout > 0, "隔離試做已達時間上限。")
     proc = subprocess.run(
         args, cwd=trial, env=env,
-        capture_output=True, timeout=300, check=False,
+        capture_output=True, timeout=timeout, check=False,
     )
     if not (trial / "result.json").is_file():
         from ..diagnostics import redact

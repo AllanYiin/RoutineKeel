@@ -6,6 +6,7 @@ import re
 from ..blueprints.completion_store import CompletionStore
 from ..runtime import FlowError, digest
 from ..usage import number
+from .assessment import assessment_result
 from .dispatch_assessment import static_expansion_finding
 from .expansion import graph_expansion
 
@@ -39,14 +40,19 @@ def inspect_work(runtime, work_id):
         })
     revision = state["revision"]
     estimates = _draft_expansion(runtime, state.get("draft_id") or state.get("source_id"))
+    watermark = digest([work_id, revision, qualifications, estimates])
     return {
         "work_id": work_id,
         "revision": revision,
         "coverage": "qualification" if qualifications else "unknown",
-        "evidence_watermark": digest([work_id, revision, qualifications, estimates]),
+        "evidence_watermark": watermark,
         "qualifications": qualifications,
         "graph_expansion": estimates,
-        "assessment": {"policy_version": 2, "findings": [static_expansion_finding(estimates)]},
+        "assessment": assessment_result({"work_id": work_id, "revision": revision}, watermark, [
+            static_expansion_finding(estimates),
+            {"rule_id": "DEV-02", "rule_version": 1, "verdict": "needs_evidence",
+             "scope": "target_qualification", "evidence": {"qualified_nodes": len(qualifications)}},
+        ]),
     }
 
 

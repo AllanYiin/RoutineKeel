@@ -388,7 +388,7 @@ def resolve_requirement(
     candidates = []
     matches = {}
     built = _builtin(node, rule, workspace)
-    inventory, snapshot = capability_observation(workspace) if observation is None else observation
+    inventory, snapshot = capability_observation(workspace, refresh=not offline) if observation is None else observation
     observed, rejected = _catalog_adapters(node, workspace, installed_local_tools() | inventory)
     if built:
         adapter = built[0]

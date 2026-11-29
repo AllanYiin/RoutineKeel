@@ -1,3 +1,5 @@
+from time import monotonic
+
 from ..blueprints.source import require
 from ..outputs import reject_links
 from ..runtime import digest, read_json
@@ -37,19 +39,25 @@ def unique(cases):
     return list(by_key.values())
 
 
-def replay(service, key, cases, *, coverage=None):
+def replay(service, key, cases, *, coverage=None, offline=False, deadline=None):
     from ..runtime import FlowError
 
     try:
-        binding = service.resolve_blueprint_capabilities(key)
+        binding = (service.resolve_blueprint_capabilities(key, offline=True) if offline
+                   else service.resolve_blueprint_capabilities(key))
         require(binding["status"] == "ready", "比較所需工具有缺口")
+        if offline:
+            from ..efficiency.paired_trial import isolated_bindings
+
+            require(isolated_bindings(binding["bindings"]), "自動比較只執行可隔離的本機無副作用綁定。")
         resolution = {"capability_fingerprint": binding["fingerprint"]}
-        if coverage is None:
+        if coverage is None and not offline:
             build = service.install_workflow(draft_id=key, resolution=resolution, cases=cases)
         else:
             from ..blueprints.installer import verify
 
-            build = verify(service.workspace, key, resolution, cases, coverage=coverage)
+            build = verify(service.workspace, key, resolution, cases, coverage=coverage, offline=offline,
+                           deadline=deadline)
     except FlowError as exc:
         from ..blueprints.installer import draft_dir
 
@@ -159,7 +167,8 @@ def compare(service, folder, state, baseline, params):
     )
     old = _regression_cases(workspace, baseline, old_coverage)
     new = _regression_cases(workspace, source["graph"], new_coverage)
-    if state.get("design_work_id"):
+    efficiency = state.get("efficiency_repair")
+    if state.get("design_work_id") or efficiency:
         defects = unique(params.get("change_cases"))
         require(defects, "請提供本次流程變更的獨立驗收案例。")
     else:
@@ -206,12 +215,28 @@ def compare(service, folder, state, baseline, params):
         and all(type(v) is int and v >= 0 for v in caps.values()),
         "比較預算或人工負擔上限無效",
     )
+    deadline = None
+    if efficiency:
+        seconds = params.get("max_compare_seconds", 300)
+        require(type(seconds) is int and 1 <= seconds <= 300, "自動修正比較需要不超過 300 秒的上限。")
+        caps = {**caps, "cost_micro_usd": 0}
+        round_key = digest([state["candidate_key"], corpus_hash])
+        rounds = state.get("efficiency_comparisons", [])
+        require(len(rounds) < 2 and round_key not in rounds, "已比較相同案例或達兩輪上限，請檢視原提案。")
+        state = append(folder, {**state, "efficiency_comparisons": [*rounds, round_key]}, "comparison_failed")
+        deadline = monotonic() + seconds
+
+    def checked_replay(key, cases, coverage):
+        require(deadline is None or monotonic() < deadline, "自動比較已達時間上限。")
+        return replay(service, key, cases, coverage=coverage, offline=bool(efficiency), deadline=deadline)
+
     base_key = state["base_source_hash"]
     prior = {
-        group: replay(service, base_key, unique(old + extra), coverage=old_coverage)
+        group: checked_replay(base_key, unique(old + extra), old_coverage)
         for group, extra in (("fixed", []), ("defects", defects), ("holdout", held))
     }
-    candidate = replay(service, state["candidate_key"], full, coverage=new_coverage)
+    candidate = checked_replay(state["candidate_key"], full, new_coverage)
+    require(deadline is None or monotonic() < deadline, "自動比較已達時間上限。")
     require(digest(case_content(workspace, full)) == corpus_hash, "比較期間案例素材已改變")
     report = {
         "base": prior,
@@ -225,12 +250,37 @@ def compare(service, folder, state, baseline, params):
         "holdout_count": len(held),
     }
     report["limits"] = caps
+    if efficiency:
+        report["efficiency_scope"] = {
+            "action": efficiency["action"], "node_path": efficiency["node_path"],
+            "finding_ref": efficiency["finding_ref"], "coverage": "isolated_trial",
+            "comparison_round": len(state["efficiency_comparisons"]),
+        }
     eligible = (
         prior["fixed"]["passed"]
         and candidate["passed"]
         and all(candidate[k] <= v for k, v in caps.items())
     )
-    if eligible:
+    if eligible and efficiency:
+        from ..efficiency.paired_trial import paired_trial
+        from ..runtime import canonical
+
+        representative = max(defects, key=lambda case: len(canonical(case["inputs"])))
+        report["paired"] = paired_trial(
+            service, {"base": (base_key, prior["fixed"]), "candidate": (state["candidate_key"], candidate)},
+            representative, deadline,
+        )
+        eligible = report["paired"]["status"] == "observed"
+        require(digest(case_content(workspace, full)) == corpus_hash, "配對試做期間素材已變更。")
+        if eligible:
+            from ..blueprints.installer import draft_dir
+
+            build = draft_dir(service.workspace, state["candidate_key"]) / "builds" / candidate["build_id"]
+            report["efficiency_scope"].update(
+                holdout_file=selected.relative_to(workspace).as_posix(),
+                candidate_cases_hash=digest(case_content(workspace, read_json(build / "cases.json"))),
+            )
+    if eligible and state.get("base_wheel_hash") is not None:
         install = service.install_workflow(
             draft_id=state["candidate_key"],
             build_id=candidate["build_id"],

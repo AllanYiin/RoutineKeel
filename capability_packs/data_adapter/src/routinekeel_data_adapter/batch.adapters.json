@@ -1,0 +1,46 @@
+{
+  "routinekeel.text_upper_batch": {
+    "id": "routinekeel.text_upper_batch",
+    "version": "1.0.0",
+    "capability": "text.upper_batch",
+    "capability_version": "1.0.0",
+    "provider_version": "1.0.0",
+    "locus": "local_runtime",
+    "tool": "routinekeel.text_upper_batch",
+    "distribution": "routinekeel-data-adapter",
+    "inputs": {
+      "items": {"type": "array", "required": true, "items": {"type": "object"}}
+    },
+    "outputs": {
+      "results": {"type": "array", "required": true, "items": {"type": "object"}},
+      "batch_receipt": {"type": "object", "required": true}
+    },
+    "permissions": [],
+    "side_effect": "none",
+    "network": false,
+    "platforms": ["win32", "linux", "darwin"],
+    "max_cost_micro_usd": 0
+  },
+  "routinekeel.text_upper_sequence_batch": {
+    "id": "routinekeel.text_upper_sequence_batch",
+    "version": "1.0.0",
+    "capability": "text.upper_sequence_batch",
+    "capability_version": "1.0.0",
+    "provider_version": "1.0.0",
+    "locus": "local_runtime",
+    "tool": "routinekeel.text_upper_sequence_batch",
+    "distribution": "routinekeel-data-adapter",
+    "inputs": {
+      "items": {"type": "array", "required": true, "items": {"type": "string"}}
+    },
+    "outputs": {
+      "results": {"type": "array", "required": true, "items": {"type": "string"}},
+      "batch_receipt": {"type": "object", "required": true}
+    },
+    "permissions": [],
+    "side_effect": "none",
+    "network": false,
+    "platforms": ["win32", "linux", "darwin"],
+    "max_cost_micro_usd": 0
+  }
+}

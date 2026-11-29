@@ -125,7 +125,7 @@ def describe_qualification(ws, draft_id, selections):
     return _plan(ws, graph, draft_id, selections)[0]
 
 
-def execute_local(binding, node, inputs, parameters, *, workspace=None, checkpoint_dir=None):
+def execute_local(binding, node, inputs, parameters, *, workspace=None, checkpoint_dir=None, cancel_requested=None):
     from .session import checked_value
 
     for key, value in inputs.items():
@@ -166,6 +166,8 @@ def execute_local(binding, node, inputs, parameters, *, workspace=None, checkpoi
             context["assets"] = Assets(Workspace(workspace).runtime)
         if "checkpoint_dir" in keyword_only:
             context["checkpoint_dir"] = checkpoint_dir
+        if "cancel_requested" in keyword_only:
+            context["cancel_requested"] = cancel_requested
         outputs = handler(inputs, parameters, **context)
     if not isinstance(outputs, dict) or outputs.keys() != node["outputs"].keys():
         raise FlowError("CONTRACT_MISMATCH", "Adapter 交付埠與合約不同。")

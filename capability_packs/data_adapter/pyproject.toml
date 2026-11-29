@@ -12,6 +12,8 @@ license = "MIT"
 [project.entry-points."routinekeel.portable_adapters"]
 "routinekeel.csv_read" = "routinekeel_data_adapter.operations:read_csv"
 "routinekeel.decimal_reconcile" = "routinekeel_data_adapter.operations:reconcile"
+"routinekeel.text_upper_batch" = "routinekeel_data_adapter.batch:uppercase"
+"routinekeel.text_upper_sequence_batch" = "routinekeel_data_adapter.batch:uppercase_sequence"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/routinekeel_data_adapter"]

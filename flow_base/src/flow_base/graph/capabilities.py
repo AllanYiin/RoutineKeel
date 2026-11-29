@@ -43,12 +43,12 @@ def host_inventory_path(workspace):
     return _host_path(workspace, source.with_name(source.name + ".catalog.json")) if source else None
 
 
-def read_host_inventory(workspace):
+def read_host_inventory(workspace, *, refresh=True):
     path = host_inventory_path(workspace)
     if path is None:
         return None
     try:
-        if not os.environ.get("ROUTINEKEEL_HOST_CATALOG"):
+        if refresh and not os.environ.get("ROUTINEKEEL_HOST_CATALOG"):
             from ..adapters.host_inventory import refresh_configured_inventory
 
             configuration = _host_path(workspace, os.environ.get("ROUTINEKEEL_HOST_SOURCES"))
@@ -56,6 +56,8 @@ def read_host_inventory(workspace):
             if data.get("status") == "unavailable":
                 unavailable("宿主已設定的 MCP 來源目前無法使用。", observation_status="unavailable")
         else:
+            if not refresh and not path.is_file():
+                return None
             if path.stat().st_size > 2 * 1024**2:
                 unavailable("宿主能力目錄超過大小限制。")
             data = json.loads(path.read_bytes())
@@ -69,14 +71,14 @@ def read_host_inventory(workspace):
         unavailable("無法讀取有效的宿主能力目錄。")
 
 
-def host_catalog(workspace):
-    data = read_host_inventory(workspace)
+def host_catalog(workspace, *, refresh=True):
+    data = read_host_inventory(workspace, refresh=refresh)
     return data["tools"] if data else {}
 
 
-def capability_observation(workspace):
+def capability_observation(workspace, *, refresh=True):
     try:
-        data = read_host_inventory(workspace)
+        data = read_host_inventory(workspace, refresh=refresh)
         snapshot_id = digest([sys.platform, data["source_config_hash"], data["tools"]]) if (
             data and data.get("source_config_hash")
         ) else digest([sys.platform, data])
@@ -164,7 +166,7 @@ def plan_probe_catalog(workspace, task_id, destination):
 
 
 def live_tool(workspace, tool, version, offline=False, *, catalog=None):
-    record = (host_catalog(workspace) if catalog is None else catalog).get(tool)
+    record = (host_catalog(workspace, refresh=not offline) if catalog is None else catalog).get(tool)
     if (
         not isinstance(record, dict)
         or record.get("version") != version
@@ -354,7 +356,7 @@ def resolve_graph(payload, workspace, *, offline=False, admission=None, allow_wa
     graph, _ = validate_blueprint(payload)
     reviewed_tools = graph.provenance.get("design_review", {}).get("details", {}).get("tools", {})
     requirements = graph_requirements(graph)
-    observation = capability_observation(workspace) if requirements else None
+    observation = capability_observation(workspace, refresh=not offline) if requirements else None
     resolved, gaps, decisions = {}, [], []
     locked = None
     qualifications = {}

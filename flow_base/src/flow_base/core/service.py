@@ -146,8 +146,20 @@ class WorkflowService:
         params = dict(payload or {})
         if operation == "propose":
             return evolution.proposed(self, session_id, **params)
+        if operation == "prepare_efficiency":
+            from ..efficiency.repair import prepare
+
+            return prepare(self, session_id, **params)
+        if operation == "efficiency_waiver":
+            from ..efficiency.waivers import manage
+
+            return manage(self, session_id, **params)
         identity = params.pop("proposal_id", None)
         state = evolution.current(evolution.root(self.workspace.runtime, identity))
+        if state.get("efficiency_repair"):
+            from ..efficiency.repair import graph_origin
+
+            session_id = graph_origin(session_id)
         require(state["session_id"] == session_id, "提案與工作識別碼不符")
         if operation == "get":
             return state
@@ -614,13 +626,17 @@ class WorkflowService:
         return self.workspace.runtime.events(run_id, cursor=cursor, limit=limit)
 
     def inspect_efficiency(self, run_id=None, *, work_id=None, attempt_id=None, node_path=None):
+        from ..efficiency.waivers import annotate
+
         if ((run_id is None) == (work_id is None)
                 or (work_id is not None and (attempt_id is not None or node_path is not None))):
             raise FlowError("INVALID_CONFIGURATION", "請指定一項 Run 或設計工作。節點及 Attempt 屬於 Run。")
         if work_id is not None:
             from ..efficiency.work import inspect_work
 
-            return inspect_work(self.workspace.runtime, work_id)
+            result = inspect_work(self.workspace.runtime, work_id)
+            annotate(self.workspace.runtime, result["assessment"])
+            return result
 
         from ..efficiency.assessment import assess_run
         from ..efficiency.budget import inspect_run_limits
@@ -678,6 +694,7 @@ class WorkflowService:
         if node_path is not None:
             result["node_path"] = node_path
         result["assessment"] = assess_run(result)
+        annotate(self.workspace.runtime, result["assessment"])
         return result
 
     def pending_dispatches(self, *, cursor=None, limit=100):

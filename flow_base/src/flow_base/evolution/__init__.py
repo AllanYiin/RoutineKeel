@@ -25,11 +25,15 @@ def change(service, identity, expected_revision, action, params):
         else:
             require(state["revision"] == expected_revision, "提案版本已更新")
         updated = {**state, "last_request": request, "request_hash": stamp}
-        task = service.workspace.task(state["workflow_id"], read_only=True)
+        efficiency = state.get("efficiency_repair")
+        if efficiency:
+            require(action in {"compare", "activate", "reject", "rollback"}, "具名修正不得改寫已驗證的候選。")
+        task = (None if efficiency and state.get("base_wheel_hash") is None
+                else service.workspace.task(state["workflow_id"], read_only=True))
         from ..graph.session import GraphSession
 
         baseline = (
-            state["base_graph"] if state.get("design_work_id") else
+            state["base_graph"] if state.get("design_work_id") or efficiency else
             read_json(GraphSession(runtime, state["session_id"]).path)["plan"]["graph"]
         )
         if action == "reject":
@@ -43,6 +47,8 @@ def change(service, identity, expected_revision, action, params):
                     "exported",
                     "comparison_failed",
                     "compared",
+                    "repair_pending",
+                    "repair_qualifying",
                 }
                 and isinstance(params.get("user_text"), str)
                 and params["user_text"].strip(),
@@ -219,11 +225,12 @@ def change(service, identity, expected_revision, action, params):
         if action == "compare":
             require(
                 state["phase"] in {"exported", "comparison_failed", "compared"}
-                and task.manifest.sha256 == state["base_wheel_hash"],
+                and (task is None or task.manifest.sha256 == state["base_wheel_hash"]),
                 "正式版本或比較來源已變更",
             )
             return compare(service, folder, updated, baseline, params)
         if action == "activate":
+            require(task is not None, "初次工作流須沿原設計確認與安裝流程採用。")
             require(
                 isinstance(params.get("user_text"), str) and params["user_text"].strip(),
                 "請先在對話確認此項變更",

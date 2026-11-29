@@ -2,6 +2,7 @@ import io
 import json
 import zipfile
 from contextlib import closing
+from pathlib import Path
 
 from ..blueprints.installer import checked_candidate, draft_dir
 from ..blueprints.source import require
@@ -20,6 +21,8 @@ def activate(service, folder, state, params):
     )
     candidate = state["comparison"]["candidate"]
     task = service.workspace.task(state["workflow_id"], read_only=True)
+    if state.get("efficiency_repair") and task.manifest.sha256 == state["base_wheel_hash"]:
+        check_efficiency_comparison(service.workspace, state)
     if state["phase"] != "activating":
         require(task.manifest.sha256 == state["base_wheel_hash"], "正式版本已變更")
         state = append(folder, {**state, "user_decision": params["user_text"]}, "activating")
@@ -112,6 +115,8 @@ def check_promotion(workspace, plan, files):
         require(work.get("source_id") == state["candidate_key"] and work.get("confirmation_text")
                 and work["status"] in {"finalized", "finalizing"},
                 "工作流定稿確認與待採用的候選不符。")
+    if state.get("efficiency_repair"):
+        check_efficiency_comparison(workspace, state)
     with closing(workspace.runtime.connect()) as db:
         for evidence in state["evidence"]:
             row = db.execute(
@@ -123,3 +128,30 @@ def check_promotion(workspace, plan, files):
     reject_links(folder)
     record, *_ = checked_candidate(workspace, folder, candidate["install_hash"])
     require(record["archive_sha256"] == plan["archive_sha256"], "更新附件與已驗證成品不符")
+
+
+def check_efficiency_comparison(workspace, state):
+    from .comparison import case_content, unique
+
+    report = state["comparison"]
+    scope = report.get("efficiency_scope", {})
+    require((state.get("qualification") or {}).get("verdict") == "PASS"
+            and report.get("paired", {}).get("status") == "observed"
+            and scope.get("finding_ref") == state["efficiency_repair"]["finding_ref"]
+            and scope.get("holdout_file") and scope.get("candidate_cases_hash"),
+            "效率候選缺少相符的資格或比較收據。")
+    relative = Path(scope["holdout_file"])
+    require(not relative.is_absolute() and ".." not in relative.parts, "比較案例須保留在工作區。")
+    holdout = workspace.root / relative
+    candidate = report["candidate"]
+    cases = draft_dir(workspace, state["candidate_key"]) / "builds" / candidate["build_id"] / "cases.json"
+    reject_links(holdout)
+    reject_links(cases)
+    try:
+        require(holdout.stat().st_size <= 2 * 1024**2 and cases.stat().st_size <= 2 * 1024**2,
+                "效率比較案例超出已驗證範圍。")
+        hashes = (digest(case_content(workspace.root, unique(read_json(holdout)))),
+                  digest(case_content(workspace.root, read_json(cases))))
+    except (OSError, ValueError):
+        require(False, "效率比較案例已變更或無法取得。")
+    require(hashes == (report["holdout_hash"], scope["candidate_cases_hash"]), "效率比較案例已變更，請重新驗證。")
