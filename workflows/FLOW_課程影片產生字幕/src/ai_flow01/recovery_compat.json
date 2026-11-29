@@ -44,10 +44,18 @@
     {
       "version": "0.5.2-stage4b-checkpoint",
       "sha256": "7f91f23461a27fafba37e4eafed7451af4018a4ec596d120d037f84e471eb62c"
+    },
+    {
+      "version": "0.5.2-stage4c-pdf-ocr",
+      "sha256": "44707ab0832c2cc29b58c59afac9f199ec07533919d7b56d8bf59f450da4fd8a"
+    },
+    {
+      "version": "0.5.2-stage4c-pdf-ocr",
+      "sha256": "48fd344fd7cfcfce46c41bc8cfbc46ac22e8f50a18c68a56e3ce87104b9d44ea"
     }
   ],
   "resume": {
-    "worker_sha256_lf": "48fd344fd7cfcfce46c41bc8cfbc46ac22e8f50a18c68a56e3ce87104b9d44ea",
+    "worker_sha256_lf": "63d29cb3e668299c8c16322ad64701f7ad16f38bbe92f5a4e61614b72ed60035",
     "signature_worker": "c4889cd2601129783927035edc2e919d162c8db0861dc415909c12d7e73e6490",
     "accepted_workers": [
       "c4889cd2601129783927035edc2e919d162c8db0861dc415909c12d7e73e6490",

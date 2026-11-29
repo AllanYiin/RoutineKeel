@@ -6,6 +6,8 @@ import os
 import tempfile
 import time
 import wave
+from contextlib import ExitStack, closing
+from itertools import chain
 from pathlib import Path
 
 MODEL_RATE = 44_100
@@ -55,40 +57,74 @@ def standard_denoise(mix):
     return torch.istft(spectrum * gain, 1024, hop_length=256, window=window, length=mix.shape[-1])
 
 
-def pcm_blocks(source, rate, layout, max_seconds):
-    """Yield planar PCM16 on the original timeline, including gaps in packet PTS."""
-    import av
-    import numpy as np
+class _PcmTimeline:
+    def __init__(self, rate, layout, max_seconds, origin):
+        import av
+        import numpy as np
 
-    written = 0
-    channels = 1 if layout == "mono" else 2
+        self.rate = rate
+        self.origin = origin
+        self.limit = max_seconds * rate
+        self.channels = 1 if layout == "mono" else 2
+        self.written = 0
+        self._zeros = np.zeros
+        self._dtype = np.int16
+        self.resampler = av.AudioResampler(format="s16p", layout=layout, rate=rate)
+
+    def blocks(self, decoded):
+        for frame in self.resampler.resample(decoded):
+            pos = (self.written if frame.pts is None else
+                   max(0, round((float(frame.pts * frame.time_base) - self.origin) * self.rate)))
+            if pos + frame.samples > self.limit:
+                raise ValueError("AUDIO_LIMIT: maximum audio duration exceeded")
+            while self.written < pos:
+                count = min(self.rate, pos - self.written)
+                yield self._zeros((self.channels, count), dtype=self._dtype)
+                self.written += count
+            skip = min(frame.samples, self.written - pos)
+            if skip < frame.samples:
+                yield frame.to_ndarray()[:, skip:]
+                self.written += frame.samples - skip
+
+
+def _decoded_tracks(source, formats, max_seconds):
+    import av
+
     with av.open(str(source)) as container:
         if not container.streams.audio:
             raise ValueError("NO_AUDIO_STREAM: input contains no audio")
         stream = container.streams.audio[0]
         origin = (container.start_time or 0) / 1_000_000
         total = container.duration / 1_000_000 if container.duration else None
-        resampler = av.AudioResampler(format="s16p", layout=layout, rate=rate)
+        tracks = [_PcmTimeline(rate, layout, max_seconds, origin) for rate, layout in formats]
+        for frame in chain(container.decode(stream), (None,)):
+            # Drain both tracks while the original decoded frame is still available.
+            yield tuple(track.blocks(frame) for track in tracks), total
+        if any(not track.written for track in tracks):
+            raise ValueError("EMPTY_AUDIO: no decoded samples")
 
-        def frames():
-            for frame in container.decode(stream):
-                yield from resampler.resample(frame)
-            yield from resampler.resample(None)
 
-        for frame in frames():
-            pos = written if frame.pts is None else max(0, round((float(frame.pts * frame.time_base) - origin) * rate))
-            if pos + frame.samples > max_seconds * rate:
-                raise ValueError("AUDIO_LIMIT: maximum audio duration exceeded")
-            while written < pos:
-                count = min(rate, pos - written)
-                yield np.zeros((channels, count), dtype=np.int16), total
-                written += count
-            skip = min(frame.samples, written - pos)
-            if skip < frame.samples:
-                yield frame.to_ndarray()[:, skip:], total
-                written += frame.samples - skip
-    if not written:
-        raise ValueError("EMPTY_AUDIO: no decoded samples")
+def pcm_blocks(source, rate, layout, max_seconds):
+    """Yield planar PCM16 on the original timeline, including gaps in packet PTS."""
+    for (blocks,), total in _decoded_tracks(source, ((rate, layout),), max_seconds):
+        for pcm in blocks:
+            yield pcm, total
+
+
+def _reference_and_stereo(source, reference, max_seconds):
+    formats = ((ASR_RATE, "mono"), (MODEL_RATE, "stereo"))
+    with closing(_decoded_tracks(source, formats, max_seconds)) as tracks:
+        for (mono, stereo), total in tracks:
+            for pcm in mono:
+                reference.writeframesraw(pcm.tobytes())
+            for pcm in stereo:
+                yield pcm, total
+
+
+def audio_decoder():
+    import av
+
+    return {"pyav": av.__version__, "libraries": {name: list(version) for name, version in av.library_versions.items()}}
 
 
 def denoise(mix):
@@ -161,7 +197,7 @@ def verify_separator(req):
             "versions": {name: importlib.metadata.version(name)
                          for name in (("numpy", "scipy", "noisereduce", "torch", "torchaudio")
                                       if mode == "reference" else ("numpy", "torch", "torchaudio"))},
-            "preprocessing": spec}
+            "audio_decoder": audio_decoder(), "preprocessing": spec}
 
 
 def separate_window(pcm, model, mode="standard", *, observations=None):
@@ -265,20 +301,35 @@ def prepare_audio(req):
     dest = Path(req["output"])
     mode = req.get("audio_preprocessing", "standard")
     spec = preprocessing_spec(mode)
-    with wave.open(req["original"], "rb") as original:
-        frames = original.getnframes()
-        if original.getframerate() != ASR_RATE:
-            raise ValueError("AUDIO_TIMELINE: reference sample rate mismatch")
+    reference_path = Path(req["reference_output"]) if req.get("reference_output") else None
+    if reference_path and req.get("audio_decoder") != audio_decoder():
+        raise ValueError("AUDIO_DECODER_CHANGED: verify the two audio profiles before sharing decode")
+    frames = None
+    if reference_path is None:
+        with wave.open(req["original"], "rb") as original:
+            frames = original.getnframes()
+            if original.getframerate() != ASR_RATE:
+                raise ValueError("AUDIO_TIMELINE: reference sample rate mismatch")
     model = load_separator(req["weights"])
     observations = ({"windows": 0, "gradients_enabled": False, "training_mode": False,
                      "inference_ms": 0.0, "padding_units": 0, "unpadded_units": 0}
                     if req.get("collect_performance") is True else None)
-    source = pcm_blocks(req["input"], MODEL_RATE, "stereo", req["max_audio_seconds"])
     resampler = av.AudioResampler(format="fltp", layout="mono", rate=ASR_RATE)
     completed = 0
     previous = 0.0
     # Bound working memory independently of the length of the lecture.
-    with tempfile.TemporaryFile(dir=dest.parent) as samples:
+    with ExitStack() as stack:
+        reference = None
+        if reference_path:
+            reference_part = reference_path.with_name(reference_path.name + ".part")
+            stack.callback(reference_part.unlink, missing_ok=True)
+            reference = stack.enter_context(wave.open(str(reference_part), "wb"))
+            reference.setparams((1, 2, ASR_RATE, 0, "NONE", "not compressed"))
+            source = _reference_and_stereo(req["input"], reference, req["max_audio_seconds"])
+        else:
+            source = pcm_blocks(req["input"], MODEL_RATE, "stereo", req["max_audio_seconds"])
+        stack.enter_context(closing(source))
+        samples = stack.enter_context(tempfile.TemporaryFile(dir=dest.parent))
         blocks = (vocal_blocks(source, model, mode, observations=observations)
                   if observations is not None else vocal_blocks(source, model, mode))
         for block in blocks:
@@ -290,13 +341,17 @@ def prepare_audio(req):
                     enhanced, previous = preemphasize(enhanced, previous)
                 samples.write(enhanced.astype("<f4", copy=False).tobytes())
             completed += len(block)
-            print(json.dumps({"event": "progress", "completed": min(completed / MODEL_RATE, frames / ASR_RATE),
-                              "total": frames / ASR_RATE, "unit": "秒音訊", "label": "去噪與 Demucs 人聲分離"}), flush=True)
+            if frames is not None:
+                print(json.dumps({"event": "progress", "completed": min(completed / MODEL_RATE, frames / ASR_RATE),
+                                  "total": frames / ASR_RATE, "unit": "秒音訊", "label": "去噪與 Demucs 人聲分離"}), flush=True)
         for converted in resampler.resample(None):
             enhanced = converted.to_ndarray()
             if mode == "reference":
                 enhanced, previous = preemphasize(enhanced, previous)
             samples.write(enhanced.astype("<f4", copy=False).tobytes())
+        if reference is not None:
+            frames = reference.getnframes()
+            reference.close()
         actual = samples.tell() // 4
         if abs(actual - frames) > 16:
             raise ValueError(f"AUDIO_TIMELINE: Demucs produced {actual} samples, expected {frames}")
@@ -304,6 +359,8 @@ def prepare_audio(req):
         temp = dest.with_suffix(".part")
         try:
             levels = normalized_wave(samples, temp, frames)
+            if reference_path:
+                os.replace(reference_part, reference_path)
             os.replace(temp, dest)
         finally:
             temp.unlink(missing_ok=True)
@@ -312,6 +369,9 @@ def prepare_audio(req):
             "execution_device": {"selected": "cpu", "observed": "cpu", "executed": 1, "cached": 0,
                                  "backend": "torchaudio"},
             "sample_rate": ASR_RATE, "frames": frames, "normalization": levels}
+    response["media_work"] = {"source_decodes": 1, "scratch_audio_bytes": max(actual, frames) * 4,
+                              "separator_input_samples": completed,
+                              "reference_samples": frames, "analysis_samples": frames}
     if observations is not None and observations["windows"]:
         response["execution_profiling"] = {"inference": {
             "inference_only": True, "gradients_enabled": observations["gradients_enabled"],

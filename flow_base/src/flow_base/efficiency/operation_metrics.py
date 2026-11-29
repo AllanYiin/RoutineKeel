@@ -27,6 +27,9 @@ _COUNTS = {
     "document_search": ("candidates_found", "candidates_returned", "duplicates_removed",
                         "searches_reused", "searches_executed", "sources_found", "sources_returned",
                         "minimum_sources"),
+    "media_decode": ("source_decodes", "reference_samples", "analysis_samples", "separator_input_samples",
+                      "scratch_audio_bytes"),
+    "media_selection": ("sample_rate", "source_samples", "selected_samples", "skipped_silence_samples", "regions"),
 }
 _TIMES = {
     "progress": ("progress_ms", "worker_ms"),

@@ -1,11 +1,122 @@
 import io
 import wave
+from fractions import Fraction
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
 from ai_flow01 import audio_preparation as prep
 from ai_flow01 import worker
 from ai_flow01.contracts import Options
+
+
+def _stereo_source(path, rate, *, gapped=False):
+    import av
+
+    rng = np.random.default_rng(4)
+    block = rng.integers(-11000, 11000, (2, 4096), dtype=np.int16)
+    with av.open(str(path), mode="w") as container:
+        stream = container.add_stream("pcm_s16le", rate=rate)
+        stream.layout = "stereo"
+        for index, offset in enumerate((0, rate // 3 if gapped else 4096)):
+            frame = av.AudioFrame.from_ndarray(np.roll(block, 47 * index, axis=1), format="s16p", layout="stereo")
+            frame.sample_rate = rate
+            frame.time_base = Fraction(1, rate)
+            frame.pts = offset
+            for packet in stream.encode(frame):
+                container.mux(packet)
+        for packet in stream.encode():
+            container.mux(packet)
+
+
+@pytest.mark.parametrize(("rate", "gapped"), [(16000, False), (44100, False), (48000, True)])
+def test_shared_source_decode_matches_both_independent_sample_tracks(tmp_path, monkeypatch, rate, gapped):
+    import av
+
+    path = tmp_path / "tracks.mka"
+    _stereo_source(path, rate, gapped=gapped)
+    mono = np.concatenate([pcm for pcm, _ in prep.pcm_blocks(path, 16000, "mono", 10)], axis=1)
+    stereo = np.concatenate([pcm for pcm, _ in prep.pcm_blocks(path, 44100, "stereo", 10)], axis=1)
+    native_open = av.open
+    opens = []
+
+    def observe(filename, *args, **kwargs):
+        opens.append(filename)
+        return native_open(filename, *args, **kwargs)
+
+    monkeypatch.setattr(av, "open", observe)
+    raw = tmp_path / "reference.wav"
+    with wave.open(str(raw), "wb") as out:
+        out.setparams((1, 2, 16000, 0, "NONE", "not compressed"))
+        prepared = np.concatenate([pcm for pcm, _ in prep._reference_and_stereo(path, out, 10)], axis=1)
+    assert len(opens) == 1
+    assert np.array_equal(prepared, stereo)
+    assert np.array_equal(worker.read_pcm(raw), mono[0])
+    assert not np.array_equal(prepared[0], prepared[1])
+    if gapped:
+        assert np.count_nonzero(mono[0][2000:4000]) == 0
+
+
+def test_shared_prepare_preserves_existing_outputs_on_failure_and_retries_once(tmp_path, monkeypatch):
+    source = tmp_path / "tracks.mka"
+    _stereo_source(source, 48000, gapped=True)
+    baseline_ref, baseline_vocal = tmp_path / "baseline-original.wav", tmp_path / "baseline-vocals.wav"
+    original, vocals = tmp_path / "original.wav", tmp_path / "vocals.wav"
+    req = {"input": str(source), "max_audio_seconds": 10, "weights": "fixture"}
+    monkeypatch.setattr(prep, "load_separator", lambda _weights: None)
+    monkeypatch.setattr(prep, "separate_window", lambda pcm, _model, _mode: pcm[0].astype(np.float32) * np.float32(1 / 32768))
+    worker.extract({**req, "output": str(baseline_ref)})
+    baseline = prep.prepare_audio({**req, "original": str(baseline_ref), "output": str(baseline_vocal)})
+    original.write_bytes(baseline_ref.read_bytes())
+    vocals.write_bytes(baseline_vocal.read_bytes())
+    fused = {**req, "reference_output": str(original), "output": str(vocals), "audio_decoder": prep.audio_decoder()}
+
+    def fail_normalization(*args):
+        raise OSError("injected normalization failure")
+
+    with monkeypatch.context() as fault:
+        fault.setattr(prep, "normalized_wave", fail_normalization)
+        with pytest.raises(OSError, match="injected"):
+            prep.prepare_audio(fused)
+    assert original.read_bytes() == baseline_ref.read_bytes()
+    assert vocals.read_bytes() == baseline_vocal.read_bytes()
+    assert not list(tmp_path.glob("*.part"))
+
+    candidate = prep.prepare_audio(fused)
+    assert original.read_bytes() == baseline_ref.read_bytes()
+    assert vocals.read_bytes() == baseline_vocal.read_bytes()
+    assert candidate["normalization"] == baseline["normalization"]
+    assert candidate["media_work"] == baseline["media_work"] and candidate["media_work"]["source_decodes"] == 1
+
+
+@pytest.mark.parametrize("shared", [True, False])
+def test_subtitle_extract_uses_shared_worker_only_with_matching_decoders(tmp_path, monkeypatch, shared):
+    from ai_flow01 import subtitles
+
+    source = tmp_path / "tracks.mka"
+    _stereo_source(source, 48000, gapped=True)
+    monkeypatch.setattr(prep, "load_separator", lambda _weights: None)
+    monkeypatch.setattr(prep, "separate_window", lambda pcm, _model, _mode: pcm[0].astype(np.float32) * np.float32(1 / 32768))
+    monkeypatch.setattr(subtitles, "resource_path", lambda *_args: tmp_path)
+    recorded, calls = [], []
+    monkeypatch.setattr(subtitles, "record_operation", lambda _runtime, kind, metrics: recorded.append((kind, metrics)))
+
+    def run(_profile, request, **_unused):
+        calls.append(request["action"])
+        return (worker.extract if request["action"] == "extract" else prep.prepare_audio)(request)
+
+    decoder = prep.audio_decoder()
+    prepared = {"audio_decoder": decoder,
+                "separator": {"audio_decoder": decoder if shared else {**decoder, "pyav": "older"}}}
+    ctx = SimpleNamespace(runtime=SimpleNamespace(worker=run), source=source, logdir=tmp_path, prepared=prepared,
+                          workflow=SimpleNamespace(profile="asr-cpu", options=Options()))
+    artifact = subtitles.extract(ctx, None, {}, tmp_path / "result.json")
+    reference, analysis, _ = subtitles.extracted_tracks(artifact)
+    assert len(worker.read_pcm(reference)) == len(worker.read_pcm(analysis))
+    assert calls == (["prepare_audio"] if shared else ["extract", "prepare_audio"])
+    (kind, work), = recorded
+    assert kind == "media_decode" and work["source_decodes"] == len(calls)
+    assert work["reference_samples"] == work["analysis_samples"] == len(worker.read_pcm(reference))
 
 
 def test_separator_profiles_actual_inference_mode_and_padding(monkeypatch):
@@ -67,13 +178,15 @@ def test_defaults_reach_silero_and_extracted_region_audio(tmp_path, monkeypatch)
         wav.writeframes(signal.tobytes())
     target = tmp_path / "regions.json"
     opts = Options().model_dump()
-    worker.vad({"input": str(source), "output": str(target), **opts})
+    measured = worker.vad({"input": str(source), "output": str(target), **opts})
     assert (calls[0].threshold, calls[0].min_speech_duration_ms, calls[0].min_silence_duration_ms) == (.3,250,2200)
     import json
     plan = json.loads(target.read_text(encoding="utf-8"))
     assert plan["parameters"]["skip_silence_seconds"] == 3
     assert [r["start"] for r in plan["skipped_silence"]] == [0,5]
     assert np.array_equal(worker.read_pcm(tmp_path / plan["regions"][0]["audio_file"]), signal[64000:80000])
+    assert measured["media_selection"] == {"sample_rate": 16000, "source_samples": 144000,
+                                          "regions": 1, "selected_samples": 16000, "skipped_silence_samples": 128000}
 
 
 @pytest.mark.parametrize("length", [1, 37, 40, 41, 75, 76, 77, 150])

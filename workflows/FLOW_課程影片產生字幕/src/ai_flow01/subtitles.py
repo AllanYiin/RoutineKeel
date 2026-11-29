@@ -4,6 +4,7 @@ from __future__ import annotations
 import re
 
 from flow_base.runtime import FlowError, atomic_json, read_json, sha256
+from flow_base.efficiency.operation_metrics import record_operation
 from flow_base.efficiency.resource_signals import cuda_host_evidence
 
 from .contracts import Segment
@@ -24,19 +25,36 @@ def validate_segments(rows, duration=None):
     return segments
 
 
+def shared_audio_decoder(prepared):
+    decoder = prepared.get("audio_decoder")
+    if decoder and decoder == (prepared.get("separator") or {}).get("audio_decoder"):
+        return decoder
+    return None
+
+
 def extract(ctx, step, dependencies, target):
     original = target.parent / 'original.wav'
     vocals = target.parent / 'vocals.wav'
     options = ctx.workflow.options
     request = {'input': str(ctx.source), 'max_audio_seconds': options.max_audio_seconds,
                'audio_preprocessing': options.audio_preprocessing}
-    ctx.runtime.worker(ctx.workflow.profile, {**request, 'action': 'extract', 'output': str(original)},
-                       timeout=options.worker_timeout_seconds, log=ctx.logdir / 'extract.log')
+    decoder = shared_audio_decoder(ctx.prepared)
+    extraction = {}
+    if decoder is None:
+        extraction = ctx.runtime.worker(ctx.workflow.profile, {**request, 'action': 'extract', 'output': str(original)},
+                                        timeout=options.worker_timeout_seconds, log=ctx.logdir / 'extract.log')
     model = catalogue()[SEPARATOR]
     weights = resource_path(ctx.runtime, model) / model.files[0].path
     preprocessing = ctx.runtime.worker(SEPARATOR_PROFILE, {**request, 'action': 'prepare_audio',
-        'weights': str(weights), 'original': str(original), 'output': str(vocals)},
+        'weights': str(weights), 'original': str(original), 'output': str(vocals),
+        **({'reference_output': str(original), 'audio_decoder': decoder} if decoder else {})},
         timeout=options.worker_timeout_seconds, log=ctx.logdir / 'demucs.log')
+    media_work = preprocessing.pop('media_work', None)
+    if media_work and (decoder or (extraction or {}).get('media_work')):
+        record_operation(ctx.runtime, 'media_decode', {
+            **media_work, 'source_decodes': media_work['source_decodes']
+            + (extraction['media_work']['source_decodes'] if decoder is None else 0),
+        })
     preprocessing['model_sha256'] = model.files[0].sha256
     atomic_json(target, {'schema_version': 2, 'source_audio_sha256': sha256(original),
                          'analysis_audio_sha256': sha256(vocals), 'preprocessing': preprocessing})
@@ -60,7 +78,10 @@ def vad(ctx, step, dependencies, target):
     options = ctx.workflow.options.model_dump()
     req = {'action': 'vad', 'input': str(analysis), 'output': str(target),
            **{k: v for k, v in options.items() if k.startswith('vad_')}}
-    ctx.runtime.worker(ctx.workflow.profile, req, timeout=ctx.workflow.options.worker_timeout_seconds, log=ctx.logdir/'vad.log')
+    observed = ctx.runtime.worker(ctx.workflow.profile, req, timeout=ctx.workflow.options.worker_timeout_seconds,
+                                  log=ctx.logdir/'vad.log')
+    if work := (observed or {}).get('media_selection'):
+        record_operation(ctx.runtime, 'media_selection', work)
     data = read_json(target)
     data['source_audio'] = original.relative_to(ctx.runtime.home).as_posix()
     data['source_sha256'] = data['source_audio_sha256'] = sha256(original)

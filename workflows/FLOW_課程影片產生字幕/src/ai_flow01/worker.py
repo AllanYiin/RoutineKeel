@@ -76,7 +76,8 @@ def extract(req):
         temp.replace(dest)
     finally:
         temp.unlink(missing_ok=True)
-    return {"audio": str(dest), "duration": written / 16000, "sample_rate": 16000}
+    return {"audio": str(dest), "duration": written / 16000, "sample_rate": 16000,
+            "media_work": {"source_decodes": 1}}
 
 
 def probe(req):
@@ -145,6 +146,7 @@ def verify(req):
             "engine": "faster-whisper", "model": req.get('model'), "model_revision": req.get('model_revision'),
             "compute_type": 'float16' if device == 'cuda' else 'int8',
             "versions": {name: importlib.metadata.version(name) for name in ["faster-whisper", "ctranslate2", "av", "onnxruntime"]},
+            "audio_decoder": audio_preparation.audio_decoder(),
             "execution_device": {"observed": device, "executed": 1, "cached": 0},
             "execution_profiling": _asr_profiling(req, model)}
 
@@ -252,7 +254,10 @@ def vad(req):
                   'parameters': {'threshold': threshold, 'min_speech_duration_ms': minimum,
                                  'min_silence_duration_ms': split_ms, 'skip_silence_seconds': skip,
                                  'speech_pad_ms': pad_ms, 'max_speech_duration_s': maximum}})
-    return {'regions': len(entries), 'duration': len(pcm) / 16000}
+    return {'regions': len(entries), 'duration': len(pcm) / 16000,
+            'media_selection': {'sample_rate': 16000, 'source_samples': len(pcm), 'regions': len(entries),
+                                'selected_samples': sum(r['end_sample'] - r['start_sample'] for r in entries),
+                                'skipped_silence_samples': sum(r['end_sample'] - r['start_sample'] for r in skipped)}}
 
 
 def _region_audio(manifest_path, region, archive):

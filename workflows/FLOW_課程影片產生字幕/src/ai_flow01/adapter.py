@@ -24,7 +24,7 @@ from flow_base import __version__
 from .audio_preparation import preprocessing_spec
 from .contracts import Workflow, subtitle_workflow
 from .resources import SEPARATOR, SEPARATOR_PROFILE, catalogue
-from .subtitles import HANDLERS
+from .subtitles import HANDLERS, shared_audio_decoder
 
 
 def resolve_environment(workflow, environment):
@@ -209,7 +209,8 @@ def step_settings(workflow, handler, prepared):
     if handler == "media.extract":
         return {"max_audio_seconds": o["max_audio_seconds"], "profile": workflow.profile,
                 "separator": catalogue()[SEPARATOR].model_dump(), "preprocessing": preprocessing_spec(workflow.options.audio_preprocessing),
-                "separator_backend": prepared.get("separator", {})}
+                "separator_backend": prepared.get("separator", {}),
+                **({"shared_audio_decoder": decoder} if (decoder := shared_audio_decoder(prepared)) else {})}
     if handler == 'speech.vad':
         return {k: v for k, v in o.items() if k.startswith('vad_')}
     if handler == "speech.transcribe":

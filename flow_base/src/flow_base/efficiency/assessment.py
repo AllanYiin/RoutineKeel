@@ -5,6 +5,7 @@ from .cache_activity import cache_findings
 from .dispatch_assessment import dispatch_findings
 from .inference_assessment import inference_findings
 from .io_activity import io_findings
+from .media_activity import media_findings
 from .model_context import context_findings
 from .model_work import model_work_findings
 from .retrieval_activity import retrieval_findings
@@ -89,7 +90,7 @@ def assess_run(report):
     return assessment_result(subject, digest(report), [
         *findings[:-1], *dispatch_findings(report), *inference_findings(report), *cache_findings(report),
         *io_findings(report), *retry_findings(report), *context_findings(report), *model_work_findings(report),
-        *retrieval_findings(report),
+        *retrieval_findings(report), *media_findings(report),
         queue_finding(report.get("queue_observation", {})), findings[-1],
     ])
 
