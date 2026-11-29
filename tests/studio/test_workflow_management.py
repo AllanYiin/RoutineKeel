@@ -1,3 +1,5 @@
+import hashlib
+import io
 import json
 import os
 import sqlite3
@@ -406,6 +408,82 @@ class WorkflowManagementTest(unittest.TestCase):
             ],
             "1.0.1",
         )
+
+    def test_two_step_rollback_resumes_and_preserves_settings_and_output(self):
+        app = self.workspace()
+        root = app.workspace.root
+        folder = root / "workflows" / "example"
+        folder.mkdir()
+        identity = "rollback_test"
+
+        def package(version):
+            wheel = io.BytesIO()
+            with ZipFile(wheel, "w") as archive:
+                archive.writestr(f"{identity}/adapter.py", f"VERSION = {version!r}\n")
+            contents = wheel.getvalue()
+            name = f"{identity}-{version}-py3-none-any.whl"
+            manifest = {
+                "id": identity,
+                "version": version,
+                "package": name,
+                "title": "Rollback test",
+                "sha256": hashlib.sha256(contents).hexdigest(),
+                "description": "test",
+                "keywords": ["test"],
+            }
+            return {
+                "flow.json": json.dumps(manifest).encode(),
+                name: contents,
+                "README.md": version.encode(),
+            }
+
+        for filename, data in package("1.0.0").items():
+            (folder / filename).write_bytes(data)
+        (folder / "settings.json").write_text('{"keep": true}')
+        (folder / "outputs").mkdir()
+        (folder / "outputs" / "keep.txt").write_text("output")
+        for version in ("1.0.1", "1.0.2"):
+            update = root / f"update-{version}.zip"
+            with ZipFile(update, "w") as archive:
+                for filename, data in package(version).items():
+                    archive.writestr(f"example/{filename}", data)
+            preview = app.preview_workflow_update(update, task=identity)
+            self.assertEqual(
+                app.update_workflow(update, plan_hash=preview["plan_hash"], task=identity)[
+                    "status"
+                ],
+                "updated",
+            )
+        target = {"workflow_id": identity, "target_version": "1.0.0"}
+        plan = app.workflow_design("preview_rollback", payload=target)
+        self.assertEqual([step["to_version"] for step in plan["updates"]], ["1.0.1", "1.0.0"])
+        command = {**target, "scope_hash": plan["scope_hash"], "user_text": plan["confirmation"]}
+        with self.assertRaises(FlowError):
+            app.workflow_design("rollback", payload={**command, "user_text": "確認"})
+        from flow_base.blueprints import workflow_rollback
+
+        restore = workflow_rollback._restore
+
+        def interrupt_on_second(workspace, update_id):
+            if update_id == plan["updates"][1]["update_id"]:
+                raise OSError("test rollback interruption")
+            return restore(workspace, update_id)
+
+        with patch.object(workflow_rollback, "_restore", side_effect=interrupt_on_second):
+            with self.assertRaisesRegex(OSError, "rollback interruption"):
+                app.workflow_design("rollback", payload=command)
+        self.assertEqual(json.loads((folder / "flow.json").read_text())["version"], "1.0.1")
+        self.assertEqual(
+            app.workflow_design("preview_rollback", payload=target)["scope_hash"],
+            plan["scope_hash"],
+        )
+        receipt = app.workflow_design("rollback", payload=command)
+        self.assertEqual(receipt["version"], "1.0.0")
+        self.assertEqual(
+            app.workflow_design("versions", payload={"workflow_id": identity})["installed"], "1.0.0"
+        )
+        self.assertTrue(json.loads((folder / "settings.json").read_text())["keep"])
+        self.assertEqual((folder / "outputs" / "keep.txt").read_text(), "output")
 
 
 if __name__ == "__main__":

@@ -35,6 +35,8 @@
 
 `versions` 依 `workflow_id` 列出目前正式版本與已驗證候選。`start_update` 以該工作流目前正式版建立修訂工作，並固定原版來源指紋。新版須遞增版本號與藍圖修訂序號。定稿和隔離驗證通過後，由同一工作的 `resolve` 依 `finalization.update` 提交回歸、變更與未見案例，比較成功後再取得 `activate_update` 核准。舊式非 Graph 發行 ZIP 沿 `update-workflow` 套用。
 
+以 `preview_rollback` 指定已安裝的 `workflow_id`，可加 `target_version` 選擇更新收據可連續回復的舊版，省略則回到最近一次更新前。展示現版、目標版、經過的收據和受影響套件檔案，收到「回退 `<工作流識別碼>@<目標版本>`」後，以相同選擇及 `scope_hash` 呼叫 `rollback`。核對工作流的套件與備份指紋後才還原，保留設定、執行成果、狀態、日誌及套件快取。若中斷，沿同一預覽和確認範圍接續。從原設計工作回退單次採用仍可用 `rollback_update`。
+
 ### 可攜 ZIP 在接收端重新綁定
 
 新版 ZIP 只封裝藍圖、相容的已核准技能及內容指紋。`import_share` 可指定 `intent=build` 或 `intent=install`，傳回 `needs_binding_confirmation`。用 `preview_import_bindings` 展示接收端現有綁定、缺口、待選工具、安裝目標及驗收選項，轉交使用者實際回覆「確認接收端工具綁定」，並以 `confirm_import_bindings` 保存該版的 `scope_hash` 與選項回覆。環境變更時重新預覽。確認後才資格驗證、隔離試做及安裝。目標已有同名正式版時，更高版可沿目前正式版接續比較和採用。舊式分享 ZIP 仍可匯入，接收端同樣要確認當地綁定。

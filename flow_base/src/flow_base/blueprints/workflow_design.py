@@ -54,6 +54,12 @@ def _host_contract(workspace):
             "resolve": "work_id, finalization_revision, action, and required scoped evidence. Use refresh_environment after repairing a tool or adapter prerequisite.",
             "preview_install": "work_id for the finalized release and its installation scope",
             "install": "work_id, expected_revision, request_id, preview scope_hash, and actual installation approval",
+            "rollback_update": "work_id, expected_revision, request_id, active update scope_hash, and actual rollback approval",
+            "preview_rollback": "installed workflow_id and optional target_version reachable through update receipts",
+            "rollback": "same workflow_id and target_version, scope_hash and exact rollback confirmation",
+            "preview_share": "work_id and destination ZIP inside the selected workspace",
+            "export_share": "work_id, work revision, preview scope_hash, approved_skills, and actual user_text",
+            "import_share": "archive inside the receiving workspace, intent, and request_id",
             "preview_import_bindings": "show the receiving workspace's bindings, gaps and questions for the imported work",
             "confirm_import_bindings": "expected_revision, request_id, preview scope_hash, actual user_text and local answers",
             "preview_purge": "workflow_id or design work_id and optional extra_files for the deletion scope",
@@ -258,6 +264,14 @@ def _view(service, store, state, completion=None, *, observing=False):
     }
     if state.get("rollback"):
         evidence.update(status="rolled_back", rollback=state["rollback"])
+    elif evidence.get("installation", {}).get("status") == "updated":
+        from ..package_updates import rolled_back_receipt
+
+        if rolled_back_receipt(service.workspace, evidence["installation"]["update_id"]):
+            evidence["installation"] = {**evidence["installation"], "status": "rolled_back"}
+            evidence["status"] = "rolled_back"
+            if "update" in evidence:
+                evidence["update"] = {**evidence["update"], "phase": "rolled_back", "action": None}
     elif state["status"] == "finalized" and (install_blocked or (
         state.get("installation_approval") and completion["status"] in {"verified", "installing"}
     )):
@@ -593,6 +607,11 @@ def workflow_design(service, operation, work_id=None, payload=None):
     if (runtime.home / "workflow_purge_pending.json").is_file():
         require(operation in {"history", "questions", "review_section", "preview_share", "preview_install",
                               "preview_import_bindings"}, "請先接續尚未完成的工作流清除。")
+    if operation in {"preview_rollback", "rollback"}:
+        from .workflow_rollback import manage_rollback
+
+        require(work_id is None, "請以正式工作流識別碼預覽及確認回退。")
+        return manage_rollback(service.workspace, operation, body)
     request_id = body.pop("request_id", None)
     expected = body.pop("expected_revision", None)
     observing = operation in {"status", "questions", "history", "review_section", "preview_share", "preview_install",

@@ -46,8 +46,14 @@ def update_root(workspace):
 
 
 def ensure_no_pending(workspace):
+    _ensure_no_rollback_chain(workspace)
     if (update_root(workspace) / 'pending.json').exists():
         raise FlowError('WORKFLOW_UPDATE_PENDING', '流程更新尚未結束；請由底座復原後重試')
+
+
+def _ensure_no_rollback_chain(workspace):
+    if safe_path(workspace, update_root(workspace) / 'rollback-chain.json').exists():
+        raise FlowError('WORKFLOW_UPDATE_PENDING', '版本回退尚未結束；請接續原工作流回退。')
 
 
 @contextmanager
@@ -268,6 +274,16 @@ def _receipt(workspace, update_id):
         raise FlowError('WORKFLOW_UPDATE_INVALID', '更新紀錄或備份損壞；保留現況，不能猜測回復') from exc
 
 
+def rolled_back_receipt(workspace, update_id):
+    if not isinstance(update_id, str) or not UPDATE_ID.fullmatch(update_id):
+        return False
+    path = safe_path(workspace, update_root(workspace) / update_id / 'record.json')
+    if not path.is_file():
+        return False
+    record = read_json(path)
+    return record.get('update_id') == update_id and record.get('status') == 'rolled_back'
+
+
 def _restore(workspace, update_id):
     folder, record = _receipt(workspace, update_id)
     target = safe_path(workspace, workspace.workflows_root / record['folder'])
@@ -318,6 +334,7 @@ def _recover(workspace):
 
 def recover_update(workspace):
     with package_lock(workspace):
+        _ensure_no_rollback_chain(workspace)
         _idle(workspace)
         return _recover(workspace)
 
@@ -331,6 +348,7 @@ def rollback_update(workspace, update_id):
 
 def apply_update(workspace, path, plan_hash, task_id=None):
     with package_lock(workspace):
+        _ensure_no_rollback_chain(workspace)
         _idle(workspace)
         # Retrying an interrupted update first restores the recorded old version.
         _recover(workspace)
