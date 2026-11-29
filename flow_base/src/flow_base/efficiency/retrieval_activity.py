@@ -9,15 +9,30 @@ def retrieval_findings(report):
     observed = activity.get("coverage") == "observed"
     searches = [row for row in measurements if row["kind"] == "document_search"]
     indexes = [row for row in measurements if row["kind"] == "document_index"]
+    ocr = [row for row in measurements if row["kind"] == "document_ocr"]
     return [
         finding("DATA-01", "document_retrieval", observed,
                 [(row, _evidence_budget(row["metrics"])) for row in searches]),
         finding("DATA-02", "document_retrieval", observed, _query_repetition(searches)),
         finding("DATA-03", "document_retrieval", observed, [(row, _freshness(row["metrics"])) for row in indexes]),
+        finding("DATA-04", "pdf_text_and_ocr", observed, [(row, _ocr_coverage(row["metrics"])) for row in ocr]),
         finding("DATA-07", "document_retrieval", observed, [(row, _incremental(row["metrics"])) for row in indexes]),
         finding("DATA-08", "document_source_coverage", observed,
                 [(row, _selection_coverage(row["metrics"])) for row in searches]),
     ]
+
+
+def _ocr_coverage(metrics):
+    mode = metrics.get("mode")
+    if mode in ("native_changed", "scan_unresolved"):
+        return "blocked"
+    if metrics.get("other_pages_ocr", 0) > 0:
+        return "warning"
+    if mode == "image_ocr" and metrics.get("scan_pages_read", 0) > 0 and metrics["scan_pages_read"] == metrics.get("scan_candidates"):
+        return "pass"
+    if mode == "native_only" and metrics.get("native_pages", 0) > 0 and metrics.get("full_page_ocr") == 0:
+        return "pass"
+    return "needs_evidence"
 
 
 def _evidence_budget(metrics):

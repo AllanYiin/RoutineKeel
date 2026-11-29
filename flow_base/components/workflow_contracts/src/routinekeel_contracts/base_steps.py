@@ -154,6 +154,7 @@ class DocumentQuery(Contract):
     max_evidence_bytes: int | None = Field(default=None, ge=1, le=2 * 1024**2)
     minimum_sources: int | None = Field(default=None, ge=1, le=100)
     reuse_query: bool = False
+    image_ocr: bool = False
 
     @model_validator(mode="after")
     def feasible_sources(self):

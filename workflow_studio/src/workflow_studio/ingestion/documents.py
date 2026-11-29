@@ -7,8 +7,10 @@ from tempfile import NamedTemporaryFile, TemporaryDirectory
 
 from routinekeel_contracts.documa import (
     build_document_index,
+    build_pdf_ocr_candidate,
     documa_cli,
     document_provider,
+    require_complete_pdf_ocr,
     search_document_index,
 )
 from routinekeel_contracts.errors import StudioError
@@ -84,7 +86,7 @@ def reuse_source_index(metadata, provider, load_blob, source, limit):
         return None
 
 
-def search_source(root, name, payload, context, query, *, route="auto", expected_provider=None):
+def search_source(root, name, payload, context, query, *, route="auto", expected_provider=None, native_ir=None):
     executable, version, implementation = document_provider(root, root)
     source = materialize_source(root, name, payload)
     with TemporaryDirectory(prefix="documa-query-", dir=root) as temporary:
@@ -93,6 +95,19 @@ def search_source(root, name, payload, context, query, *, route="auto", expected
         if (expected_provider == (version, implementation)
                 and json.loads(context).get("metadata", {}).get("sourceName") == str(source)):
             index.write_bytes(context)
+            if native_ir is not None:
+                ir = folder / "documa.ir.json"
+                ir.write_bytes(native_ir)
         else:
-            _, _, index = build_document_index(executable, source, folder)
-        return search_document_index(executable, index, query, directory=folder, route=route)
+            _, ir, index = build_document_index(executable, source, folder)
+        receipt = None
+        if native_ir is not None:
+            ocr_folder = folder / "ocr"
+            ocr_folder.mkdir()
+            candidate, receipt = build_pdf_ocr_candidate(executable, source, ir, ocr_folder)
+            require_complete_pdf_ocr(receipt)
+            if candidate is not None:
+                _, _, index = candidate
+        result = search_document_index(executable, index, query, directory=folder, route=route,
+                                       **({"include_pdf_spans": True} if receipt and receipt["mode"] == "image_ocr" else {}))
+        return {**result, **({"ocr": receipt} if receipt is not None else {})}

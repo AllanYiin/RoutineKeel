@@ -22,6 +22,8 @@ _COUNTS = {
     "retry": ("attempts", "max_attempts"),
     "resume": ("confirmed_items", "executed_items", "repeated_items", "stale_items_used"),
     "document_index": ("sources", "indexes_built", "indexes_reused"),
+    "document_ocr": ("pages", "native_pages", "scan_candidates", "full_page_ocr", "native_pages_ocr",
+                     "other_pages_ocr", "scan_pages_read", "low_confidence_pages", "image_ocr"),
     "document_search": ("candidates_found", "candidates_returned", "duplicates_removed",
                         "searches_reused", "searches_executed", "sources_found", "sources_returned",
                         "minimum_sources"),
@@ -44,6 +46,7 @@ _FLAGS = {
     "retry": ("retried",),
     "deadline": ("operation_started",),
     "document_index": ("stale_rejected",),
+    "document_ocr": ("reused",),
     "document_search": ("bounded", "insufficient"),
 }
 _ENUMS = {
@@ -51,6 +54,7 @@ _ENUMS = {
     "handles": {"handle_scope": {"process_handles", "tracked_streams"}},
     "keys": {"factor": {"content", "prompt", "authorization", "model", "backend", "run_id", "free_vram", "path"}},
     "retry": {"failure_class": {"permanent", "rate_limit", "transient", "deadline"}},
+    "document_ocr": {"mode": {"native_only", "image_ocr", "native_changed", "scan_unresolved"}},
 }
 _FINGERPRINTS = {"resource": ("resource_fingerprint",),
                  "document_search": ("source_scope", "query_fingerprint", "evidence_fingerprint")}

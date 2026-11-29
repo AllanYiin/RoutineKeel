@@ -297,10 +297,12 @@ class SourceService:
         return row[0]
 
     def search_document(
-        self, project_id, source_id, relative, query, *, version=None, route="auto"
+        self, project_id, source_id, relative, query, *, version=None, route="auto", image_ocr=False
     ):
         from .documents import search_source
 
+        if type(image_ocr) is not bool:
+            raise StudioError("DOCUMENT_QUERY", "掃描頁 OCR 選項須為布林值。")
         source = self.get(project_id, source_id, version=version)
         if source.status != "active":
             raise StudioError("SOURCE_REMOVED", "來源已移除，不能再查詢其索引。")
@@ -316,6 +318,7 @@ class SourceService:
             route=route,
             expected_provider=(record["documa"].get("provider_version"),
                                record["documa"].get("provider_implementation")),
+            native_ir=self._blob(record["documa"]["ir_sha256"]) if image_ocr and Path(relative).suffix.lower() == ".pdf" else None,
         )
         if self.get(project_id, source_id, version=source.version).status != "active":
             raise StudioError("SOURCE_REMOVED", "查詢期間移除了來源。")

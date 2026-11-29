@@ -10,7 +10,9 @@ from routinekeel_contracts.base_steps import VERSION, DocumentQuery
 from routinekeel_contracts.documa import (
     DOCUMENT_EXTENSIONS,
     build_document_index,
+    build_pdf_ocr_candidate,
     document_provider,
+    require_complete_pdf_ocr,
     search_document_index,
 )
 from routinekeel_contracts.domain_assets import canonical_json
@@ -22,6 +24,7 @@ from ..runtime import FlowError, digest
 from .base_steps import cached_step
 
 _INDEX = "base.document.index"
+_OCR_INDEX = "base.document.ocr_index"
 _SEARCH = "base.document.search.result"
 
 
@@ -94,8 +97,33 @@ def _intact(assets, record, source):
     return _context_path(assets, record, source) is not None
 
 
+def _ocr_index(runtime, assets, token, native, executable, version, implementation):
+    source = assets.resolve(token)
+
+    def build():
+        with TemporaryDirectory(prefix="rk-documa-ocr-", dir=assets.root) as folder:
+            candidate, receipt = build_pdf_ocr_candidate(
+                executable, source, assets.resolve(native["ir"]), Path(folder),
+            )
+            if receipt["mode"] != "native_only" and candidate is None:
+                record_operation(runtime, "document_ocr", receipt)
+                require_complete_pdf_ocr(receipt)
+            if candidate is None:
+                return {"index": None, "receipt": receipt}
+            document, ir, context = candidate
+            return {"index": {**document, "ir": assets.store(ir), "index": assets.store(context),
+                              "source_location_fingerprint": digest(str(source))}, "receipt": receipt}
+
+    prepared, hit = cached_step(
+        runtime, _OCR_INDEX, [token, native["ir"], version, implementation], build,
+        valid=lambda result: result["index"] is None or _intact(assets, result["index"], source),
+    )
+    record_operation(runtime, "document_ocr", {**prepared["receipt"], "reused": hit})
+    return prepared
+
+
 def search_indexes(runtime, assets, indexes, query, *, route="auto", max_evidence_blocks=None,
-                   max_evidence_bytes=None, minimum_sources=None, reuse_query=False):
+                   max_evidence_bytes=None, minimum_sources=None, reuse_query=False, image_ocr=False):
     if (not isinstance(query, str) or not 1 <= len(query.strip()) <= 1000
             or not isinstance(indexes, dict) or len(indexes) > 100):
         raise FlowError(
@@ -104,7 +132,7 @@ def search_indexes(runtime, assets, indexes, query, *, route="auto", max_evidenc
     try:
         policy = DocumentQuery(route=route, max_evidence_blocks=max_evidence_blocks,
                                max_evidence_bytes=max_evidence_bytes, minimum_sources=minimum_sources,
-                               reuse_query=reuse_query)
+                               reuse_query=reuse_query, image_ocr=image_ocr)
     except ValidationError as exc:
         raise FlowError("DOCUMENT_QUERY", "Documa 查詢或證據上限不符合合約。") from exc
     if policy.minimum_sources and len(indexes) < policy.minimum_sources:
@@ -119,8 +147,17 @@ def search_indexes(runtime, assets, indexes, query, *, route="auto", max_evidenc
         query = query.strip() if reuse_query else query
         matches, reused = [], 0
         for token, record, context in sources:
+            ocr = None
+            if policy.image_ocr and Path(token[6:]).suffix.lower() == ".pdf":
+                prepared = _ocr_index(runtime, assets, token, record, executable, version, implementation)
+                ocr = prepared["receipt"]
+                if prepared["index"] is not None:
+                    record = prepared["index"]
+                    context = assets.resolve(record["index"])
+
             def search():
-                return search_document_index(executable, context, query, directory=assets.root, route=route)
+                return search_document_index(executable, context, query, directory=assets.root, route=route,
+                                             **({"include_pdf_spans": True} if ocr and ocr["mode"] == "image_ocr" else {}))
 
             if reuse_query:
                 found, hit = cached_step(runtime, _SEARCH, [token, record["index"], version, implementation,
@@ -128,7 +165,8 @@ def search_indexes(runtime, assets, indexes, query, *, route="auto", max_evidenc
                 reused += int(hit)
             else:
                 found = search()
-            matches.append({"source": token, "index": record["index"], "document_id": record["document_id"], **found})
+            matches.append({"source": token, "index": record["index"], "document_id": record["document_id"], **found,
+                            **({"ocr": ocr} if ocr is not None else {})})
     except StudioError as exc:
         raise FlowError(exc.code, str(exc)) from exc
 
@@ -149,7 +187,7 @@ def search_indexes(runtime, assets, indexes, query, *, route="auto", max_evidenc
     source_count = sum(bool(row["candidates"]) for row in selected)
     insufficient = minimum_sources is not None and source_count < minimum_sources
     record_operation(runtime, "document_search", {
-        "source_scope": digest([[(token, record["index"]) for token, record, _ in sources], route]),
+        "source_scope": digest([[(row["source"], row["index"]) for row in matches], route]),
         "query_fingerprint": digest(query), "candidates_found": sum(len(row["candidates"]) for row in matches),
         "candidates_returned": returned, "duplicates_removed": duplicates, "searches_reused": reused,
         "searches_executed": len(sources) - reused, "bounded": bounded, "sources_returned": source_count,
