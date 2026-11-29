@@ -81,7 +81,11 @@ class ChatCompletionsProvider:
                 "stream": True,
                 "stream_options": {"include_usage": True},
                 "max_completion_tokens": max_output_tokens,
-                **({"response_format": {"type": "json_object"}} if tools is None else {"tools": tools}),
+                **(
+                    {"response_format": {"type": "json_object"}}
+                    if tools is None
+                    else {"tools": tools}
+                ),
             }
         ).encode()
         request = urllib.request.Request(
@@ -119,14 +123,21 @@ class _ToolDraft:
         function = function or {}
         name = function.get("name")
         if ident is not None:
-            if (not isinstance(ident, str) or not 1 <= len(ident) <= 200
-                    or not ident.isprintable() or any(character.isspace() for character in ident)
-                    or self.id not in {None, ident}):
+            if (
+                not isinstance(ident, str)
+                or not 1 <= len(ident) <= 200
+                or not ident.isprintable()
+                or any(character.isspace() for character in ident)
+                or self.id not in {None, ident}
+            ):
                 raise ValueError("Invalid or conflicting tool ID")
             self.id = ident
         if name is not None:
-            if (not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", name)
-                    or self.name not in {None, name}):
+            if (
+                not isinstance(name, str)
+                or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", name)
+                or self.name not in {None, name}
+            ):
                 raise ValueError("Invalid or conflicting tool name")
             self.name = name
         if (arguments := function.get("arguments")) is not None:
@@ -191,7 +202,11 @@ def decode_sse(response, *, timeout=60, max_bytes=2 * 1024 * 1024, allow_tools=F
             for choice in payload.get("choices", []):
                 delta = choice.get("delta", {})
                 fragments = delta.get("tool_calls")
-                if delta.get("function_call") or delta.get("refusal") or (fragments and not allow_tools):
+                if (
+                    delta.get("function_call")
+                    or delta.get("refusal")
+                    or (fragments and not allow_tools)
+                ):
                     raise StudioError("LLM_STREAM_INTERRUPTED", "模型拒絕或回傳不支援的工具呼叫。")
                 if allow_tools:
                     index = choice.get("index", 0)

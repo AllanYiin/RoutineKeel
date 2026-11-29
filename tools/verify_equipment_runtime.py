@@ -25,7 +25,6 @@ from flow_base.workspace import Workspace
 from routinekeel_contracts.graph_validator import validate_blueprint
 from verify_equipment_workflow_cases import draft_due_tomorrow
 
-
 WORKFLOW = "equipment-maintenance-notification"
 FIXTURE_PROVIDER = {"source_profile": "isolated_test", "transport": "local_test_double"}
 

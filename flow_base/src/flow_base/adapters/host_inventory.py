@@ -114,7 +114,7 @@ async def _observe_sources(sources, directory):
                                                cwd=directory)
             async with asyncio.timeout(15), Client(parameters, read_timeout_seconds=8) as client:
                 return await observe_source(client, identifier, source)
-        except Exception:
+        except Exception:  # noqa: BLE001 - Isolate failures from independent providers.
             # A provider can be down independently. User-facing results do not expose its launch data.
             return None
 

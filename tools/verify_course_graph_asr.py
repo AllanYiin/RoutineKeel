@@ -1,6 +1,7 @@
 """Offline acceptance for the installed course Graph faster-whisper adapter."""
 
 import argparse
+import itertools
 import json
 import re
 import sys
@@ -55,7 +56,7 @@ def _checks(outputs, duration, device):
         "independent_speech_expectation": digits == len(OFFSETS),
         "actual_device_matches": bool(segments) and all(row["actual_device"] == device for row in segments),
         "absolute_time_mapping_and_words": clips == len(OFFSETS),
-        "ordered_segments": all(a["end_ms"] <= b["start_ms"] for a, b in zip(segments, segments[1:])),
+        "ordered_segments": all(a["end_ms"] <= b["start_ms"] for a, b in itertools.pairwise(segments)),
         "named_editing_output": len(edits) == len(segments) and all(
             edit["id"] == row["id"] and edit["original"] == row["text"]
             and edit["language"] == row["language"]

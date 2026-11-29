@@ -1,15 +1,13 @@
 """Bind real copyediting observations to the authorized qualification scope."""
 
 import json
-from pathlib import Path
 import sys
+from pathlib import Path
 
-from jsonschema import Draft202012Validator
-
-from flow_base.runtime import atomic_json
 from flow_base.graph.model_budget import batch_count, usage_evidence
+from flow_base.runtime import atomic_json
+from jsonschema import Draft202012Validator
 from routinekeel_contracts.domain_assets import content_hash
-
 
 if __name__ == "__main__":
     catalog_path, status_path, cases_path, observations_path, approval_path, output_path = map(Path, sys.argv[1:])

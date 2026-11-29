@@ -94,13 +94,21 @@ def test_real_importer_round_trip_immutable_export_and_reopen(tmp_path, workflow
         assert hashlib.sha256(path.read_bytes()).hexdigest() == result["sha256"]
         with zipfile.ZipFile(path) as z:
             assert set(z.namelist()) == {
-                "design/blueprint.json", "design/skills/review/SKILL.md",
+                "design/blueprint.json",
+                "design/skills/review/SKILL.md",
                 "design/skills/review/bundle.zip",
             }
             assert z.read("design/skills/review/SKILL.md").decode() == entry
             with zipfile.ZipFile(io.BytesIO(z.read("design/skills/review/bundle.zip"))) as bundle:
-                assert set(bundle.namelist()) == {"SKILL.md", "scripts/review.py", "assets/font.ttf"}
-                assert bundle.read("scripts/review.py") == script and bundle.read("assets/font.ttf") == font
+                assert set(bundle.namelist()) == {
+                    "SKILL.md",
+                    "scripts/review.py",
+                    "assets/font.ttf",
+                }
+                assert (
+                    bundle.read("scripts/review.py") == script
+                    and bundle.read("assets/font.ttf") == font
+                )
             graph = json.loads(z.read("design/blueprint.json"))
             assert graph["provenance"]["proposal_id"] == proposal["proposal_id"]
             assert "同意這份設計" not in z.read("design/blueprint.json").decode()

@@ -64,7 +64,11 @@ def check_portable(value, *, source_snapshot=False):
         r"-----BEGIN [A-Z ]*PRIVATE KEY-----|\bBearer [A-Za-z0-9._~+/=-]{12,}|"
         r"\b(?:sk-[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|AIza[A-Za-z0-9_-]{20,})|"
         r"""https?://[^/\s@:"'\\]+:[^/\s@"'\\]+@|[?&](?:token|key|signature)=[^\s&]{12,}"""
-        + ("" if source_snapshot else r"|(?:(?<![A-Za-z0-9_-])[A-Za-z]:[\\/]|/(?:Users|home)/)[^\s]+"),
+        + (
+            ""
+            if source_snapshot
+            else r"|(?:(?<![A-Za-z0-9_-])[A-Za-z]:[\\/]|/(?:Users|home)/)[^\s]+"
+        ),
         value,
         re.IGNORECASE,
     ):
@@ -103,8 +107,13 @@ def skill_contents(studio, pid, selections, *, current=False, require_complete=F
                 check_portable(data.decode("utf-8-sig"), source_snapshot=bundled)
         missing = missing_skill_files(inventory) if require_complete or bundled else []
         if require_complete and missing and not bundled:
-            fail("技能 " + name + " 缺少引用檔案：" + "、".join(missing[:12])
-                 + "。請讓宿主匯入完整技能資料夾或壓縮檔。")
+            fail(
+                "技能 "
+                + name
+                + " 缺少引用檔案："
+                + "、".join(missing[:12])
+                + "。請讓宿主匯入完整技能資料夾或壓縮檔。"
+            )
         if bundled:
             versions[name]["members"] = {
                 path: hashlib.sha256(data).hexdigest() for path, data in sorted(inventory.items())
@@ -422,8 +431,14 @@ def export(
         reply = user_text.strip().rstrip("。！.!").strip().casefold()
         if workflow_submission:
             if reply not in {
-                "是", "yes", "送交工作流定稿", "是，送交工作流定稿", "確認送交工作流定稿",
-                "同意送交工作流定稿", "請送交工作流定稿", "submit for finalization",
+                "是",
+                "yes",
+                "送交工作流定稿",
+                "是，送交工作流定稿",
+                "確認送交工作流定稿",
+                "同意送交工作流定稿",
+                "請送交工作流定稿",
+                "submit for finalization",
             }:
                 fail("請轉交使用者對本版流程明確送交工作流定稿的實際答覆。")
         elif reply not in {
@@ -527,7 +542,11 @@ def export(
     if workflow_submission:
         revision = state["workflow_submission"]
         # A replay has no in-memory archive, so it revalidates the historical source.
-        raw = approved_bytes if approved_bytes is not None else approved_archive(studio, revision, project_id)
+        raw = (
+            approved_bytes
+            if approved_bytes is not None
+            else approved_archive(studio, revision, project_id)
+        )
         return {
             "status": "workflow_confirmed",
             "project_id": project_id,

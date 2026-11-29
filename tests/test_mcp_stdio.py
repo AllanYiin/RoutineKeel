@@ -258,7 +258,8 @@ def test_stdio_negotiation_queue_tool_set_and_path_boundary(workspace):
                              'studio_compose_pattern',
                              'studio_propose_pattern_improvement', 'studio_get_pattern_improvement',
                              'studio_compare_pattern_improvement',
-                             'resolve_blueprint_capabilities','workflow_quality','workflow_evolution','agent_workflow'}
+                             'resolve_blueprint_capabilities','workflow_quality','workflow_evolution','agent_workflow',
+                             'workflow_design'}
             forbidden = await call(client, 'submit_workflow', workflow_id='ai_flow02',
                                    source=str(outside))
             assert forbidden['error']['code'] == 'PERMISSION_DENIED'

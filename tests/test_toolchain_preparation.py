@@ -34,6 +34,25 @@ def test_candidate_checks_use_shorter_windows_workspace_staging(tmp_path, monkey
     assert not path.exists()
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX system temporary directory alias")
+def test_candidate_checks_use_canonical_system_temp_directory(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    from flow_base.blueprints import installer
+    from flow_base.outputs import reject_links
+
+    canonical = tmp_path / "system-temp"
+    canonical.mkdir()
+    alias = tmp_path / "temp-alias"
+    alias.symlink_to(canonical, target_is_directory=True)
+    monkeypatch.setattr(installer.tempfile, "gettempdir", lambda: str(alias))
+    with installer._temporary_check(tmp_path, "rk-trial-") as temporary:
+        path = Path(temporary)
+        assert path.parent == canonical
+        reject_links(path)
+    assert not path.exists()
+
+
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows-only short-staging fallback")
 def test_silent_windows_uv_failure_retries_in_short_staging(tmp_path, monkeypatch):
     from types import SimpleNamespace
@@ -140,7 +159,7 @@ def _approval_graph(*nodes):
     return graph
 
 
-def test_waiting_approval_reuses_independent_qualification_after_restart(observed_inventory):
+def test_waiting_approval_reuses_independent_qualification_after_restart(observed_inventory):  # noqa: F811
     from flow_base.core.service import WorkflowService
 
     workspace = observed_inventory()
@@ -177,7 +196,7 @@ def test_waiting_approval_reuses_independent_qualification_after_restart(observe
     assert output["blueprint"]["outputs"] == {"left": "VERIFIED", "right": "VERIFIED"}
 
 
-def test_revoked_preparation_grant_is_rechecked_at_dispatch(observed_inventory, monkeypatch):
+def test_revoked_preparation_grant_is_rechecked_at_dispatch(observed_inventory, monkeypatch):  # noqa: F811
     from flow_base.blueprints.binding_operations import BindingOperations
 
     workspace = observed_inventory()
@@ -210,7 +229,7 @@ def test_revoked_preparation_grant_is_rechecked_at_dispatch(observed_inventory, 
     assert installed["preparations"]["left"]["operation_id"] == pending["preparations"]["left"]["operation_id"]
 
 
-def test_official_wheel_source_requires_download_grant_then_continues_same_work(observed_inventory, monkeypatch):
+def test_official_wheel_source_requires_download_grant_then_continues_same_work(observed_inventory, monkeypatch):  # noqa: F811
     workspace = observed_inventory()
     artifact_root = workspace.parent / "host"
     recipe = preparation_recipe(artifact_root)
@@ -281,7 +300,7 @@ def test_locked_wheel_source_rejects_untrusted_or_mismatched_urls(tmp_path, url)
 
 
 @pytest.mark.parametrize("authorized_at_start", [True, False], ids=["approved", "approval-later"])
-def test_completion_prepares_only_the_selected_recipe(observed_inventory, authorized_at_start):
+def test_completion_prepares_only_the_selected_recipe(observed_inventory, authorized_at_start):  # noqa: F811
     workspace = observed_inventory()
     host = workspace.parent / "host"
     recipes = [preparation_recipe(host), preparation_recipe(

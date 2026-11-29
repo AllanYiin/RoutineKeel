@@ -48,7 +48,7 @@ def missing_skill_files(files):
         if not name.endswith(".md"):
             continue
         markup = payload.decode("utf-8-sig")
-        markup = re.sub(r"```[^\n]*\n.*?```", "", markup, flags=re.S)
+        markup = re.sub(r"```[^\n]*\n.*?```", "", markup, flags=re.DOTALL)
         for angle, simple in MARKDOWN_LINK.findall(markup):
             target = unquote((angle or simple).split("#", 1)[0])
             if not target or "://" in target or target.startswith(("mailto:", "tel:")):

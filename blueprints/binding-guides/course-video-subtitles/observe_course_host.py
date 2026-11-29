@@ -1,22 +1,22 @@
 """Observe the dedicated copyediting tool over a real local MCP connection."""
 
-import asyncio
 import argparse
-from contextlib import asynccontextmanager
+import asyncio
 import hashlib
 import json
-from pathlib import Path
 import sys
-from time import monotonic
+from contextlib import asynccontextmanager
+from pathlib import Path
 from tempfile import TemporaryDirectory
+from time import monotonic
 from urllib.request import urlopen
 
-from mcp import ClientSession, StdioServerParameters
-from mcp.client.stdio import stdio_client
 from flow_base.graph.external import record_observation
 from flow_base.graph.session import GraphSession
 from flow_base.runtime import digest, read_json
 from flow_base.workspace import Workspace
+from mcp import ClientSession, StdioServerParameters
+from mcp.client.stdio import stdio_client
 from routinekeel_contracts.domain_assets import content_hash
 
 
@@ -26,10 +26,9 @@ async def connect(journal):
     command = StdioServerParameters(
         command=sys.executable, args=["-I", "-B", "-X", "utf8", str(provider), "--journal-dir", str(journal)]
     )
-    async with stdio_client(command) as (reader, writer):
-        async with ClientSession(reader, writer) as session:
-            connection = await session.initialize()
-            yield session, connection, provider
+    async with stdio_client(command) as (reader, writer), ClientSession(reader, writer) as session:
+        connection = await session.initialize()
+        yield session, connection, provider
 
 
 async def dispatch(workspace, claimed, journal, *, reconcile=False):
@@ -73,6 +72,11 @@ async def dispatch(workspace, claimed, journal, *, reconcile=False):
     return {"outcome": result["outcome"], "measurement": measurement}
 
 
+def _local_models():
+    with urlopen("http://127.0.0.1:11434/api/tags", timeout=5) as response:
+        return json.load(response)["models"]
+
+
 async def observe(cases, journal):
     tool_name = "course_ollama_copyedit"
     async with connect(journal) as (session, connection, provider):
@@ -87,8 +91,7 @@ async def observe(cases, journal):
             "implementation_sha256": hashlib.sha256(provider.read_bytes()).hexdigest(),
             "model_call_batch": {"input": "segments", "size": 4},
         }
-        with urlopen("http://127.0.0.1:11434/api/tags", timeout=5) as response:
-            models = json.load(response)["models"]
+        models = await asyncio.to_thread(_local_models)
         model = next(item for item in models if item["name"] == "gemma4:e2b")
         facts["model_version"] = model["digest"]
         observations = []

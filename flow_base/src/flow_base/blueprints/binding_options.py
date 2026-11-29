@@ -10,7 +10,10 @@ from pydantic import Field, ValidationError, field_validator
 from routinekeel_contracts.base_steps import MODEL_STEPS
 from routinekeel_contracts.graph_validator import validate_blueprint
 from routinekeel_contracts.models import Contract, Identifier
-from routinekeel_contracts.pattern_composition import graph_requirements, graph_task_paths
+from routinekeel_contracts.pattern_composition import (
+    graph_requirements,
+    graph_task_paths,
+)
 from routinekeel_contracts.privacy import contains_private_data
 
 from ..outputs import reject_links
@@ -75,11 +78,11 @@ def _applicable(option, node, rule, offline, skills):
     if not set(option.skills) <= set(skills):
         return False
     local = option.approach in {"local_tool", "skill_code", "local_implementation"}
-    if not local and option.approach == "host_model":
-        if any(item.port.type == "file" for item in node.inputs.values()) or any(
-            port.type == "file" for port in node.outputs.values()
-        ):
-            return False
+    if option.approach == "host_model" and (
+        any(item.port.type == "file" for item in node.inputs.values())
+        or any(port.type == "file" for port in node.outputs.values())
+    ):
+        return False
     if not local and (offline or (rule and rule.constraints.offline_only)):
         return False
     locus = "local_runtime" if local else "host_mediated"

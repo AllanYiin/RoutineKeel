@@ -35,8 +35,13 @@ class SourceService:
         )
 
     def import_path(
-        self, project_id: str, expected_version: int, path: str | Path, *,
-        source_id=None, kind=None,
+        self,
+        project_id: str,
+        expected_version: int,
+        path: str | Path,
+        *,
+        source_id=None,
+        kind=None,
     ):
         path = Path(path).expanduser().absolute()
         if kind not in (None, "skill"):
@@ -44,13 +49,16 @@ class SourceService:
         if kind == "skill" and path.name == "SKILL.md":
             path = path.parent
         if kind == "skill" and not (
-            path.is_dir() and (path / "SKILL.md").is_file()
-            or path.is_file() and path.suffix.lower() in {".zip", ".skill"}
+            path.is_dir()
+            and (path / "SKILL.md").is_file()
+            or path.is_file()
+            and path.suffix.lower() in {".zip", ".skill"}
         ):
             raise StudioError("INPUT_INVALID", "請選擇含 SKILL.md 的技能資料夾或壓縮檔。")
         files = collect_path(path, self.limits)
         if (
-            path.is_dir() and "SKILL.md" in files
+            path.is_dir()
+            and "SKILL.md" in files
             or path.suffix.lower() == ".skill"
             or kind == "skill"
         ):
@@ -70,7 +78,7 @@ class SourceService:
             if len(roots) == 1:
                 prefix = next(iter(roots)) + "/"
                 if all(member.startswith(prefix) for member in files):
-                    files = {member[len(prefix):]: data for member, data in files.items()}
+                    files = {member[len(prefix) :]: data for member, data in files.items()}
         if "SKILL.md" not in files:
             raise StudioError("INPUT_INVALID", "請指定有 SKILL.md 的完整技能資料夾或壓縮檔。")
         buffer = io.BytesIO()
@@ -86,9 +94,15 @@ class SourceService:
             member: hashlib.sha256(data).hexdigest() for member, data in sorted(files.items())
         }
         return self._save(
-            project_id, expected_version, {"SKILL.md": files["SKILL.md"], SKILL_BUNDLE: bundle},
-            name, source_id, source_kind="skill_bundle",
-            previews={SKILL_BUNDLE: Preview("skill_bundle", f"{len(members)} 個檔案", "application/zip")},
+            project_id,
+            expected_version,
+            {"SKILL.md": files["SKILL.md"], SKILL_BUNDLE: bundle},
+            name,
+            source_id,
+            source_kind="skill_bundle",
+            previews={
+                SKILL_BUNDLE: Preview("skill_bundle", f"{len(members)} 個檔案", "application/zip")
+            },
             extra_metadata={"skill_members": members},
         )
 

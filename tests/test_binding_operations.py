@@ -1,5 +1,5 @@
-from concurrent.futures import ThreadPoolExecutor
 import importlib
+from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier, Event
 
 import pytest
