@@ -483,18 +483,32 @@ class GraphSession(Session):
             and all(child["provider"] in {"builtin", "portable_local"} and not child["network"]
                     for child in binding["chain_bindings"].values())
         ):
+            from ..execution.deadline import expired, operation_deadline, remaining_time
             from ..observability.trace import span
             from .qualification import execute_local
 
             parameters = node.get("parameters", {})
             checkpoint_key = digest([key, binding.get("implementation_hash"), record["inputs_hash"], parameters])
             cancellation_marker = self.folder / "cancel-request.json"
-            with span(graph_node=(self.id, key, record["attempt"])) if collection_enabled() else nullcontext():
+            deadlines = []
+            if state.get("owner_session"):
+                self.root_authority(state, claim_deadlines=deadlines)
+            trace = span(graph_node=(self.id, key, record["attempt"])) if collection_enabled() else nullcontext()
+            with operation_deadline(min(deadlines) if deadlines else None), trace:
+                remaining = remaining_time()
+                if remaining is not None and remaining <= 0:
+                    from ..efficiency.operation_metrics import record_operation
+
+                    record_operation(self.runtime, "deadline", {"remaining_ms": remaining * 1000,
+                                                                  "operation_started": False})
+                    raise FlowError("TIME_LIMIT", "迭代期限已到，停止本機工作。")
                 outputs = execute_local(
                     binding, node, values, parameters, workspace=self.runtime.workspace_root,
                     checkpoint_dir=self.folder / "local_checkpoints" / checkpoint_key,
-                    cancel_requested=cancellation_marker.is_file,
+                    cancel_requested=lambda: cancellation_marker.is_file() or expired(),
                 )
+                if expired():
+                    raise FlowError("TIME_LIMIT", "本機工作超過迭代期限，保留檢查點。")
             if binding["provider"] == "toolchain":
                 record["chain"] = {"spent": {"work": binding["resources"]["work"]}}
             self.complete_node(state, node, outputs, {

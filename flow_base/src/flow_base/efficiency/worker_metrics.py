@@ -18,8 +18,9 @@ _OUTCOMES = {"succeeded", "failed", "timeout", "cancelled"}
 _FAILURES = {"PROCESS_START", "PROCESS_FAILED", "PROCESS_TIMEOUT", "PROCESS_CANCELLED",
              "PROCESS_LOG_FAILED", "PROCESS_EVIDENCE"}
 _COUNTS = ("model_loads", "model_load_attempts", "batches", "single_item_batches",
-           "completed_items", "cached_items", "processed_units", "useful_units", "padding_units")
-_PHASES = ("preparation", "load", "inference", "compile", "transfer", "handoff")
+           "completed_items", "cached_items", "processed_units", "useful_units", "padding_units",
+           "progress_bytes", "progress_writes")
+_PHASES = ("preparation", "load", "inference", "compile", "transfer", "handoff", "progress")
 
 
 def _count(value):
@@ -85,6 +86,8 @@ def record_performance(runtime, context, request, profile, process, *, result=No
     direct = bool(pid and pid == launched_pid)
     nested = bool(pid and launched_pid and parent == launched_pid and pid != parent)
     profiling = normalize_profiling(result.get("execution_profiling")) if direct or nested else {}
+    if failure_code is None and execution is None and not (direct or nested):
+        return
     child = {
         "token": token, "launcher_pid": launched_pid, "pid": pid if direct or nested else None,
         "identity": digest([token, pid, launched_pid, started]) if direct or nested else None,

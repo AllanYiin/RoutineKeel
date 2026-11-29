@@ -301,8 +301,13 @@ class Adapter(BaseAdapter):
             raise FlowError('MEMORY_LOW', 'Estimated ASR peak exceeds available memory; split input or use a device with more memory. Model remains unchanged.', required=required, available=available)
 
     def step_settings(self, workflow, handler, prepared):
-        # Absolute interpreter location does not change recognition results after relocation.
-        backend = {k: v for k, v in prepared.items() if k not in {'python_executable', 'model_path', 'execution_selection'}}
+        transient = {'python_executable', 'model_path', 'execution_selection', 'worker_process',
+                     'execution_performance', 'execution_device', 'execution_profiling'}
+        backend = {k: v for k, v in prepared.items() if k not in transient}
+        profiling = prepared.get('execution_profiling') or {}
+        device = profiling.get('device', {})
+        if device.get('observed_environment'):
+            backend['backend_environment'] = device['observed_environment']
         return step_settings(workflow, handler, backend)
 
     def profile_key(self, runtime, workflow):

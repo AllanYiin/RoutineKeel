@@ -103,6 +103,8 @@ def test_region_resume_preserves_offsets_and_skips_finished_regions(tmp_path, mo
     performance = resumed["execution_performance"]
     assert performance["timing_basis"] == "blocking_completion" and performance["model_loads"] == 1
     assert performance["batches"] == 2 and performance["cached_items"] == 1
+    assert performance["progress_writes"] == (4 if mode == "archive" else 3)
+    assert performance["progress_bytes"] > 0 and performance["phases_ms"]["progress"] >= 0
     assert performance["processed_units"] == performance["useful_units"] == 64000
     assert [row["size"] for row in performance["item_samples"]] == [32000, 32000]
     data = json.loads(output.read_text())

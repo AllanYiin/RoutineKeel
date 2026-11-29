@@ -640,9 +640,11 @@ class WorkflowService:
 
         from ..efficiency.assessment import assess_run
         from ..efficiency.budget import inspect_run_limits
+        from ..efficiency.cache_activity import inspect_cache_activity
         from ..efficiency.device import inspect_devices
         from ..efficiency.evidence import inspect_usage
         from ..efficiency.graph import inspect_graph_usage
+        from ..efficiency.operation_metrics import inspect_operations
         from ..efficiency.scheduling import inspect_queue
         from ..efficiency.worker_metrics import inspect_performance
         from ..observability.commands import _logdir
@@ -690,10 +692,13 @@ class WorkflowService:
             "worker_devices": devices,
             "device_coverage": device_coverage,
             "worker_performance": inspect_performance(logdir, run_id, attempt_id=attempt_id, graph_node=graph_node),
+            "operation_activity": inspect_operations(logdir, run_id, attempt_id=attempt_id, graph_node=graph_node),
             **inspect_usage(logdir, run_id, attempt_id=attempt_id, graph_node=graph_node),
         }
         if graph is not None:
             result["graph"] = graph
+        if graph_node is None:
+            result["cache_activity"] = inspect_cache_activity(logdir, run_id, attempt_id=attempt_id)
         if attempt_id is None and node_path is None:
             result["queue_observation"] = inspect_queue(self.workspace.runtime, logdir, run_id)
         if node_path is not None:

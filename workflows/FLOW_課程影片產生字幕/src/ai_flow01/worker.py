@@ -25,8 +25,9 @@ def sibling_module(name):
 
 
 if __package__:
-    from . import audio_preparation
+    from . import asr_state, audio_preparation
 else:
+    asr_state = sibling_module("asr_state")
     audio_preparation = sibling_module("audio_preparation")
 
 
@@ -268,36 +269,50 @@ def _region_audio(manifest_path, region, archive):
 
 
 def transcribe(req):
-    if 'speech_archive' in req:
-        with zipfile.ZipFile(req['speech_archive']) as archive:
-            return _transcribe_regions(req, archive)
-    return _transcribe_regions(req, None)
+    from filelock import FileLock
+
+    target = Path(req["output"])
+    checkpoints = Path(req["checkpoints"]) if "checkpoints" in req else target.parent / "region_checkpoints"
+    checkpoints.mkdir(parents=True, exist_ok=True)
+    measurements = {"progress_bytes": 0, "progress_writes": 0, "progress_ms": 0.0}
+    collect = req.get("collect_performance") is True
+    write_progress = asr_state.observe_progress(save, measurements) if collect else save
+    with FileLock(checkpoints / ".transcribe.lock"):
+        if "speech_archive" in req:
+            with zipfile.ZipFile(req["speech_archive"]) as archive:
+                result = _transcribe_regions(req, archive, checkpoints, write_progress=write_progress)
+        else:
+            with asr_state.legacy_progress(write_progress, target.with_suffix(".progress.json")) as publish:
+                result = _transcribe_regions(req, None, checkpoints, publish)
+    if collect:
+        performance = result["execution_performance"]
+        performance["phases_ms"]["progress"] = measurements.pop("progress_ms")
+        performance.update(measurements)
+    return result
 
 
 def _since(started):
     return (time.monotonic_ns() - started) / 1_000_000
 
 
-def _transcribe_regions(req, archive):
+def _transcribe_regions(req, archive, checkpoints, publish=None, *, write_progress=save):
     import numpy as np
     from opencc import OpenCC
     manifest_path = Path(req['vad_path'])
     plan = json.loads(manifest_path.read_text(encoding='utf-8'))
     target = Path(req['output'])
-    checkpoints = Path(req["checkpoints"]) if "checkpoints" in req else target.parent / 'region_checkpoints'
-    checkpoints.mkdir(parents=True, exist_ok=True)
     regions = plan['regions']
     total = len(regions)
     progress_record = {'completed': 0, 'total': total, 'cached': 0, 'executed': 0,
                        'next_region_id': regions[0]['id'] if regions else None}
     persistent_progress = checkpoints / 'progress.json'
     if archive is not None:
-        save(persistent_progress, progress_record)
+        write_progress(persistent_progress, progress_record)
     convert = OpenCC('s2twp').convert if req.get('traditional_chinese', True) else lambda text: text
     settings = {k: req.get(k) for k in ('model', 'model_revision', 'device', 'language', 'beam_size', 'prompt', 'traditional_chinese')}
-    if archive is not None:
+    if archive is not None or req.get('allow_cpu_fallback') is True:
         settings['allow_cpu_fallback'] = req.get('allow_cpu_fallback')
-    worker_hash = file_hash(__file__)
+    worker_hashes = asr_state.checkpoint_workers(Path(__file__))
     model = None
     observed_device = None
     observed_fallback = None
@@ -319,14 +334,22 @@ def _transcribe_regions(req, archive):
         open_started = time.monotonic_ns() if collect else None
         source, evidence = _region_audio(manifest_path, region, archive)
         open_ms = _since(open_started) if collect else 0
-        signature = value_hash({'schema': 1, 'region': evidence, 'settings': settings, 'worker': worker_hash})
+        identity = {'schema': 1, 'region': evidence, 'settings': settings, 'worker': worker_hashes[0]}
+        signature = value_hash(identity)
         checkpoint = checkpoints / f"region_{region['id']:05d}.json"
         result = None
         try:
             prior = json.loads(checkpoint.read_text(encoding='utf-8'))
-            if prior['signature'] == signature and prior['sha256'] == value_hash(prior['result']):
-                result = prior['result']
-                cache_evidence.update((signature + prior['sha256']).encode("ascii"))
+            stored_signature, stored_result = prior['signature'], prior['result']
+            compatible = stored_signature == signature or any(
+                stored_signature == value_hash({**identity, 'worker': alternative}) for alternative in worker_hashes[1:]
+            )
+            if (compatible and isinstance(stored_result, dict)
+                    and isinstance(stored_result.get('segments'), list)
+                    and {'language', 'device', 'fallback'} <= stored_result.keys()
+                    and prior['sha256'] == value_hash(stored_result)):
+                result = stored_result
+                cache_evidence.update((stored_signature + prior['sha256']).encode("ascii"))
         except (OSError, ValueError, KeyError, TypeError):
             pass
         status = 'cached' if result is not None else 'executed'
@@ -384,9 +407,9 @@ def _transcribe_regions(req, archive):
         if archive is not None:
             progress_record[status] += 1
             progress_record.update(completed=index, next_region_id=regions[index]['id'] if index < total else None)
-            save(persistent_progress, progress_record)
+            write_progress(persistent_progress, progress_record)
         else:
-            save(target.with_suffix('.progress.json'), {'regions': progress, 'total': total})
+            publish(progress, total)
         print(json.dumps({'event':'progress','completed':index,'total':total,
                           'unit':'區段','label':'語音辨識','region_status':status}),flush=True)
     if executed_regions:

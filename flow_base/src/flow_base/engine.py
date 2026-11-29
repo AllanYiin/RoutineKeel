@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import dataclasses
+import time
 import uuid
+from contextlib import suppress
 from pathlib import Path
 from typing import ClassVar
 
@@ -433,6 +435,9 @@ def _run_workflow(runtime, task, workflow, source, output, *, run_id, offline=Fa
             store.transition(run_id, 'preparing', 'running')
             recorder.record('run.started')
             artifacts = {}
+            from .efficiency import collection_enabled
+
+            collect_efficiency = collection_enabled()
             root_span = current(runtime).span_id
             for index, step in enumerate(workflow.steps, 1):
                 if current(runtime).cancel_requested.is_set():
@@ -445,7 +450,10 @@ def _run_workflow(runtime, task, workflow, source, output, *, run_id, offline=Fa
                 ACTIVE.get().enter(step, index, label)
                 deps = {name: artifacts[name] for name in step.needs}
                 key = digest({'runtime_api': '0.2', 'task_hash': task.manifest.sha256,
+                              'authorization': {'flow_id': task.flow_id, 'llm_policy': task.manifest.llm_policy,
+                                                'offline': offline, 'side_effects': step.side_effects},
                               'handler': step.handler, 'parameters': step.parameters,
+                              'output_artifacts': step.output_artifacts,
                               'dependencies': {k: sha256(v) for k, v in deps.items()},
                               'source': input_hash if not deps else None,
                               'settings': adapter.step_settings(workflow, step.handler, prepared),
@@ -455,19 +463,35 @@ def _run_workflow(runtime, task, workflow, source, output, *, run_id, offline=Fa
                              step.side_effects in {None, 'none'})
                 declared_set = bool(step.output_artifacts) or step.id in getattr(workflow, 'outputs', {}).values()
                 store.set_attempt_cache_key(current(runtime).attempt_id, key)
+                lock_started = time.monotonic_ns() if collect_efficiency else None
                 with runtime.lock('step:' + key, timeout=600):
-                    artifact = runtime.cached(key) if cacheable else None
+                    lookup_started = time.monotonic_ns() if collect_efficiency else None
+                    artifact, cache_decision = runtime.lookup_cache(key) if cacheable else (None, 'bypass')
                     if artifact and declared_set and validate_artifact_set(artifact, step.output_artifacts) is None:
                         artifact = None
+                        cache_decision = 'invalid_artifact'
                     if artifact and hasattr(adapter, 'artifact_valid') and not adapter.artifact_valid(runtime, step.handler, artifact):
                         artifact = None
+                        cache_decision = 'invalid_result'
+                    cache_attributes = {}
+                    if collect_efficiency:
+                        cache_attributes = {
+                            'cache_key': key, 'cache_key_version': 2, 'cache_decision': cache_decision,
+                            'cache_policy': step.side_effects or 'none',
+                            'cache_wait_ms': (lookup_started - lock_started) / 1_000_000,
+                            'cache_read_ms': (time.monotonic_ns() - lookup_started) / 1_000_000,
+                        }
+                        if artifact:
+                            with suppress(OSError):
+                                cache_attributes['cache_primary_bytes'] = artifact.stat().st_size
                     if artifact:
                         status = 'cached'
                         if declared_set:
                             store.record_step_artifact_set(run_id, current(runtime).attempt_id,
                                                            key, artifact.parent / MANIFEST)
                         store.transition_attempt(current(runtime).attempt_id, 'pending', 'cached')
-                        recorder.record('step.cache_hit', attributes={'step_id': step.id, 'cache_key': key})
+                        recorder.record('step.cache_hit', attributes={'step_id': step.id, 'cache_key': key,
+                                                                      **cache_attributes})
                     else:
                         store.transition_attempt(current(runtime).attempt_id, 'pending', 'running')
                         artifact_folder = (key + '/' + run_id if cacheable and declared_set else
@@ -478,6 +502,7 @@ def _run_workflow(runtime, task, workflow, source, output, *, run_id, offline=Fa
                             'job_id': job, 'step': step.id, 'handler': step.handler,
                             'artifact': target.relative_to(runtime.home).as_posix()})
                         require_space(target, adapter.minimum_space(workflow))
+                        compute_started = time.monotonic_ns() if collect_efficiency else None
                         artifact = Path(adapter.handlers[step.handler](ctx, step, deps, target)).resolve()
                         if not artifact.is_relative_to(target.parent.resolve()) or not artifact.is_file():
                             raise FlowError('HANDLER_CONTRACT', 'Handler must return a file in its assigned artifact directory')
@@ -487,11 +512,11 @@ def _run_workflow(runtime, task, workflow, source, output, *, run_id, offline=Fa
                                                            key, artifact.parent / MANIFEST)
                         if cacheable:
                             runtime.remember(key, artifact)
+                        if compute_started is not None:
+                            cache_attributes['cache_compute_ms'] = (time.monotonic_ns() - compute_started) / 1_000_000
                         store.transition_attempt(current(runtime).attempt_id, 'running', 'succeeded')
-                        attributes = {'step_id': step.id, 'artifact_hash': sha256(artifact)}
-                        from .efficiency import collection_enabled
-
-                        if collection_enabled() and step.handler in getattr(adapter, 'device_independent_handlers', ()):
+                        attributes = {'step_id': step.id, 'artifact_hash': sha256(artifact), **cache_attributes}
+                        if collect_efficiency and step.handler in getattr(adapter, 'device_independent_handlers', ()):
                             attributes['device_applicability'] = 'not_applicable'
                         recorder.record('step.finished', attributes=attributes)
                         status = 'executed'

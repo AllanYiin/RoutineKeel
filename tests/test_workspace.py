@@ -90,6 +90,54 @@ def test_cache_corruption_recomputed(workspace):
     second = cli(workspace, 'run', '--task', 'ai_flow02', '--input', 'data.txt', '--output', 'out')['result']
     assert second['steps'][0]['status'] == 'executed'
     assert (workspace/'out/artifacts/result.bin').read_text() == 'correct'
+    from flow_base.core.service import WorkflowService
+
+    receipt = WorkflowService(workspace).inspect_efficiency(second["run_id"])
+    decision, = receipt["cache_activity"]["steps"]
+    assert decision["decision"] == "invalid_result"
+    rules = {rule["rule_id"]: rule["verdict"] for rule in receipt["assessment"]["findings"]}
+    assert rules["CACHE-06"] == "warning"
+
+
+def test_legacy_cache_reuses_across_runs_but_not_across_an_authority_change(workspace):
+    (workspace / "data.txt").write_text("scoped result", encoding="utf-8")
+    options = ("run", "--task", "ai_flow02", "--input", "data.txt", "--output", "out")
+    first = cli(workspace, *options)["result"]
+    same_scope = cli(workspace, *options)["result"]
+    assert first["run_id"] != same_scope["run_id"] and same_scope["steps"][0]["status"] == "cached"
+    from flow_base.core.service import WorkflowService
+
+    receipt = WorkflowService(workspace).inspect_efficiency(same_scope["run_id"])
+    hit, = receipt["cache_activity"]["steps"]
+    assert hit["decision"] == "hit" and hit["key_version"] == 2
+    assert hit["key"] == same_scope["steps"][0]["cache_key"] and hit["cache_primary_bytes"] > 0
+    rules = {rule["rule_id"]: rule["verdict"] for rule in receipt["assessment"]["findings"]}
+    assert rules["CACHE-04"] == rules["CACHE-08"] == "pass"
+    manifest = workspace / "ai_flow02" / "flow.json"
+    before = json.loads(manifest.read_text(encoding="utf-8"))
+    after = {**before, "llm_policy": "forbidden" if before.get("llm_policy") != "forbidden" else "optional"}
+    atomic_json(manifest, after)
+    changed_scope = cli(workspace, *options)["result"]
+    assert changed_scope["steps"][0]["status"] == "executed"
+    assert changed_scope["steps"][0]["cache_key"] != first["steps"][0]["cache_key"]
+    assert Workspace(workspace).runtime.cached(first["steps"][0]["cache_key"]).is_file()
+
+
+def test_cache_entries_cannot_resolve_outside_workspace_state(tmp_path):
+    from flow_base.runtime import Runtime
+
+    runtime = Runtime(tmp_path / "state")
+    runtime.initialize()
+    outside = tmp_path / "other"
+    outside.write_text("outside the cache", encoding="utf-8")
+    with closing(runtime.connect()) as db, db:
+        for key, location in (("relative", "../other"), ("absolute", str(outside))):
+            db.execute("INSERT INTO steps VALUES(?,?,?,?,?)",
+                       (key, "done", location, sha256(outside), time.time()))
+    assert runtime.cached("relative") is None
+    assert runtime.cached("absolute") is None
+    assert runtime.lookup_cache("relative") == (None, "invalid_scope")
+    assert runtime.lookup_cache("absolute") == (None, "invalid_scope")
 
 
 def test_changed_output_not_overwritten(workspace):
@@ -205,7 +253,13 @@ def test_distributions_never_bundle_environment_or_models():
         version = tomllib.loads((project/'pyproject.toml').read_text())['project']['version']
         with zipfile.ZipFile(RELEASE/f'{archive_name}-{version}.zip') as z:
             folder = 'flow_base' if name == 'flow_base' else 'workflows/FLOW_' + folder
-            assert all(n.startswith(folder + '/') or n in {'workflows/', 'blueprints/'} for n in z.namelist())
+            allowed = {'workflows/', 'blueprints/'}
+            if name == 'flow_base':
+                for guide in (ROOT / 'blueprints/binding-guides').glob('*.json'):
+                    member = guide.relative_to(ROOT).as_posix()
+                    assert z.read(member) == guide.read_bytes()
+                    allowed.add(member)
+            assert all(n.startswith(folder + '/') or n in allowed for n in z.namelist())
             assert not any('.venv' in n.split('/') or n.endswith('model.bin') for n in z.namelist())
             assert z.testzip() is None
             assert z.getinfo(folder+'/run_app.sh').external_attr >> 16 & 0o111

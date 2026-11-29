@@ -42,17 +42,24 @@ def check_resource(runtime, resource):
 
 def ensure_resource(runtime: Runtime, resource: Resource, *, offline=False, reserve_bytes=0, opener=None):
     from .core.run_context import current
+    from .efficiency.operation_metrics import record_operation
+
     run_context = current(runtime)
     sink = run_context.event_sink if run_context else None
     if sink:
         sink.record('resource.verify_started', attributes={'resource_id': resource.id})
     runtime.initialize()
     root = resource_path(runtime, resource)
-    with runtime.lock("resource:" + resource_key(resource), timeout=600):
+    identity = resource_key(resource)
+    with runtime.lock("resource:" + identity, timeout=600):
         status = check_resource(runtime, resource)
+        transferred = status["download_bytes"]
+        verified = sum(item.size for item in resource.files) - transferred
         if status["ready"]:
             if sink:
                 sink.record('resource.verified', attributes={'resource_id': resource.id})
+                record_operation(runtime, "resource", {"resource_fingerprint": identity,
+                                                         "verified_bytes": verified, "downloaded_bytes": 0})
             return root
         if sink:
             sink.record('resource.invalid', severity='WARNING', attributes={'resource_id': resource.id, 'reason': 'missing_or_hash_mismatch'})
@@ -95,6 +102,8 @@ def ensure_resource(runtime: Runtime, resource: Resource, *, offline=False, rese
         atomic_json(root / "resource.json", resource.model_dump())
         if sink:
             sink.record('resource.verified', attributes={'resource_id': resource.id})
+            record_operation(runtime, "resource", {"resource_fingerprint": identity,
+                                                     "verified_bytes": verified, "downloaded_bytes": transferred})
         return root
 
 

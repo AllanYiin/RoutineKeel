@@ -166,6 +166,13 @@ def memory_info():
 
 def require_space(path: Path, required: int):
     available = free_bytes(path)
+    from .core.run_context import current
+
+    scope = current()
+    if scope is not None:
+        from .efficiency.operation_metrics import record_operation
+
+        record_operation(scope.runtime, "space", {"required_bytes": required, "available_bytes": available})
     if available < required:
         raise FlowError("DISK_SPACE", "Not enough free disk space", required=required, available=available, path=str(path))
 
@@ -372,13 +379,30 @@ class Runtime:
             raise FlowError("BUSY", "Another process holds this resource/workflow lock", key=str(key)) from e
 
     def cached(self, key):
-        with self.connect() as db:
+        return self.lookup_cache(key)[0]
+
+    def lookup_cache(self, key):
+        from .outputs import reject_links
+
+        with closing(self.connect()) as db:
             row = db.execute("SELECT * FROM steps WHERE cache_key=? AND status='done'", (key,)).fetchone()
-        if row:
-            path = self.home / row["artifact"]
+        if row is None:
+            return None, 'miss'
+        if not isinstance(row["artifact"], str):
+            return None, 'invalid_result'
+        relative = Path(row["artifact"])
+        if relative.anchor or ".." in relative.parts:
+            return None, 'invalid_scope'
+        path = self.home / relative
+        try:
+            reject_links(path)
             if path.is_file() and sha256(path) == row["artifact_hash"]:
-                return path
-        return None
+                return path, 'hit'
+        except FlowError:
+            return None, 'invalid_scope'
+        except OSError:
+            pass
+        return None, 'invalid_result'
 
     def remember(self, key, artifact):
         relative = artifact.resolve().relative_to(self.home).as_posix()
@@ -516,6 +540,19 @@ class Runtime:
             worker_log = log or ((context.logdir if context else self.logs / 'workers') / (path.stem + '.log'))
             from .presentation import ACTIVE
             reporter = context.reporter if context else ACTIVE.get()
+            from .execution.deadline import remaining_time
+
+            remaining = remaining_time()
+            if remaining is not None:
+                from .efficiency.operation_metrics import record_operation
+
+                bounded_timeout = min(timeout, max(0, remaining))
+                record_operation(self, "deadline", {"remaining_ms": remaining * 1000,
+                                                       "operation_limit_ms": bounded_timeout * 1000,
+                                                       "operation_started": bounded_timeout > 0})
+                if bounded_timeout <= 0:
+                    raise FlowError("TIME_LIMIT", "迭代期限已到，停止啟動 Worker。")
+                timeout = bounded_timeout
             worker_started = time.monotonic_ns()
             try:
                 run_process([python, self.workers[profile], path], timeout=timeout, env=env, log=worker_log,
