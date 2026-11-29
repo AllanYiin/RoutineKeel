@@ -124,14 +124,20 @@ def tool_round_usage(state, parent_key):
          **_round_details(model)}
         for index, model in enumerate(models) if isinstance(model, dict)
     ]
-    submissions = [
-        {"request_key": tool["operation_key"], "parent_request_key": parent_key,
-         "outcome": tool["outcome"], "provider": _reported_provider(tool.get("provider_usage")),
-         **({"tool_observation": tool["tool_observation"]} if "tool_observation" in tool else {})}
-        for tool in tools.values() if isinstance(tool, dict)
-        and isinstance(tool.get("operation_key"), str) and tool.get("outcome") in {"unknown", "failed", "succeeded"}
-    ]
+    submissions, reuses = [], []
+    for tool in tools.values():
+        if not isinstance(tool, dict) or not _is_hash(tool.get("operation_key")):
+            continue
+        if tool.get("outcome") not in ("succeeded", "failed", "unknown"):
+            continue
+        row = {"request_key": tool["operation_key"], "parent_request_key": parent_key, "outcome": tool["outcome"]}
+        if "reused_from" in tool:
+            reuses.append({**row, "reused_from": tool["reused_from"]})
+        else:
+            submissions.append({**row, "provider": _reported_provider(tool.get("provider_usage")),
+                                **_tool_details(tool)})
     return {"local_model_rounds": rounds, "tool_submissions": submissions,
+            **({"tool_reuses": reuses} if reuses else {}),
             **_context_limits(state)}
 
 
@@ -149,8 +155,17 @@ def observed_children(value):
             "request_key": row["request_key"], "parent_request_key": row["parent_request_key"],
             "outcome": outcome if outcome in ("succeeded", "failed", "unknown") else "unknown",
             "provider": inner,
-            **({"tool_observation": observed} if (observed := safe_observation(row.get("tool_observation"))) else {}),
+            **_tool_details(row),
         })
+    sources = {(row["parent_request_key"], row["request_key"]): row["outcome"] for row in submissions}
+    reuses = [
+        {key: row[key] for key in ("request_key", "parent_request_key", "outcome", "reused_from")}
+        for row in _rows(value.get("tool_reuses"), 12 - len(submissions))
+        if _is_hash(row.get("reused_from")) and row["request_key"] != row["reused_from"]
+        and (row["parent_request_key"], row["request_key"]) not in sources
+        and row.get("outcome") is not None
+        and sources.get((row["parent_request_key"], row["reused_from"])) == row["outcome"]
+    ]
     usable_at = safe_duration(value.get("usable_result_ms"))
     return {
         "provider": provider,
@@ -159,10 +174,23 @@ def observed_children(value):
             for row in _rows(value.get("local_model_rounds"), 3)
         ],
         "tool_submissions": submissions,
+        **({"tool_reuses": reuses} if reuses else {}),
         **_context_limits(value),
         **({"response_repair": "json_fence"} if value.get("response_repair") == "json_fence" else {}),
         **({"usable_result_ms": usable_at} if usable_at is not None else {}),
     }
+
+
+def _tool_details(row):
+    details = {}
+    if observed := safe_observation(row.get("tool_observation")):
+        details["tool_observation"] = observed
+    window = row.get("dispatch_window")
+    if isinstance(window, dict):
+        index, start, end = (number(window.get(key)) for key in ("round", "start_ns", "end_ns"))
+        if index in (1, 2, 3) and start is not None and end is not None and 0 <= start < end <= 86_400_000_000_000:
+            details["dispatch_window"] = {"round": index, "start_ns": start, "end_ns": end}
+    return details
 
 
 def _round_details(row):

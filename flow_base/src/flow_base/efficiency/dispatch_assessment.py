@@ -1,6 +1,9 @@
 """Stage 2 findings from bounded dispatch and structure evidence."""
 
 from collections import defaultdict
+from itertools import combinations
+
+from ..runtime import digest
 
 _CONTEXT_BYTES = 65_536
 _REPETITIONS = 3
@@ -10,6 +13,7 @@ def dispatch_findings(report):
     graph = report.get("graph") or {}
     operations = graph.get("external_operations") or []
     batches, polling, large, observed = _tool_findings(operations)
+    batch_calls, overlapping, reuses, repeats = _observed_tool_work(operations)
     devices = report["worker_devices"]
     fallback = [row["event_id"] for row in devices if row.get("observed_device") == "cpu" and (
         row.get("fallback_reason") or row.get("selected_device") not in (None, "cpu")
@@ -36,6 +40,11 @@ def dispatch_findings(report):
                  {"patterns": batches}),
         _finding("TOOL-05", "warning" if polling else "pass" if observed else "needs_evidence",
                  {"patterns": polling}),
+        _finding("TOOL-02", "warning" if any(row["pattern"] != "single_request" for row in batch_calls) else
+                 "pass" if batch_calls else "needs_evidence", {"batches": batch_calls}),
+        _finding("TOOL-06", "pass" if overlapping else "needs_evidence", {"overlapping_pairs": overlapping}),
+        _finding("TOOL-07", "warning" if repeats else "pass" if reuses else "needs_evidence",
+                 {"verified_reuses": reuses, "repeated_reads": repeats}),
         _finding("CTX-02", "warning" if large else "pass" if observed else "needs_evidence",
                  {"threshold_bytes": _CONTEXT_BYTES, "large_responses": large}),
         _finding("GRAPH-01", "blocked" if stopped else "warning" if estimates else
@@ -95,6 +104,55 @@ def _tool_findings(operations):
             if _equal(values, "arguments_fingerprint") and _equal(values, "output_fingerprint"):
                 polling.append(evidence)
     return batches, polling, large, observed
+
+
+def _observed_tool_work(operations):
+    batches, overlap, reuses, repeats = [], [], [], []
+    for operation in operations:
+        tools = [row for row in operation["tool_submissions"] if row["outcome"] == "succeeded"]
+        for row in (operation, *tools):
+            if row["outcome"] == "succeeded" and (batch := _batch_evidence(row)):
+                batches.append(batch)
+        for left, right in combinations(tools, 2):
+            first, second = left.get("dispatch_window"), right.get("dispatch_window")
+            evidence = {"request_keys": [left["request_key"], right["request_key"]],
+                        "parent_request_key": operation["request_key"]}
+            if first and second and first["round"] == second["round"]:
+                shared_ns = min(first["end_ns"], second["end_ns"]) - max(first["start_ns"], second["start_ns"])
+                if shared_ns > 0:
+                    overlap.append({**evidence, "round": first["round"], "overlap_ns": shared_ns})
+            observations = [row.get("tool_observation") or {} for row in (left, right)]
+            if all(row.get("read_only") for row in observations) and all(
+                _equal(observations, field)
+                for field in ("tool_fingerprint", "arguments_fingerprint", "output_fingerprint")
+            ):
+                repeats.append(evidence)
+        reuses.extend(row for row in operation.get("tool_reuses", []) if row["outcome"] == "succeeded")
+    return batches, overlap, reuses, repeats
+
+
+def _batch_evidence(row):
+    observation = row.get("tool_observation") or {}
+    provider = row.get("provider") or {}
+    items, requests = observation.get("batch_input_items", 0), provider.get("provider_requests")
+    children = provider.get("requests", [])
+    if (not observation.get("read_only") or items < 2 or requests is None or not requests
+            or any(child["settlement_state"] != "final" for child in children)):
+        return None
+    mapped = (items == observation.get("batch_output_items") and
+              observation["batch_input_order"] == observation.get("batch_output_order"))
+    identities = sorted({child["item_fingerprint"] for child in children if child.get("item_fingerprint")})
+    if not mapped:
+        pattern = "mapping_unverified"
+    elif requests == 1:
+        pattern = "single_request"
+    elif len(identities) == items and digest(identities) == observation.get("batch_input_membership"):
+        pattern = "per_item_requests"
+    else:
+        return None
+    return {"request_key": row["request_key"], "pattern": pattern, "input_items": items,
+            "provider_requests": requests, "output_bytes": observation.get("output_bytes"),
+            "ordered_mapping_verified": mapped}
 
 
 def _equal(rows, key):

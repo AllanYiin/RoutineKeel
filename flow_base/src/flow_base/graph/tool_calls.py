@@ -4,6 +4,7 @@ import asyncio
 import re
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from copy import deepcopy
+from time import perf_counter_ns
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from routinekeel_contracts.domain_assets import canonical_json
@@ -14,6 +15,8 @@ from ..efficiency import collection_enabled
 from ..outputs import reject_links
 from ..runtime import FlowError, atomic_json, digest
 from .external import receipt_path
+
+_PURE_BUILTINS = frozenset({"text.upper", "text.copy", "json.identity"})
 
 
 class ToolContext(BaseModel):
@@ -40,6 +43,7 @@ class ToolMode(BaseModel):
     max_rounds: int = Field(default=3, ge=2, le=3)
     max_tool_calls: int = Field(ge=1, le=12)
     context: ToolContext | None = None
+    reuse_verified_pure_calls: bool | None = None
 
     @field_validator("tools")
     @classmethod
@@ -78,7 +82,7 @@ def bind_tools(nodes, bindings, model_key, mode):
         resources = binding.get("resources") or {}
         provider = binding.get("provider")
         executable = (
-            provider == "builtin" and binding.get("tool") in {"text.upper", "text.copy", "json.identity"}
+            provider == "builtin" and binding.get("tool") in _PURE_BUILTINS
             or provider == "portable_local" and binding.get("qualification_receipt")
             or provider == "desktop_host" and binding.get("source_id") and binding.get("provider_tool")
         )
@@ -139,6 +143,9 @@ class ToolRoundJournal:
         self.deadline = deadline
         self.registry = task["scope"]["tool_registry"]
         self.context = mode.get("context")
+        self.reuse_verified_pure_calls = mode.get("reuse_verified_pure_calls") is True
+        self.observe = collection_enabled()
+        self.started_ns = perf_counter_ns()
         self.visible_results = {}
         self.reply_projections = {}
         self.asset_refs = set(refs(task["inputs"]))
@@ -224,7 +231,7 @@ class ToolRoundJournal:
             if existing is None:
                 new[ident] = {"name": name, "signature": signature, "outcome": "unknown", "arguments": arguments,
                               "operation_key": digest([self.operation_key, ident, signature])}
-                if collection_enabled():
+                if self.observe:
                     from ..efficiency.tool_observation import submitted_tool
 
                     new[ident]["tool_observation"] = submitted_tool(
@@ -235,10 +242,43 @@ class ToolRoundJournal:
         require(all(history.get(ident, {}).get("outcome", "succeeded") == "succeeded" for ident in approved),
                 "工具已有未確認或失敗的操作，須查原回執。")
         if new:
-            history.update(new)
-            self._save()
-            self._execute(new)
+            self._dispatch_new(history, new)
         return self._replies(approved, history)
+
+    def _dispatch_new(self, history, new):
+        physical, reused = {}, {}
+        previous = {}
+        if self.reuse_verified_pure_calls:
+            for entry in history.values():
+                if (entry["outcome"] == "succeeded" and "reused_from" not in entry and "outputs" in entry
+                        and digest(entry["outputs"]) == entry.get("outputs_hash")):
+                    previous.setdefault(entry["signature"], entry)
+        for ident, entry in new.items():
+            binding = self.registry[entry["name"]]["binding"]
+            if (self.reuse_verified_pure_calls and binding["provider"] == "builtin"
+                    and binding["tool"] in _PURE_BUILTINS):
+                source = previous.setdefault(entry["signature"], entry)
+                if source is not entry:
+                    entry["reused_from"] = source["operation_key"]
+                    reused[ident] = source
+                    continue
+            physical[ident] = entry
+        history.update(new)
+        self._save()
+        if physical:
+            self._execute(physical)
+        for ident, source in reused.items():
+            entry = new[ident]
+            entry["outcome"] = source["outcome"]
+            if source["outcome"] == "succeeded":
+                entry.update(outputs=source["outputs"], outputs_hash=source["outputs_hash"])
+            elif "error" in source:
+                entry["error"] = source["error"]
+        if reused:
+            self._save()
+        if any(entry["outcome"] == "unknown" for entry in new.values()):
+            raise FlowError("TOOL_RESULT_UNKNOWN", "MCP 工具已有領取且結果不明，須查原回執。")
+        require(all(entry["outcome"] == "succeeded" for entry in new.values()), "已派送的工具未全部完成。")
 
     def _replies(self, approved, history):
         replies, allowed_refs = [], set()
@@ -289,15 +329,30 @@ class ToolRoundJournal:
         return replies
 
     def _execute(self, entries):
+        round_number = len(self.state["model_requests"])
+
+        def invoke(target, entry):
+            started = perf_counter_ns() - self.started_ns
+            try:
+                result, error = self._invoke(target, entry), None
+            except Exception as exc:
+                result, error = None, exc
+            return result, error, started, perf_counter_ns() - self.started_ns
+
         with ThreadPoolExecutor(max_workers=len(entries)) as pool:
             futures = {}
             for entry in entries.values():
                 target = self.registry[entry["name"]]
-                futures[pool.submit(self._invoke, target, entry)] = entry
+                futures[pool.submit(invoke, target, entry)] = entry
             for future in as_completed(futures):
                 entry = futures[future]
+                result, error, started, finished = future.result()
+                if self.observe and round_number:
+                    entry["dispatch_window"] = {"round": round_number, "start_ns": started, "end_ns": finished}
                 try:
-                    outcome, outputs, receipt, children = future.result()
+                    if error is not None:
+                        raise error
+                    outcome, outputs, receipt, children = result
                     if receipt:
                         entry["provider_receipt"] = receipt
                     if children is not None:
@@ -311,9 +366,6 @@ class ToolRoundJournal:
                     code = getattr(error, "code", type(error).__name__)
                     entry.update(outcome="unknown" if code == "TOOL_RESULT_UNKNOWN" else "failed", error=code)
                 self._save()
-        if any(entry["outcome"] == "unknown" for entry in entries.values()):
-            raise FlowError("TOOL_RESULT_UNKNOWN", "MCP 工具已有領取且結果不明，須查原回執。")
-        require(all(entry["outcome"] == "succeeded" for entry in entries.values()), "已派送的工具未全部完成。")
 
     def _invoke(self, target, entry):
         from ..adapters.host_dispatch import dispatch_remaining

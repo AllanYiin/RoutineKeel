@@ -48,4 +48,8 @@ uv run --locked --project flow_base --extra mcp --group dev python -m pytest tes
 
 `efficiency_inspect` 的 `cost_accounting` 按服務、單位、費率及幣別列小計。已發布且合格的交付才計入分母；用量照實保留，零筆或缺少交付證據時單位成本顯示不可計。API 設定費率的估算和供應商回報金額各自列示。
 
+工具模式以 `tool_submissions` 顯示實際派送，`tool_reuses` 保留重用的呼叫與來源。宿主可在已核准的 `tool_mode` 設定 `reuse_verified_pure_calls: true`，讓同一次領取內、同一工具與相同參數的 `text.copy`、`text.upper` 或 `json.identity` 共用已核對的結果。每個工具呼叫 ID 仍有自己的回覆，並占用原有 `max_tool_calls` 額度。修改設定後須重新確認綁定。預設逐次派送。
+
+批量工具可用 `items` 和 `results` 各自承載含 `item_id` 的物件陣列。若工具同時提供完整的 `routinekeel/usage` 收據，檢核可比較底層請求數、輸出大小與逐項順序。效率報告保存項目數與指紋。原始輸出仍由流程合約提供。
+
 排隊中的工作只有提交編號。Worker 啟動後才會產生 Run；需要使用者判斷時會另外顯示待辦節點。當次 Run 已結束時，工作仍可能停在校閱點。宿主以 `pending` 的問題及實際輸入向使用者提問，再使用 `next_actions` 中相符的工具與版本回傳答覆。結果品質另由 `workflow_quality` 查詢。

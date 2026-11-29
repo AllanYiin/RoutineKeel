@@ -7,6 +7,7 @@ from ..usage import number
 
 _IDENTITY_ARGUMENTS = frozenset({"item_id", "record_id", "document_id", "page"})
 _FINGERPRINT = re.compile(r"[0-9a-f]{64}")
+_MAX_ITEMS = 256
 
 
 def submitted_tool(binding, arguments, *, ordinal=None):
@@ -25,6 +26,7 @@ def submitted_tool(binding, arguments, *, ordinal=None):
     builtin = binding.get("provider") == "builtin"
     readonly = ((binding.get("side_effect") == "none" or builtin)
                 and not binding.get("permissions"))
+    items = _item_keys(values.get("items"))
     return {
         "tool_fingerprint": tool,
         "arguments_fingerprint": digest(arguments),
@@ -32,15 +34,31 @@ def submitted_tool(binding, arguments, *, ordinal=None):
         "item_fingerprint": item,
         "read_only": readonly,
         "ordinal": ordinal,
+        **({"batch_input_items": len(items), "batch_input_order": digest(items),
+            "batch_input_membership": digest(sorted(items))} if items is not None else {}),
     }
 
 
 def received_tool(observation, outputs, outputs_hash=None):
+    items = _item_keys(outputs.get("results")) if "batch_input_items" in observation and isinstance(outputs, dict) else None
     return {
         **observation,
         "output_fingerprint": outputs_hash if outputs_hash is not None else digest(outputs),
         "output_bytes": len(canonical(outputs).encode("utf-8")),
+        **({"batch_output_items": len(items), "batch_output_order": digest(items)} if items is not None else {}),
     }
+
+
+def _item_keys(rows):
+    if not isinstance(rows, list) or len(rows) > _MAX_ITEMS:
+        return None
+    keys = []
+    for row in rows:
+        key = row.get("item_id") if isinstance(row, dict) else None
+        if not isinstance(key, str) or not 1 <= len(key) <= 256:
+            return None
+        keys.append(digest(key))
+    return keys if len(keys) == len(set(keys)) else None
 
 
 def safe_observation(value):
@@ -54,5 +72,13 @@ def safe_observation(value):
             fields[name] = field
     if not {"tool_fingerprint", "arguments_fingerprint"} <= fields.keys():
         return None
+    for side in ("input", "output"):
+        count, order = (f"batch_{side}_{suffix}" for suffix in ("items", "order"))
+        size, fingerprint = number(value.get(count)), value.get(order)
+        if size is not None and size <= _MAX_ITEMS and isinstance(fingerprint, str) and _FINGERPRINT.fullmatch(fingerprint):
+            fields.update({count: size, order: fingerprint})
+    membership = value.get("batch_input_membership")
+    if "batch_input_items" in fields and isinstance(membership, str) and _FINGERPRINT.fullmatch(membership):
+        fields["batch_input_membership"] = membership
     return {**fields, "ordinal": number(value.get("ordinal")), "output_bytes": number(value.get("output_bytes")),
             "read_only": value.get("read_only") is True}
