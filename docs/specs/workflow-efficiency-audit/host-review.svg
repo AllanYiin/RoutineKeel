@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 910 560" role="img" aria-labelledby="title description">
+<title id="title">宿主對話的修正比較示意</title>
+<desc id="description">比較結果就緒時顯示一個主要確認操作、試做狀態和可展開的摘要。</desc>
+<rect width="910" height="560" fill="#fff"/>
+<g font-family="Microsoft JhengHei,Noto Sans TC,sans-serif" fill="#152b49">
+  <text x="51" y="68" font-size="30" font-weight="700">檢查工具派工</text>
+  <text x="51" y="112" font-size="18">檢查完成　›　試做完成　›　查看差異</text>
+  <rect x="51" y="140" width="808" height="209" rx="13" fill="#edf3fa" stroke="#a7bcda"/>
+  <text x="78" y="182" font-size="22" font-weight="700">100 筆都符合原本要求</text>
+  <text x="78" y="220" font-size="18">原版逐筆送件，試做版一次送件。每筆結果及順序已核對。</text>
+  <text x="78" y="251" font-size="18">外部服務費用待查。採用前可以查看資料去向與回復方式。</text>
+  <rect x="78" y="273" width="205" height="48" rx="9" fill="#2458a6"/>
+  <text x="180" y="304" text-anchor="middle" font-size="18" font-weight="700" fill="#fff">查看採用確認</text>
+  <text x="310" y="303" font-size="17">保留原版</text>
+  <text x="51" y="395" font-size="19" font-weight="700">試做已完成</text>
+  <text x="51" y="430" font-size="16">工作記錄已保存，下次可繼續查看。</text>
+  <path d="M51 454 H859" stroke="#b9cbdf"/>
+  <text x="51" y="491" font-size="18" fill="#2458a6">展開時間、用量與證據</text>
+</g>
+</svg>

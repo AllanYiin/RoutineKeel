@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1020 510" role="img" aria-labelledby="title description">
+<title id="title">RoutineKeel 效率檢核模組與資料流</title>
+<desc id="description">宿主、CLI 和 MCP 共用工作流服務。檢核使用本機證據，修正走既有隔離試做與版本比較。</desc>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#526688"/></marker></defs>
+<rect width="1020" height="510" fill="#fff"/>
+<g font-family="Microsoft JhengHei,Noto Sans TC,sans-serif" fill="#152b49">
+  <text x="35" y="48" font-size="27" font-weight="700">效率檢核與修正的資料流</text>
+  <g fill="#edf3fa" stroke="#91a8c5">
+    <rect x="35" y="86" width="272" height="110" rx="12"/>
+    <rect x="374" y="86" width="272" height="110" rx="12"/>
+    <rect x="713" y="86" width="272" height="110" rx="12"/>
+    <rect x="35" y="326" width="272" height="120" rx="12"/>
+    <rect x="374" y="326" width="272" height="120" rx="12"/>
+    <rect x="713" y="326" width="272" height="120" rx="12"/>
+  </g>
+  <g text-anchor="middle" font-size="21" font-weight="700">
+    <text x="171" y="126">宿主對話、CLI、MCP</text><text x="510" y="126">WorkflowService</text><text x="849" y="126">檢核與比較</text>
+    <text x="171" y="370">傳統 Adapter／Graph</text><text x="510" y="370">本機證據及額度</text><text x="849" y="370">隔離試做與版本演進</text>
+  </g>
+  <g text-anchor="middle" font-size="16">
+    <text x="171" y="160">檢核摘要、確認與回復</text><text x="510" y="160">共用狀態與操作契約</text><text x="849" y="160">規則、覆蓋、發現、候選</text>
+    <text x="171" y="407">步驟、裝置、用量與執行證據</text><text x="510" y="407">事件、收據、SQLite 交易</text><text x="849" y="407">品質、差異、採用與回復</text>
+  </g>
+  <g fill="none" stroke="#526688" stroke-width="2" marker-start="url(#arrow)" marker-end="url(#arrow)">
+    <path d="M312 140 H369"/><path d="M651 140 H708"/>
+    <path d="M312 382 H369"/><path d="M849 201 V321"/><path d="M524 321 V264 H760 V201"/>
+  </g>
+  <path d="M510 201 V231 H171 V321" fill="none" stroke="#526688" stroke-width="2" marker-end="url(#arrow)"/>
+</g>
+</svg>
