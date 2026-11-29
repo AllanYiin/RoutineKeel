@@ -75,7 +75,10 @@ def index_source(root, name, payload, limit, *, provider=None):
 
 def reuse_source_index(metadata, provider, load_blob, source, limit):
     _, version, implementation = provider
-    if (metadata.get("provider_version"), metadata.get("provider_implementation")) != (version, implementation):
+    if (metadata.get("provider_version"), metadata.get("provider_implementation")) != (
+        version,
+        implementation,
+    ):
         return None
     try:
         load_blob(metadata["ir_sha256"])
@@ -87,14 +90,17 @@ def reuse_source_index(metadata, provider, load_blob, source, limit):
         return None
 
 
-def search_source(root, name, payload, context, query, *, route="auto", expected_provider=None, native_ir=None):
+def search_source(
+    root, name, payload, context, query, *, route="auto", expected_provider=None, native_ir=None
+):
     executable, version, implementation = document_provider(root, root)
     source = materialize_source(root, name, payload)
     with TemporaryDirectory(prefix="documa-query-", dir=root) as temporary:
         folder = Path(temporary)
         index = folder / "context.json"
-        if (expected_provider == (version, implementation)
-                and json.loads(context).get("metadata", {}).get("sourceName") == str(source)):
+        if expected_provider == (version, implementation) and json.loads(context).get(
+            "metadata", {}
+        ).get("sourceName") == str(source):
             index.write_bytes(context)
             if native_ir is not None:
                 ir = folder / "documa.ir.json"
@@ -106,10 +112,18 @@ def search_source(root, name, payload, context, query, *, route="auto", expected
             ocr_folder = folder / "ocr"
             ocr_folder.mkdir()
             selective = selective_pdf_ocr_provider(executable, version, folder)
-            candidate, receipt = build_pdf_ocr_candidate(executable, source, ir, ocr_folder, selective=selective)
+            candidate, receipt = build_pdf_ocr_candidate(
+                executable, source, ir, ocr_folder, selective=selective
+            )
             require_complete_pdf_ocr(receipt)
             if candidate is not None:
                 _, _, index = candidate
-        result = search_document_index(executable, index, query, directory=folder, route=route,
-                                       **({"include_pdf_spans": True} if receipt and receipt["mode"] == "image_ocr" else {}))
+        result = search_document_index(
+            executable,
+            index,
+            query,
+            directory=folder,
+            route=route,
+            **({"include_pdf_spans": True} if receipt and receipt["mode"] == "image_ocr" else {}),
+        )
         return {**result, **({"ocr": receipt} if receipt is not None else {})}

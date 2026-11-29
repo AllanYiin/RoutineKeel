@@ -6,7 +6,7 @@ from pathlib import Path
 
 from flow_base.core.run_context import activate
 from flow_base.efficiency.batch_capacity import plan_padded_batches
-from test_efficiency_evidence import assessment as assessment
+from test_efficiency_evidence import assessment as assessment  # noqa: PLC0414 - Re-export the pytest fixture.
 
 _WORKER = """
 import hashlib

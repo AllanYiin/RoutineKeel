@@ -21,12 +21,11 @@ def test_legacy_progress_snapshots_on_boundaries_and_catchable_failure(tmp_path)
         assert payload["total"] == 12
         writes.append([item["region_id"] for item in payload["regions"]])
 
-    with pytest.raises(RuntimeError, match="interrupt"):
-        with asr_state.legacy_progress(save, path) as update:
-            for number in range(7):
-                regions.append({"region_id": number, "status": "executed"})
-                update(regions, 12)
-            raise RuntimeError("interrupt")
+    with pytest.raises(RuntimeError, match="interrupt"), asr_state.legacy_progress(save, path) as update:
+        for number in range(7):
+            regions.append({"region_id": number, "status": "executed"})
+            update(regions, 12)
+        raise RuntimeError("interrupt")
     assert writes == [list(range(length)) for length in (1, 2, 4, 7)]
 
 

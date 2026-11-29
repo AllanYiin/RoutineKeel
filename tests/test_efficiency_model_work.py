@@ -1,8 +1,11 @@
 """Require observed Graph behavior before attributing skipped model work."""
 
 import pytest
-
-from flow_base.efficiency.model_work import _consumed_outputs, model_candidates, model_work_findings
+from flow_base.efficiency.model_work import (
+    _consumed_outputs,
+    model_candidates,
+    model_work_findings,
+)
 
 
 @pytest.mark.parametrize(("coverage", "outcome", "settlement", "expected"), [
@@ -42,7 +45,11 @@ def test_candidate_consumption_counts_selected_branch_and_judge_inputs():
 
 
 def test_unused_costed_port_excludes_review_and_named_output_consumers():
-    from flow_base.efficiency.graph_routes import observed_consumers, route_findings, route_observation
+    from flow_base.efficiency.graph_routes import (
+        observed_consumers,
+        route_findings,
+        route_observation,
+    )
 
     definitions = {"paid": {"id": "paid", "kind": "task"}, "review": {
         "id": "review", "kind": "human_review", "inputs": {"check": {"source": "artifact://paid/review"}},

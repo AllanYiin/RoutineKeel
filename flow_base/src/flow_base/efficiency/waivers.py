@@ -1,7 +1,7 @@
 """Retain explicit advisory exceptions for an exact efficiency evidence revision."""
 
 import re
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from ..blueprints.source import require
 from ..runtime import atomic_json, digest, read_json
@@ -27,7 +27,7 @@ def _timestamp(value):
     except (TypeError, ValueError):
         timestamp = None
     require(timestamp is not None and timestamp.tzinfo is not None, "例外期限需要含時區的 ISO 8601 時間。")
-    return timestamp.astimezone(timezone.utc)
+    return timestamp.astimezone(UTC)
 
 
 def _status(record, now):
@@ -40,7 +40,7 @@ def annotate(runtime, assessment):
     folder = runtime.home / "efficiency_waivers" / digest(assessment["subject"])
     if not folder.is_dir():
         return
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     for finding in assessment["findings"]:
         if finding["verdict"] not in _ADVISORY:
             continue
@@ -85,7 +85,7 @@ def manage(service, origin, *, action, finding_ref, owner=None, reason=None, exp
     require(isinstance(user_text, str) and 0 < len(user_text.strip()) <= 4096, "需要本次使用者實際回覆。")
     with runtime.state_lock("efficiency-waiver:" + digest([subject, finding_ref]), timeout=5):
         history = _history(path)
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         if action == "revoke":
             require(history and history[-1]["waiver_id"] == waiver_id, "效率例外已變更，請重讀收據。")
             last = history[-1]

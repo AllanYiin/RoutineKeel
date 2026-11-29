@@ -206,10 +206,18 @@ class Catalog:
 
     def available(self, policy, *, tool_refs=None):
         if tool_refs is None:
-            return {key: tool for key, tool in self.allowed(policy).items() if self.support(tool)[0]}
-        if not isinstance(tool_refs, (list, tuple)) or not tool_refs or any(
-            not isinstance(ref, str) or ref.count("@") != 1 or not all(ref.split("@")) for ref in tool_refs
-        ) or len(tool_refs) != len(set(tool_refs)):
+            return {
+                key: tool for key, tool in self.allowed(policy).items() if self.support(tool)[0]
+            }
+        if (
+            not isinstance(tool_refs, (list, tuple))
+            or not tool_refs
+            or any(
+                not isinstance(ref, str) or ref.count("@") != 1 or not all(ref.split("@"))
+                for ref in tool_refs
+            )
+            or len(tool_refs) != len(set(tool_refs))
+        ):
             raise StudioError("INPUT_INVALID", "分析工具須為不重複的工具識別碼與版本。")
         tools = {}
         for ref in sorted(tool_refs):

@@ -1,11 +1,15 @@
 """Safety and provenance checks for the named Stage 3 changes."""
 
 from copy import deepcopy
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
-from flow_base.efficiency.deterministic import deterministic_options, recorded_comparison, without_model_replies
+from flow_base.efficiency.deterministic import (
+    deterministic_options,
+    recorded_comparison,
+    without_model_replies,
+)
 from flow_base.efficiency.repair_recipe import (
     BATCH_ADAPTER,
     batch_uppercase,
@@ -131,7 +135,7 @@ def test_waiver_expires_and_does_not_follow_new_evidence_or_override_a_hard_gate
     service = WorkflowService(tmp_path)
     assessment = assessment_result(subject, "d" * 64, findings)
     monkeypatch.setattr(service, "inspect_efficiency", lambda **_: {"assessment": assessment})
-    now = datetime(2026, 11, 29, tzinfo=timezone.utc)
+    now = datetime(2026, 11, 29, tzinfo=UTC)
     monkeypatch.setattr(waivers, "datetime", SimpleNamespace(fromisoformat=datetime.fromisoformat, now=lambda _: now))
     form = {"action": "grant", "reason": "等待已指定裝置", "owner": "驗收人", "user_text": "確認本次暫緩",
             "expires_at": (now + timedelta(seconds=1)).isoformat()}

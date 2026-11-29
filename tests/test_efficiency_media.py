@@ -1,10 +1,9 @@
 """Media efficiency decisions attach to compatible, observed samples and work."""
 
 import pytest
-
 from flow_base.core.run_context import activate
 from flow_base.efficiency.operation_metrics import record_operation
-from test_efficiency_evidence import assessment as assessment
+from test_efficiency_evidence import assessment as assessment  # noqa: PLC0414 - Re-export the pytest fixture.
 
 
 @pytest.mark.parametrize(("kind", "metrics", "rule", "expected"), [

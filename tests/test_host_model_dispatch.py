@@ -404,11 +404,11 @@ def test_named_model_routing_compares_settled_runs_and_preserves_failed_attempts
             initial = read_json(GraphSession(runtime, first["session_id"]).path)
             models = {MODEL: {"easy": first["run_id"]}, standard: {}}
             texts = {"easy": "短字串", "hard": "例外規則", "limited": "複雜限制"}
-            for model in profiles:
+            for model, model_digest in profiles.items():
                 workflow = "graph_copy"
                 if model != MODEL:
                     catalog = read_json(desktop_test_catalog)
-                    catalog["tools"]["model-echo"]["model_profile"].update(model=model, digest=profiles[model])
+                    catalog["tools"]["model-echo"]["model_profile"].update(model=model, digest=model_digest)
                     atomic_json(desktop_test_catalog, catalog)
                     graph = initial["plan"]["graph"]
                     workflow = "graph_copy_route_alt"

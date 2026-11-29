@@ -5,7 +5,7 @@ import re
 from ..runtime import digest
 
 _FINGERPRINT = re.compile(r"[0-9a-f]{64}")
-_INLINE_MEDIA = re.compile(r"data:(?:image|audio|video)/[a-z0-9.+-]{1,64};base64,([A-Za-z0-9+/=_-]+)", re.I)
+_INLINE_MEDIA = re.compile(r"data:(?:image|audio|video)/[a-z0-9.+-]{1,64};base64,([A-Za-z0-9+/=_-]+)", re.IGNORECASE)
 _COUNTS = (
     "request_bytes", "message_count", "tool_replies", "retained_tool_replies",
     "tool_content_utf8_bytes", "tool_definition_count",

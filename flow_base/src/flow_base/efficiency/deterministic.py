@@ -4,6 +4,7 @@ import re
 
 from routinekeel_contracts.graph import GraphPort
 from routinekeel_contracts.graph_validator import compatible
+
 from ..blueprints.sessions import Assets, refs
 from ..blueprints.source import require
 from ..outputs import reject_links

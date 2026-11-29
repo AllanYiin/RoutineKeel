@@ -10,7 +10,7 @@ from flow_base.efficiency.operation_metrics import record_operation
 from flow_base.graph import documents
 from flow_base.runtime import FlowError, Runtime, digest
 from routinekeel_contracts.domain_assets import canonical_json
-from test_efficiency_evidence import assessment as assessment
+from test_efficiency_evidence import assessment as assessment  # noqa: PLC0414 - Re-export the pytest fixture.
 
 
 @pytest.fixture

@@ -412,8 +412,8 @@ def test_over_item_bound_creates_no_child_work(tmp_path):
 
 
 def test_static_expansion_is_evidence_only_for_a_valid_early_stop_graph(tmp_path):
-    from flow_base.efficiency.expansion import graph_expansion
     from flow_base.efficiency.dispatch_assessment import static_expansion_finding
+    from flow_base.efficiency.expansion import graph_expansion
 
     graph = loop_graph(False, limit=20)
     estimates = graph_expansion(graph)

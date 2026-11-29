@@ -3,8 +3,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from flow_base.engine import merge
 from flow_base.efficiency.resource_signals import cuda_host_evidence
+from flow_base.engine import merge
 from flow_base.resources import check_resource, ensure_resource, resource_path
 from flow_base.runtime import (
     FlowError,

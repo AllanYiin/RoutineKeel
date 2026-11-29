@@ -287,11 +287,14 @@ def test_identical_image_parts_share_pixels_but_each_source_remains_citable(tmp_
     def cite_alias(result, context, _call):
         alias = context["sources"][1]
         result["ir"]["evidence"][0].update(
-            source_id=alias["source_id"], source_version=alias["source_version"],
+            source_id=alias["source_id"],
+            source_version=alias["source_version"],
             evidence_locator=alias["path"] + ":region=0.1,0.1,0.8,0.8",
         )
 
-    studio, project, original, path, planner, _, _ = setup_image(tmp_path, VisionFixture(cite_alias))
+    studio, project, original, path, planner, _, _ = setup_image(
+        tmp_path, VisionFixture(cite_alias)
+    )
     with studio:
         alias = tmp_path / "alias.png"
         identical = tmp_path / "identical.png"
@@ -304,7 +307,11 @@ def test_identical_image_parts_share_pixels_but_each_source_remains_citable(tmp_
         assert alias.read_bytes() != path.read_bytes()
         sources = [original]
         for item in (alias, identical, different):
-            sources.append(studio.sources.import_path(project.project_id, studio.projects.get(project.project_id).version, item))
+            sources.append(
+                studio.sources.import_path(
+                    project.project_id, studio.projects.get(project.project_id).version, item
+                )
+            )
         transcodes = []
         image_part = discovery.image_part
 
@@ -318,19 +325,30 @@ def test_identical_image_parts_share_pixels_but_each_source_remains_citable(tmp_
         context = context_from_messages(messages)
         assert [source["image_index"] for source in context["sources"]] == [1, 1, 1, 2]
         assert len({source["source_id"] for source in context["sources"]}) == 4
-        assert context["image_policy"]["count"] == 2 and context["image_policy"]["source_count"] == 4
+        assert (
+            context["image_policy"]["count"] == 2 and context["image_policy"]["source_count"] == 4
+        )
         assert len(transcodes) == 3
-        for part, pixel in zip(messages[1]["content"][1:], ((255, 255, 255), (15, 36, 80)), strict=True):
-            with Image.open(io.BytesIO(base64.b64decode(part["image_url"]["url"].split(",", 1)[1]))) as actual:
+        for part, pixel in zip(
+            messages[1]["content"][1:], ((255, 255, 255), (15, 36, 80)), strict=True
+        ):
+            with Image.open(
+                io.BytesIO(base64.b64decode(part["image_url"]["url"].split(",", 1)[1]))
+            ) as actual:
                 assert actual.size == (640, 320) and actual.getpixel((9, 9)) == pixel
         estimate = input_reservation(messages, 65536)
         assert 2 * 65536 < estimate < 3 * 65536
         finished = list(planner.run(prepared, authorized_hash=prepared.request_hash))[-1]
         revision = studio.projects.get_revision(project.project_id, finished["revision_id"])
         evidence = revision.ir["evidence"][0]
-        assert evidence["source_id"] == sources[1].source_id and evidence["evidence_locator"].startswith("alias.png:region=")
-        assert planner.ledger.summary(project.project_id)["receipts"][0]["reserved"] == planner.budget.cost(
-            estimate, planner.budget.max_output_tokens,
+        assert evidence["source_id"] == sources[1].source_id and evidence[
+            "evidence_locator"
+        ].startswith("alias.png:region=")
+        assert planner.ledger.summary(project.project_id)["receipts"][0][
+            "reserved"
+        ] == planner.budget.cost(
+            estimate,
+            planner.budget.max_output_tokens,
         )
 
 

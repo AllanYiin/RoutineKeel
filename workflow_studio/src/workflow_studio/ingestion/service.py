@@ -132,9 +132,16 @@ class SourceService:
             sources.append((relative, payload, hashlib.sha256(payload).hexdigest()))
         if not sources or len(sources) > self.limits.max_files:
             raise StudioError("INPUT_INVALID", "來源檔案數量不符合限制。")
-        content_hash = hashlib.sha256(canonical_json({
-            "files": [{"path": relative, "sha256": fingerprint} for relative, _, fingerprint in sources]
-        }).encode()).hexdigest()
+        content_hash = hashlib.sha256(
+            canonical_json(
+                {
+                    "files": [
+                        {"path": relative, "sha256": fingerprint}
+                        for relative, _, fingerprint in sources
+                    ]
+                }
+            ).encode()
+        ).hexdigest()
 
         db = self.repository.connection
         self.projects._editable(db, project_id, expected_version)
@@ -142,8 +149,15 @@ class SourceService:
         previous = self.get(project_id, previous_id) if previous_id else None
         if previous and previous.status != "active":
             raise StudioError("SOURCE_REMOVED", "請新增來源，不能覆寫已移除的來源。")
-        reusable = {(item["sha256"], Path(item["path"]).suffix.lower()): item["documa"]
-                    for item in previous.manifest["files"] if "documa" in item} if previous else {}
+        reusable = (
+            {
+                (item["sha256"], Path(item["path"]).suffix.lower()): item["documa"]
+                for item in previous.manifest["files"]
+                if "documa" in item
+            }
+            if previous
+            else {}
+        )
         provider = None
         refreshed_indexes = False
         for relative, payload, fingerprint in sources:
@@ -158,10 +172,16 @@ class SourceService:
                     provider = document_provider(self.repository.root, self.repository.root)
                 document = reusable.get((fingerprint, suffix), {})
                 location = document_source_path(self.repository.root, relative, fingerprint)
-                preview = reuse_source_index(document, provider, self._blob, location, self.limits.preview_chars)
+                preview = reuse_source_index(
+                    document, provider, self._blob, location, self.limits.preview_chars
+                )
                 if preview is None:
                     preview, document, derived = index_source(
-                        self.repository.root, relative, payload, self.limits.preview_chars, provider=provider
+                        self.repository.root,
+                        relative,
+                        payload,
+                        self.limits.preview_chars,
+                        provider=provider,
                     )
                     blobs.update(derived)
                     refreshed_indexes = True
@@ -330,9 +350,13 @@ class SourceService:
             self._blob(record["documa"]["index_sha256"]),
             query,
             route=route,
-            expected_provider=(record["documa"].get("provider_version"),
-                               record["documa"].get("provider_implementation")),
-            native_ir=self._blob(record["documa"]["ir_sha256"]) if image_ocr and Path(relative).suffix.lower() == ".pdf" else None,
+            expected_provider=(
+                record["documa"].get("provider_version"),
+                record["documa"].get("provider_implementation"),
+            ),
+            native_ir=self._blob(record["documa"]["ir_sha256"])
+            if image_ocr and Path(relative).suffix.lower() == ".pdf"
+            else None,
         )
         if self.get(project_id, source_id, version=source.version).status != "active":
             raise StudioError("SOURCE_REMOVED", "查詢期間移除了來源。")

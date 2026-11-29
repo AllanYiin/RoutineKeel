@@ -7,7 +7,14 @@ from typing import Literal
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 
 from ..blueprints.source import require
 from ..efficiency import collection_enabled
@@ -17,7 +24,12 @@ from ..graph.external import record_observation
 from ..graph.session import checked_value
 from ..graph.tool_calls import ToolMode, ToolRoundJournal, tool_definitions
 from ..runtime import FlowError, digest
-from .host_dispatch import _reconcile, _validator, dispatch_remaining, record_expired_dispatch
+from .host_dispatch import (
+    _reconcile,
+    _validator,
+    dispatch_remaining,
+    record_expired_dispatch,
+)
 
 
 class ContextBudget(BaseModel):
@@ -228,9 +240,9 @@ def _run_model(service, session_id, task, view, body, schema, opener, journal, o
             journal.reject_context(len(payload))
             return "", view, count, journal.usage, False
         context = measure_context(request_body, payload, prior_tool_replies) if collect else None
-        if context is not None and policy and policy.get("required_output_fields"):
-            if projection := journal.measure_projections(request_body["messages"]):
-                context["tool_projection"] = projection
+        if (context is not None and policy and policy.get("required_output_fields")
+                and (projection := journal.measure_projections(request_body["messages"]))):
+            context["tool_projection"] = projection
         if budget:
             estimate = {"method": "utf8_with_template_reserve", "request_bytes": len(payload),
                         "template_reserve_tokens": budget["template_reserve_tokens"],

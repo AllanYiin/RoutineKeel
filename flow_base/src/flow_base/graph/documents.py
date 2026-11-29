@@ -66,7 +66,7 @@ def index_documents(runtime, assets, inputs):
                 _INDEX,
                 [token, version, implementation],
                 lambda source=source: _build(executable, assets, source, version),
-                valid=lambda record: _intact(assets, record, source),
+                valid=lambda record, source=source: _intact(assets, record, source),
             )
             indexes[token] = record
             reused += int(hit)
@@ -162,7 +162,7 @@ def search_indexes(runtime, assets, indexes, query, *, route="auto", max_evidenc
                     record = prepared["index"]
                     context = assets.resolve(record["index"])
 
-            def search():
+            def search(context=context, ocr=ocr):
                 return search_document_index(executable, context, query, directory=assets.root, route=route,
                                              **({"include_pdf_spans": True} if ocr and ocr["mode"] == "image_ocr" else {}))
 

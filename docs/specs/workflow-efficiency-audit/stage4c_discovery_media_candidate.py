@@ -2,15 +2,14 @@
 
 import argparse
 import json
-from pathlib import Path
 import subprocess
 import sys
+from pathlib import Path
 from tempfile import TemporaryDirectory
 from urllib.parse import urlsplit
 from urllib.request import ProxyHandler, Request, build_opener
 
 from PIL import Image, ImageDraw, ImageFont
-
 
 MODEL = "gemma4:e2b"
 TOOL = "fixture.rare_copy@1.0.0"

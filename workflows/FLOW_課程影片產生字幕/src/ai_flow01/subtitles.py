@@ -3,9 +3,9 @@ from __future__ import annotations
 
 import re
 
-from flow_base.runtime import FlowError, atomic_json, read_json, sha256
 from flow_base.efficiency.operation_metrics import record_operation
 from flow_base.efficiency.resource_signals import cuda_host_evidence
+from flow_base.runtime import FlowError, atomic_json, read_json, sha256
 
 from .contracts import Segment
 from .resources import SEPARATOR, SEPARATOR_PROFILE, catalogue, resource_path

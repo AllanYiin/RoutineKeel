@@ -3,10 +3,9 @@
 import argparse
 import asyncio
 import json
-from pathlib import Path
 import sys
+from pathlib import Path
 from tempfile import TemporaryDirectory
-
 
 PROFILES = (("gemma_single", "gemma4:e2b", 1), ("gemma_packed", "gemma4:e2b", 4),
             ("gpt_oss_single", "gpt-oss:20b", 1))

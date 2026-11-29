@@ -55,7 +55,9 @@ class DiscoveryPlanner:
         self.studio, self.provider, self.budget, self.policy = studio, provider, budget, tool_policy
         self.events, self.ledger = EventStore(studio.repository), UsageLedger(studio.repository)
 
-    def prepare(self, project_id: str, source_ids: list[str], *, tool_refs=None) -> PreparedDiscovery:
+    def prepare(
+        self, project_id: str, source_ids: list[str], *, tool_refs=None
+    ) -> PreparedDiscovery:
         from ..compiler.handlers import generation_contract
 
         project = self.studio.projects.get(project_id)
@@ -100,7 +102,9 @@ class DiscoveryPlanner:
                         if payload_hash not in sent_images:
                             image_size += len(part["image_url"]["url"])
                             if image_size > REQUEST_LIMIT:
-                                raise StudioError("INPUT_INVALID", "圖片總量超過單次分析限制，請縮小選取範圍。")
+                                raise StudioError(
+                                    "INPUT_INVALID", "圖片總量超過單次分析限制，請縮小選取範圍。"
+                                )
                             image_parts.append(part)
                             sent_images[payload_hash] = len(image_parts)
                         cached = (sent_images[payload_hash], transmission)
@@ -159,9 +163,11 @@ class DiscoveryPlanner:
             if image_sources > len(image_parts):
                 content["image_policy"].update(
                     source_count=image_sources,
-                    note=("User-configured reservation estimate; provider billing may differ. Each source's one-based "
-                          "image_index points to its full-resolution pixels after orientation and metadata removal. "
-                          "Sources with identical transmitted pixels share the same image part. Cite the selected source path."),
+                    note=(
+                        "User-configured reservation estimate; provider billing may differ. Each source's one-based "
+                        "image_index points to its full-resolution pixels after orientation and metadata removal. "
+                        "Sources with identical transmitted pixels share the same image part. Cite the selected source path."
+                    ),
                 )
         if settings.get("runtime_enabled"):
             content["runtime_model_defaults"] = {
@@ -265,7 +271,9 @@ class DiscoveryPlanner:
 
     def _run_once(self, prepared, *, authorized_hash, cancelled, messages, attempt):
         # Rebuild before any model call: changed source, model, destination or project invalidates consent.
-        fresh = self.prepare(prepared.project_id, [r[0] for r in prepared.source_refs], tool_refs=prepared.tool_refs)
+        fresh = self.prepare(
+            prepared.project_id, [r[0] for r in prepared.source_refs], tool_refs=prepared.tool_refs
+        )
         if fresh != prepared:
             raise StudioError("REVISION_CONFLICT", "分析範圍已變動，請重新確認。")
         if self.provider.external and authorized_hash != prepared.request_hash:

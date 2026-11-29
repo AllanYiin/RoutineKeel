@@ -47,7 +47,7 @@ RoutineKeel 想解決的是這段「從作者的方法到他人能穩定使用�
 
 ## 第一次使用
 
-從 GitHub Releases 下載 `RoutineKeel-workspace-0.4.0.zip` 並解壓到新的資料夾。完整包內的 `README.md` 會帶你接好桌面對話與兩個參考流程。交付目錄內的 `SHA256SUMS` 可核對五份 ZIP。
+從 GitHub Releases 下載 `RoutineKeel-workspace-0.4.5.zip` 並解壓到新的資料夾。完整包內的 `README.md` 會帶你接好桌面對話與兩個參考流程。交付目錄內的 `SHA256SUMS` 可核對五份 ZIP。
 
 完整候選包內有 Studio、底座與兩個待安裝的參考流程 ZIP。全包第一次解壓時，`workflows/` 為空。要使用範例時，從 `examples/workflows/` 選一個 ZIP，解壓到同一個 `RoutineKeel/`。接好本機工作區後，在桌面對話說明任務即可建立可續編的訪談。宿主可用專案、工作或執行編號接回上次進度。[對話操作說明](workflow_studio/docs/host-conversation.md)
 
@@ -151,7 +151,7 @@ GitHub 原始碼、Release 解壓結果與本機使用採相同的目錄結構�
 - **換電腦**：可攜帶底座與流程包，在新電腦重新建立環境；`.venv` 不應當成跨作業系統的可攜程式。大型資源可使用底座提供的資源匯出／匯入功能，設定與成果另行備份。
 - **分享給學員**：交付乾淨的啟動包或「一份底座＋需要的流程」。不要把自己的影片、逐字稿、Session 紀錄、API 金鑰或個人快取一起分享。
 
-RoutineKeel 0.4.0 包含 **底座 0.4.0、Studio 0.4.0、字幕流程 0.5.2、檔案複製範例 0.2.4**。工作流設計與定稿已在 Windows 和 WSL 做過裝包與執行驗收。Cowork 的定稿與執行及原生 macOS 桌面操作留待實機驗收。 [工作流整併驗收](docs/specs/workflow-design-finalization/verification.md) · [本機驗收報告](docs/test-report-next.md)
+RoutineKeel 0.4.5 包含 **底座 0.4.5、Studio 0.4.5、字幕流程 0.5.2、檔案複製範例 0.2.4**。新增工作流效率檢核，可查核派送、用量、成本與回復證據。Cowork 的定稿與執行及原生 macOS 桌面操作留待實機驗收。 [效率檢核驗收](docs/specs/workflow-efficiency-audit/verification.md) · [工作流整併驗收](docs/specs/workflow-design-finalization/verification.md)
 
 ## 想維護或增加流程？
 

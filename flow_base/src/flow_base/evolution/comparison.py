@@ -211,7 +211,10 @@ def compare(service, folder, state, baseline, params):
     holdout_hash = digest(case_content(workspace, held))
     baseline_records = None
     if recorded:
-        from ..efficiency.deterministic import match_recorded_runs, without_model_replies
+        from ..efficiency.deterministic import (
+            match_recorded_runs,
+            without_model_replies,
+        )
 
         node_path = recorded["node_path"]
         old, new, defects, held = (without_model_replies(cases, node_path) for cases in (old, new, defects, held))

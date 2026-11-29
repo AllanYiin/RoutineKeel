@@ -2,7 +2,11 @@
 
 import json
 
-from flow_base.efficiency.model_context import context_findings, measure_context, safe_context
+from flow_base.efficiency.model_context import (
+    context_findings,
+    measure_context,
+    safe_context,
+)
 
 
 def test_context_measurements_report_inline_media_large_schema_and_duplicate_instructions():

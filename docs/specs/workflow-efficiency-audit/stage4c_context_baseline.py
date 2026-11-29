@@ -16,8 +16,10 @@ def observe(rounds):
     class Journal:
         max_rounds = rounds
         context = None
-        registry = {}
-        usage = {}
+
+        def __init__(self):
+            self.registry = {}
+            self.usage = {}
 
         def begin_model_call(self, _context=None):
             pass

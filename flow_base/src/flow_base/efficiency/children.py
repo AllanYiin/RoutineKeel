@@ -6,7 +6,14 @@ from ..runtime import canonical, digest
 from ..usage import number
 from .evidence import TOKEN_UNITS, reported_token_units
 from .metering import safe_metering
-from .model_context import safe_context, safe_context_limit, safe_duration, safe_finish, safe_token_budget, token_budget_issue
+from .model_context import (
+    safe_context,
+    safe_context_limit,
+    safe_duration,
+    safe_finish,
+    safe_token_budget,
+    token_budget_issue,
+)
 from .tool_observation import received_tool, safe_observation, submitted_tool
 
 MCP_USAGE_KEY = "routinekeel/usage"

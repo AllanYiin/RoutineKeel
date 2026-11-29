@@ -2,7 +2,10 @@
 
 import pytest
 from flow_base.efficiency.inference_assessment import inference_findings
-from flow_base.efficiency.resource_signals import collect_backend_profiling, normalize_profiling
+from flow_base.efficiency.resource_signals import (
+    collect_backend_profiling,
+    normalize_profiling,
+)
 from flow_base.efficiency.worker_metrics import distribution, normalize_measurement
 
 

@@ -123,7 +123,7 @@ def test_separator_profiles_actual_inference_mode_and_padding(monkeypatch):
     torch = pytest.importorskip("torch")
 
     class Separator(torch.nn.Module):
-        sources = ["vocals"]
+        sources = ("vocals",)
 
         def forward(self, tensor):
             return tensor[:, None, :, :]

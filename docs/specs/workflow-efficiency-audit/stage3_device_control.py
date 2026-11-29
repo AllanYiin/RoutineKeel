@@ -6,7 +6,7 @@ import json
 import sys
 import tempfile
 import zipfile
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from flow_base.core.service import WorkflowService
@@ -102,7 +102,7 @@ def control(root):
     scope = {"finding_ref": finding["finding_ref"], "user_text": "隔離測具暫准延後裝置重驗"}
     waiver = service.workflow_evolution(work_id, "efficiency_waiver", {
         **scope, "action": "grant", "owner": "CPU 測具負責人", "reason": "等待隔離 CPU 試做",
-        "expires_at": (datetime.now(timezone.utc) + timedelta(minutes=10)).isoformat(),
+        "expires_at": (datetime.now(UTC) + timedelta(minutes=10)).isoformat(),
     })
     try:
         service.workflow_evolution(work_id, "prepare_efficiency", request)

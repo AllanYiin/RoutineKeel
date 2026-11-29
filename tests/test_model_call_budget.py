@@ -2,9 +2,9 @@ import hashlib
 import importlib.util
 import io
 import json
-from pathlib import Path
 import runpy
 import sys
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -356,8 +356,8 @@ def test_course_qualification_cli_checks_item_identity_and_text_quality(
     if version != "0.2.0":
         cases.append({"id": "protected-condition-and-filler", "inputs": {"segments": [
             {"id": "condition", "original": source, "language": "zh-TW", "preserve": ["只有 A17 顯示未鎖定", "2 mm"]},
-        ]}, "expected": {"edits": [dict(id="condition", original=source, revised=revised,
-                                      changes=["移除贅詞"], needs_review=False, deleted=False)]}})
+        ]}, "expected": {"edits": [{"id": "condition", "original": source, "revised": revised,
+                                    "changes": ["移除贅詞"], "needs_review": False, "deleted": False}]}})
     entry = GUIDE / "qualify_course_host.py"
     facts = {"model_version": "test-model", "version": version,
              "model_call_batch": RESOURCES["model_call_batch"], "input_schema": {
@@ -380,7 +380,7 @@ def test_course_qualification_cli_checks_item_identity_and_text_quality(
         batches = []
         for start in range(0, len(ids), 4):
             batch = ids[start:start + 4]
-            row = dict(index=len(batches) + 1, elapsed_ms=1, outcome="succeeded")
+            row = {"index": len(batches) + 1, "elapsed_ms": 1, "outcome": "succeeded"}
             if version != "0.2.0":
                 row.update(items=len(batch), completed_items=len(batch), item_check="passed",
                            item_fingerprint=digest(batch))
@@ -390,7 +390,7 @@ def test_course_qualification_cli_checks_item_identity_and_text_quality(
                                  "model_calls": len(batches), "elapsed_ms": len(batches), "batches": batches,
                              }})
     if defect == "missing_item_proof":
-        observations[1]["measurement"]["batches"][0] = dict(index=1, elapsed_ms=1, outcome="succeeded")
+        observations[1]["measurement"]["batches"][0] = {"index": 1, "elapsed_ms": 1, "outcome": "succeeded"}
     if defect == "wrong_item_order":
         ids = [segment["id"] for segment in reversed(cases[1]["inputs"]["segments"])]
         observations[1]["measurement"]["batches"][0]["item_fingerprint"] = digest(ids)

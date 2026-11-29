@@ -18,7 +18,7 @@ from flow_base.efficiency.operation_metrics import record_operation
 from flow_base.execution.deadline import operation_deadline
 from flow_base.resources import ensure_resource, resource_path
 from flow_base.runtime import FlowError, atomic_json, require_space, sha256
-from test_efficiency_evidence import assessment as assessment
+from test_efficiency_evidence import assessment as assessment  # noqa: PLC0414 - Re-export the pytest fixture.
 
 
 @pytest.mark.parametrize(("rule", "kind", "healthy", "change", "verdict"), [

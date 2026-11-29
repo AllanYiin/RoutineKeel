@@ -145,10 +145,10 @@ def _journal(folder, key):
 
 def _before_send(path, deadline, cancellation):
     marker = path.with_suffix(".cancel")
-    for path in (marker, cancellation):
-        if path is not None:
-            reject_links(path)
-            if path.is_file():
+    for cancel_path in (marker, cancellation):
+        if cancel_path is not None:
+            reject_links(cancel_path)
+            if cancel_path.is_file():
                 return "MODEL_BATCH_CANCELLED", 0
     remaining = min(180, deadline - time()) if deadline is not None else 180
     return ("MODEL_BATCH_DEADLINE", 0) if remaining <= 0 else (None, remaining)

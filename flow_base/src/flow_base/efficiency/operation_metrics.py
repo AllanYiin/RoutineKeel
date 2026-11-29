@@ -74,9 +74,9 @@ def _normalized(kind, data):
             fields[key] = value
     for key in _TIMES.get(kind, ()):
         value = data.get(key)
-        if type(value) in (int, float) and -86_400_000 <= value <= 86_400_000 and math.isfinite(value):
-            if value >= 0 or key == "remaining_ms":
-                fields[key] = value
+        if (type(value) in (int, float) and -86_400_000 <= value <= 86_400_000 and math.isfinite(value)
+                and (value >= 0 or key == "remaining_ms")):
+            fields[key] = value
     for key in _FLAGS.get(kind, ()):
         if type(data.get(key)) is bool:
             fields[key] = data[key]
