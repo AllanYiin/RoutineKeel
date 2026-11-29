@@ -143,7 +143,22 @@ def verify(req):
     return {"ok": True, "device": device, "fallback": fallback, "python": sys.version.split()[0],
             "engine": "faster-whisper", "model": req.get('model'), "model_revision": req.get('model_revision'),
             "compute_type": 'float16' if device == 'cuda' else 'int8',
-            "versions": {name: importlib.metadata.version(name) for name in ["faster-whisper", "ctranslate2", "av", "onnxruntime"]}}
+            "versions": {name: importlib.metadata.version(name) for name in ["faster-whisper", "ctranslate2", "av", "onnxruntime"]},
+            "execution_device": {"observed": device, "executed": 1, "cached": 0},
+            "execution_profiling": _asr_profiling(req, model)}
+
+
+def _asr_profiling(req, model):
+    engine = sys.modules.get("ctranslate2")
+    precision = getattr(getattr(model, "model", None), "compute_type", None)
+    selected = req.get("device")
+    inference = {"inference_only": True, "observed_precision": precision, "precision_verified": bool(precision)}
+    if selected in {"cpu", "cuda"}:
+        inference["requested_precision"] = "float16" if selected == "cuda" else "int8"
+    if req.get("word_timestamps_required") is True:
+        inference.update(requested_outputs=1, required_outputs=1, output_contract_checked=True)
+    return {"device": {"engine": "ctranslate2", "engine_version": getattr(engine, "__version__", None)},
+            "inference": inference}
 
 
 def merge_speech_regions(regions, sample_rate=16000, max_gap_seconds=1.0, max_seconds=30.0):
@@ -259,6 +274,10 @@ def transcribe(req):
     return _transcribe_regions(req, None)
 
 
+def _since(started):
+    return (time.monotonic_ns() - started) / 1_000_000
+
+
 def _transcribe_regions(req, archive):
     import numpy as np
     from opencc import OpenCC
@@ -280,13 +299,26 @@ def _transcribe_regions(req, archive):
         settings['allow_cpu_fallback'] = req.get('allow_cpu_fallback')
     worker_hash = file_hash(__file__)
     model = None
+    observed_device = None
+    observed_fallback = None
+    cache_evidence = hashlib.sha256()
+    executed_regions = 0
+    collect = req.get("collect_performance") is True
+    phases = {"preparation": 0.0, "load": 0.0, "inference": 0.0}
+    longest_shard = 0.0
+    item_samples = []
+    processed_samples = useful_samples = 0
+    previous_start = previous_end = -1
+    ordered_regions = True
     device, fallback = req.get('device', 'cpu'), None
     rows, original_text, metrics, progress = [], {}, {}, []
     detected_language = req.get('language')
     if regions:
         print(json.dumps({'event':'progress','completed':0,'total':total,'unit':'區段','label':'語音辨識'}),flush=True)
     for index, region in enumerate(regions, 1):
+        open_started = time.monotonic_ns() if collect else None
         source, evidence = _region_audio(manifest_path, region, archive)
+        open_ms = _since(open_started) if collect else 0
         signature = value_hash({'schema': 1, 'region': evidence, 'settings': settings, 'worker': worker_hash})
         checkpoint = checkpoints / f"region_{region['id']:05d}.json"
         result = None
@@ -294,13 +326,20 @@ def _transcribe_regions(req, archive):
             prior = json.loads(checkpoint.read_text(encoding='utf-8'))
             if prior['signature'] == signature and prior['sha256'] == value_hash(prior['result']):
                 result = prior['result']
+                cache_evidence.update((signature + prior['sha256']).encode("ascii"))
         except (OSError, ValueError, KeyError, TypeError):
             pass
         status = 'cached' if result is not None else 'executed'
         if result is None:
             if model is None:
-                model, device, fallback = load_model(req)
+                load_started = time.monotonic_ns() if collect else None
+                model, observed_device, observed_fallback = load_model(req)
+                if collect:
+                    phases["load"] += _since(load_started)
+            decode_started = time.monotonic_ns() if collect else None
             audio = read_pcm(source).astype(np.float32) / 32768.0
+            prepare_ms = open_ms + _since(decode_started) if collect else 0
+            infer_started = time.monotonic_ns() if collect else None
             segments, info = model.transcribe(audio, language=req.get('language'), beam_size=req.get('beam_size', 5),
                                              vad_filter=False, word_timestamps=True, condition_on_previous_text=False,
                                              initial_prompt=req.get('prompt') or None)
@@ -316,8 +355,24 @@ def _transcribe_regions(req, archive):
                               'words': [{'start': round(w.start + offset, 6), 'end': round(w.end + offset, 6), 'word': convert(w.word)}
                                         for w in (segment.words or []) if w.end >= w.start],
                               'metrics': {name: getattr(segment, name, None) for name in ('avg_logprob', 'no_speech_prob', 'compression_ratio')}})
-            result = {'segments': items, 'language': info.language, 'device': device, 'fallback': fallback}
+            if collect:
+                infer_ms = _since(infer_started)
+                phases["preparation"] += prepare_ms
+                phases["inference"] += infer_ms
+                longest_shard = max(longest_shard, prepare_ms + infer_ms)
+                size = len(audio)
+                processed_samples += size
+                start_sample = round(region['start'] * 16000)
+                end_sample = start_sample + size
+                ordered_regions = ordered_regions and start_sample >= previous_start
+                useful_samples += max(0, end_sample - max(previous_end, start_sample))
+                previous_start, previous_end = start_sample, max(previous_end, end_sample)
+                if len(item_samples) < 64:
+                    item_samples.append({"size": size, "prepare_ms": prepare_ms, "inference_ms": infer_ms})
+            result = {'segments': items, 'language': info.language, 'device': observed_device,
+                      'fallback': observed_fallback}
             save(checkpoint, {'signature': signature, 'sha256': value_hash(result), 'result': result})
+            executed_regions += 1
         detected_language = detected_language or result['language']
         device, fallback = result['device'], result['fallback']
         for segment in result['segments']:
@@ -334,6 +389,8 @@ def _transcribe_regions(req, archive):
             save(target.with_suffix('.progress.json'), {'regions': progress, 'total': total})
         print(json.dumps({'event':'progress','completed':index,'total':total,
                           'unit':'區段','label':'語音辨識','region_status':status}),flush=True)
+    if executed_regions:
+        device, fallback = observed_device, observed_fallback
     data = {'segments': rows, 'recognizer_text': original_text, 'recognition_metrics': metrics,
             'language': detected_language, 'duration': plan['duration'],
             'duration_after_vad': sum(r['end'] - r['start'] for r in plan['regions']),
@@ -343,7 +400,33 @@ def _transcribe_regions(req, archive):
         data.update(preprocessing=plan['preprocessing'], skipped_silence=plan['skipped_silence'],
                     vad_parameters=plan['parameters'], analysis_audio_sha256=plan['analysis_audio_sha256'])
     save(target, data)
-    return {'segments': len(rows), 'device': device, 'regions': len(progress)}
+    response = {'segments': len(rows), 'device': device, 'regions': len(progress),
+            'execution_device': {'observed': observed_device, 'executed': executed_regions,
+                                 'cached': total - executed_regions,
+                                 'backend': 'ctranslate2',
+                                 'precision': ('float16' if observed_device == 'cuda' else 'int8')
+                                 if executed_regions else None,
+                                 'fallback_reason': observed_fallback,
+                                 'cache_evidence': cache_evidence.hexdigest() if total > executed_regions else None}}
+    if collect:
+        response["execution_performance"] = {
+            "schema_version": 1, "unit": "audio_samples", "timing_basis": "blocking_completion",
+            "completed_items": executed_regions, "cached_items": total - executed_regions,
+            "model_loads": int(model is not None), "batches": executed_regions,
+            "single_item_batches": executed_regions, "processed_units": processed_samples,
+            "useful_units": useful_samples if ordered_regions else None, "phases_ms": phases,
+            "model_fingerprint": value_hash(["ctranslate2", req.get("model"), req["model_revision"], observed_device])
+            if req.get("model_revision") and executed_regions else None,
+            "item_samples": item_samples,
+        }
+        if executed_regions:
+            profile = _asr_profiling(req, model)
+            profile["scheduling"] = {
+                "shards": executed_regions, "startup_ms": phases["load"], "longest_shard_ms": longest_shard,
+                "work_ms": phases["preparation"] + phases["inference"],
+            }
+            response["execution_profiling"] = profile
+    return response
 
 
 def domain_core():
@@ -431,6 +514,8 @@ def main():
     if action not in handlers:
         raise ValueError("unknown worker action")
     result = handlers[action](req)
+    if req.get("collect_performance") is True:
+        result["worker_process"] = {"pid": os.getpid(), "parent_pid": os.getppid()}
     if req.get("response_path"):
         save(req["response_path"], result)
     else:

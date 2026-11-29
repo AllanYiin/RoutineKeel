@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 
 from flow_base.engine import merge
+from flow_base.efficiency.resource_signals import cuda_host_evidence
 from flow_base.resources import check_resource, ensure_resource, resource_path
 from flow_base.runtime import (
     FlowError,
@@ -185,6 +186,7 @@ def verify(runtime, workflow):
     result = runtime.worker(workflow.profile, {"action": "verify", "model_path": str(resource_path(runtime, resource)),
                                                "model": workflow.model, "model_revision": resource.revision,
                                                "device": device, "allow_cpu_fallback": workflow.options.allow_cpu_fallback,
+                              "host_device_evidence": cuda_host_evidence(workflow.execution_selection),
                               "initial_prompt": workflow.options.initial_prompt,
                               "initial_prompt_enabled": workflow.options.initial_prompt_enabled}, timeout=300)
     separator = catalogue()[SEPARATOR]

@@ -118,6 +118,27 @@ def test_hardware_memory_fluctuations_do_not_invalidate_asr_cache():
     assert adapter.step_settings(flow,'speech.transcribe',a)==adapter.step_settings(flow,'speech.transcribe',b)
 
 
+def test_asr_cache_uses_content_and_qualified_backend_not_worker_observations():
+    adapter = Adapter()
+    flow = resolve_environment(adapter.configuration({}), environment())
+    prepared = {"device": "cuda", "compute_type": "float16", "execution_profiling": {
+        "device": {"observed_environment": "a" * 64, "available_memory_bytes": 1000},
+        "scheduling": {"startup_ms": 10},
+    }}
+    baseline = adapter.step_settings(flow, "speech.transcribe", prepared)
+    moved = copy.deepcopy(prepared)
+    moved["execution_profiling"]["device"]["available_memory_bytes"] = 20
+    moved["execution_profiling"]["scheduling"]["startup_ms"] = 500
+    moved["worker_process"] = {"pid": 9123}
+    assert adapter.step_settings(flow, "speech.transcribe", moved) == baseline
+    moved["execution_profiling"]["device"]["observed_environment"] = "b" * 64
+    assert adapter.step_settings(flow, "speech.transcribe", moved) != baseline
+    prompted = flow.model_copy(update={"options": flow.options.model_copy(update={"initial_prompt": "不同課程"})})
+    assert adapter.step_settings(prompted, "speech.transcribe", prepared) != baseline
+    assert adapter.step_settings(flow.model_copy(update={"model": "whisper-small"}),
+                                 "speech.transcribe", prepared) != baseline
+
+
 def test_packaged_default_and_sample_both_choose_auto():
     root=Path(__file__).resolve().parents[1]/'workflows/FLOW_課程影片產生字幕'
     template=json.loads((root/'flow.template.json').read_text())['defaults']

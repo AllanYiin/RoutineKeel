@@ -3,6 +3,7 @@ import zipfile
 import pytest
 from ai_flow01 import course_graph
 from flow_base.blueprints.sessions import Assets
+from flow_base.core.run_context import RunContext, activate
 from flow_base.runtime import FlowError, Runtime, atomic_json, read_json
 from routinekeel_contracts.bindings import ImplementationAdapter
 
@@ -32,11 +33,13 @@ def test_course_graph_maps_clips_to_the_pinned_worker_and_preserves_per_clip_lan
         assert offline
         return model
 
-    def worker(runtime, selected_profile, request, **kwargs):
+    def worker(worker_runtime, selected_profile, request, **kwargs):
+        assert worker_runtime is runtime
         assert selected_profile == profile
         assert request["model_path"] == str(model) and request["model_revision"] == resource.revision
         assert request["language"] is None and request["allow_cpu_fallback"] is False
         assert request["device"] == device
+        assert request["host_device_evidence"] == {"host_backends": ["cuda"]}
         manifest = read_json(course_graph.Path(request["vad_path"]))
         assert [(r["start"], r["end"]) for r in manifest["regions"]] == [(1.0, 2.0), (4.0, 5.0)]
         assert [r["archive_member"] for r in manifest["regions"]] == ["first.wav", "second.wav"]
@@ -68,7 +71,9 @@ def test_course_graph_maps_clips_to_the_pinned_worker_and_preserves_per_clip_lan
         ],
         "glossary": {"terms": [{"term": "Kubernetes"}]},
     }
-    actual = course_graph.transcribe(inputs, {"device": device}, assets=assets, checkpoint_dir=checkpoint_dir)
+    context = RunContext(runtime, "run_" + "a" * 32, tmp_path / "logs", reporter=None)
+    with activate(context):
+        actual = course_graph.transcribe(inputs, {"device": device}, assets=assets, checkpoint_dir=checkpoint_dir)
     assert [(row["id"], row["language"], row["start_ms"]) for row in actual["segments"]] == [
         ("first-0", "zh", 1100), ("second-1", "en", 4200),
     ]

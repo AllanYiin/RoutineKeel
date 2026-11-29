@@ -101,6 +101,12 @@ def test_qualify_lock_build_install_and_run_local_adapter(tmp_path, monkeypatch)
     request.write_text('{"inputs":{"csv":"hello"}}')
     run = service.run_workflow_sync({"task": "portable_reader", "source": request})
     assert run["blueprint"]["outputs"] == {"text": "hello"}
+    result = service.inspect_efficiency(run["run_id"], node_path="rwp_reader")
+    observed, = result["worker_devices"]
+    assert observed["graph_node_id"] == "rwp_reader" and observed["graph_attempt"] == 1
+    assert observed["graph_session_id"] == run["blueprint"]["session_id"]
+    assert observed["step_attempt_id"].startswith("attempt_")
+    assert observed["device_verdict"] == "not_applicable" and observed["observed_device"] is None
     tampered = json.loads(path.read_bytes())
     tampered["workflow"] = "another@1.0.0"
     path.write_text(json.dumps(tampered), encoding="utf-8")

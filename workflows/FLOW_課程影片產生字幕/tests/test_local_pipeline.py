@@ -13,6 +13,9 @@ from review_fixtures import make_wav
 @pytest.mark.parametrize("mode", ["legacy", "persistent", "archive"])
 def test_region_resume_preserves_offsets_and_skips_finished_regions(tmp_path, monkeypatch, mode):
     class Audio:
+        def __len__(self):
+            return 32000
+
         def astype(self, _):
             return self
 
@@ -71,7 +74,8 @@ def test_region_resume_preserves_offsets_and_skips_finished_regions(tmp_path, mo
 
     monkeypatch.setattr(worker, 'load_model', load_model)
     req = {'vad_path': str(manifest), 'output': str(tmp_path / 'out.json'), 'language': 'en',
-           'model': 'whisper-large-v3', 'device': 'cpu', 'prompt': Options().initial_prompt}
+           'model': 'whisper-large-v3', 'device': 'cpu', 'prompt': Options().initial_prompt,
+           'collect_performance': True}
     checkpoints = tmp_path / 'region_checkpoints'
     if persistent_checkpoints:
         checkpoints = tmp_path / 'session' / 'region_checkpoints'
@@ -91,7 +95,16 @@ def test_region_resume_preserves_offsets_and_skips_finished_regions(tmp_path, mo
     model.fail = False
     output = tmp_path / 'restart' / 'out.json' if persistent_checkpoints else tmp_path / 'out.json'
     req['output'] = str(output)
-    worker.transcribe(req)
+    resumed = worker.transcribe(req)
+    observation = resumed["execution_device"]
+    assert observation["observed"] == "cpu" and observation["executed"] == 2 and observation["cached"] == 1
+    assert observation["backend"] == "ctranslate2" and observation["precision"] == "int8"
+    assert observation["fallback_reason"] is None and len(observation["cache_evidence"]) == 64
+    performance = resumed["execution_performance"]
+    assert performance["timing_basis"] == "blocking_completion" and performance["model_loads"] == 1
+    assert performance["batches"] == 2 and performance["cached_items"] == 1
+    assert performance["processed_units"] == performance["useful_units"] == 64000
+    assert [row["size"] for row in performance["item_samples"]] == [32000, 32000]
     data = json.loads(output.read_text())
     assert len(calls) == 4
     assert loads == ['cpu', 'cpu']
@@ -105,7 +118,13 @@ def test_region_resume_preserves_offsets_and_skips_finished_regions(tmp_path, mo
         assert core.read_json(checkpoints / 'progress.json') == {
             'completed': 3, 'total': 3, 'cached': 1, 'executed': 2, 'next_region_id': None,
         }
-        worker.transcribe(req)
+        repeated = worker.transcribe(req)
+        assert repeated["execution_device"]["observed"] is None
+        assert repeated["execution_device"]["executed"] == 0
+        assert repeated["execution_device"]["cached"] == 3
+        assert repeated["execution_device"]["cache_evidence"] != resumed["execution_device"]["cache_evidence"]
+        assert repeated["execution_performance"]["model_loads"] == repeated["execution_performance"]["batches"] == 0
+        assert repeated["execution_performance"]["item_samples"] == []
         assert len(calls) == 4
         assert loads == ['cpu', 'cpu']
         assert core.read_json(checkpoints / 'progress.json')['cached'] == 3

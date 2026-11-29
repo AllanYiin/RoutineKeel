@@ -34,6 +34,10 @@ def test_submit_idempotency_then_independent_worker_completes(workspace):
     assert result['result_available'] and result['run_id'] == status['run_id']
     assert any(item['path'] == 'artifacts/result.bin' for item in result['artifacts'])
     assert (workspace / 'result/artifacts/result.bin').read_text(encoding='utf-8') == 'queued result'
+    evidence = service.inspect_efficiency(status['run_id'])['queue_observation']
+    assert evidence['execution_id'] == submitted.execution_id and evidence['queue_wait_ms'] >= 0
+    assert evidence['idempotent_run_link'] and evidence['queue_status'] == evidence['run_status'] == 'succeeded'
+    assert evidence['recovery_events'] == [] and 'worker_token' not in evidence
 
 
 def test_queued_cancel_has_no_run_and_reclaim_dispatch_after_worker_crash(workspace):
@@ -72,6 +76,10 @@ def test_worker_reconnects_run_reserved_before_queue_link_is_saved(workspace):
     status = service.get_workflow_status(submitted.execution_id)
     assert status['status'] == 'succeeded' and status['run_id'] == reserved.run_id
     assert len([row for row in service.history() if row['run_id'] == reserved.run_id]) == 1
+    efficiency = service.inspect_efficiency(reserved.run_id)
+    observed = efficiency['queue_observation']
+    assert observed['idempotent_run_link'] is True and len(observed['recovery_events']) == 1
+    assert next(row for row in efficiency['assessment']['findings'] if row['rule_id'] == 'SCHED-08')['verdict'] == 'pass'
 
 
 def test_cancel_during_dispatch_never_creates_run(workspace):

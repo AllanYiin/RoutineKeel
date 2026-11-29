@@ -5,6 +5,8 @@ import zipfile
 from pathlib import Path
 
 from flow_base.outputs import reject_links
+from flow_base.core.run_context import current
+from flow_base.efficiency.resource_signals import cuda_host_evidence
 from flow_base.resources import ensure_resource
 from flow_base.runtime import FlowError, Runtime, atomic_json, inspect_environment, read_json
 
@@ -95,13 +97,15 @@ def _outputs(result, clips, terms, checkpoints):
 
 def transcribe(inputs, parameters, *, assets, checkpoint_dir=None):
     """Run the pinned offline profile, returning source-timeline segments and minimal editing input."""
-    runtime = Runtime(assets.root.parent)
-    selection = configure_asr(runtime, device=parameters.get("device", "auto"))["selected"]
-    profile, device = selection["profile"], selection["device"]
+    run = current()
+    runtime = run.runtime if run is not None and run.runtime.home == assets.root.parent else Runtime(assets.root.parent)
+    selection = configure_asr(runtime, device=parameters.get("device", "auto"))
+    profile, device = selection["selected"]["profile"], selection["selected"]["device"]
     resource = catalogue()[MODEL]
     model = ensure_resource(runtime, resource, offline=True)
     if not runtime.profile_ready(profile):
         raise FlowError("ENV_MISSING", "字幕轉錄的 Python profile 尚未準備完成。", profile=profile)
+    verified = _verified_environment(runtime, profile, device, resource.revision)
     clips = inputs["clip_map"]
     terms = [row["term"] for row in inputs["glossary"]["terms"]][:20]
     archive_path = assets.resolve(inputs["speech_clips"])
@@ -119,7 +123,10 @@ def transcribe(inputs, parameters, *, assets, checkpoint_dir=None):
             "action": "transcribe", "vad_path": str(manifest), "output": str(output),
             "checkpoints": str(checkpoints), "speech_archive": str(archive_path),
             "model": MODEL, "model_path": str(model), "model_revision": resource.revision,
-            "device": device, "allow_cpu_fallback": False, "traditional_chinese": False,
+            "device": device, "requested_device": parameters.get("device", "auto"),
+            "host_device_evidence": cuda_host_evidence(selection), "qualified_backend_environment": verified,
+            "word_timestamps_required": True,
+            "allow_cpu_fallback": False, "traditional_chinese": False,
             "language": None, "beam_size": 5, "prompt": ", ".join(terms),
         }, timeout=Options().worker_timeout_seconds, log=(checkpoint_dir or folder) / "worker.log")
         result = read_json(output)
@@ -127,3 +134,18 @@ def transcribe(inputs, parameters, *, assets, checkpoint_dir=None):
             raise FlowError("ASR_DEVICE_MISMATCH", "實際辨識裝置與選定裝置不同。",
                             expected=device, actual=result["device"])
         return _outputs(result, clips, terms, checkpoints)
+
+
+def _verified_environment(runtime, profile, device, revision):
+    path = runtime.home / "verification" / (runtime.profile_key(profile) + ".json")
+    reject_links(path)
+    try:
+        result = read_json(path)
+    except (OSError, ValueError):
+        return None
+    if (isinstance(result, dict) and result.get("ok") is True
+            and result.get("device") == device and result.get("model_revision") == revision):
+        profile = result.get("execution_profiling")
+        evidence = profile.get("device") if isinstance(profile, dict) else None
+        return evidence.get("observed_environment") if isinstance(evidence, dict) else None
+    return None

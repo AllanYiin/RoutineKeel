@@ -8,6 +8,27 @@ from ai_flow01 import worker
 from ai_flow01.contracts import Options
 
 
+def test_separator_profiles_actual_inference_mode_and_padding(monkeypatch):
+    torch = pytest.importorskip("torch")
+
+    class Separator(torch.nn.Module):
+        sources = ["vocals"]
+
+        def forward(self, tensor):
+            return tensor[:, None, :, :]
+
+    monkeypatch.setattr(prep, "WINDOW", 16)
+    monkeypatch.setattr(prep, "standard_denoise", lambda audio: audio)
+    pcm = np.ones((2, 10), dtype=np.int16)
+    model = Separator().eval()
+    facts = {"windows": 0, "inference_ms": 0.0, "gradients_enabled": False,
+             "training_mode": False, "padding_units": 0, "unpadded_units": 0}
+    observed = prep.separate_window(pcm, model, observations=facts)
+    assert np.array_equal(observed, prep.separate_window(pcm, model))
+    assert facts["windows"] == 1 and facts["padding_units"] == 6 and facts["unpadded_units"] == 10
+    assert facts["gradients_enabled"] is False and facts["training_mode"] is False
+
+
 def test_readability_padding_stays_out_of_skipped_silence():
     from ai_flow01.portable_core import ease_short_cues
     gaps = [{"start": 0, "end": 4.0}, {"start": 5.0, "end": 9.0}]

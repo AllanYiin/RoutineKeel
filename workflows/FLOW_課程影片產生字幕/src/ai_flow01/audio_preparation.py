@@ -4,6 +4,7 @@ from __future__ import annotations
 import math
 import os
 import tempfile
+import time
 import wave
 from pathlib import Path
 
@@ -163,7 +164,7 @@ def verify_separator(req):
             "preprocessing": spec}
 
 
-def separate_window(pcm, model, mode="standard"):
+def separate_window(pcm, model, mode="standard", *, observations=None):
     import numpy as np
     import torch
     import torch.nn.functional as F
@@ -178,12 +179,20 @@ def separate_window(pcm, model, mode="standard"):
         scale = clean.std(unbiased=False).clamp_min(1e-6)
         # Supply context to the model even for very short inputs and final windows.
         standardized = F.pad((clean - mean) / scale, (0, WINDOW - length))
+        started = time.monotonic_ns() if observations is not None else None
         stems = model(standardized[None])
         vocal = stems[0, model.sources.index("vocals"), :, :length].mean(dim=0)
+        if observations is not None:
+            observations["gradients_enabled"] |= torch.is_grad_enabled()
+            observations["training_mode"] |= model.training
+            observations["windows"] += 1
+            observations["inference_ms"] += (time.monotonic_ns() - started) / 1_000_000
+            observations["padding_units"] += WINDOW - length
+            observations["unpadded_units"] += length
         return (vocal * scale + mean).numpy()
 
 
-def vocal_blocks(blocks, model, mode="standard"):
+def vocal_blocks(blocks, model, mode="standard", *, observations=None):
     """Crossfade adjacent predictions and emit exactly one output per input sample."""
     import numpy as np
 
@@ -192,7 +201,8 @@ def vocal_blocks(blocks, model, mode="standard"):
     size, tail = 0, None
 
     def blend(pcm):
-        vocal = separate_window(pcm, model, mode)
+        vocal = (separate_window(pcm, model, mode, observations=observations)
+                 if observations is not None else separate_window(pcm, model, mode))
         if tail is not None:
             vocal[:OVERLAP] = tail * (1 - fade) + vocal[:OVERLAP] * fade
         return vocal
@@ -260,13 +270,18 @@ def prepare_audio(req):
         if original.getframerate() != ASR_RATE:
             raise ValueError("AUDIO_TIMELINE: reference sample rate mismatch")
     model = load_separator(req["weights"])
+    observations = ({"windows": 0, "gradients_enabled": False, "training_mode": False,
+                     "inference_ms": 0.0, "padding_units": 0, "unpadded_units": 0}
+                    if req.get("collect_performance") is True else None)
     source = pcm_blocks(req["input"], MODEL_RATE, "stereo", req["max_audio_seconds"])
     resampler = av.AudioResampler(format="fltp", layout="mono", rate=ASR_RATE)
     completed = 0
     previous = 0.0
     # Bound working memory independently of the length of the lecture.
     with tempfile.TemporaryFile(dir=dest.parent) as samples:
-        for block in vocal_blocks(source, model, mode):
+        blocks = (vocal_blocks(source, model, mode, observations=observations)
+                  if observations is not None else vocal_blocks(source, model, mode))
+        for block in blocks:
             frame = av.AudioFrame.from_ndarray(np.ascontiguousarray(block[None, :]), format="fltp", layout="mono")
             frame.sample_rate = MODEL_RATE
             for converted in resampler.resample(frame):
@@ -292,6 +307,20 @@ def prepare_audio(req):
             os.replace(temp, dest)
         finally:
             temp.unlink(missing_ok=True)
-    return {**spec,
+    response = {**spec,
             "separator": "torchaudio.HDEMUCS_HIGH_MUSDB_PLUS", "stem": "vocals", "device": "cpu",
+            "execution_device": {"selected": "cpu", "observed": "cpu", "executed": 1, "cached": 0,
+                                 "backend": "torchaudio"},
             "sample_rate": ASR_RATE, "frames": frames, "normalization": levels}
+    if observations is not None and observations["windows"]:
+        response["execution_profiling"] = {"inference": {
+            "inference_only": True, "gradients_enabled": observations["gradients_enabled"],
+            "training_mode": observations["training_mode"],
+        }}
+        response["execution_performance"] = {
+            "schema_version": 1, "unit": "audio_samples", "timing_basis": "blocking_completion",
+            "completed_items": observations["windows"], "model_loads": 1,
+            "padding_units": observations["padding_units"], "useful_units": observations["unpadded_units"],
+            "phases_ms": {"inference": observations["inference_ms"]},
+        }
+    return response

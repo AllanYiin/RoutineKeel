@@ -25,7 +25,7 @@ ATTRIBUTE_KEYS = frozenset({'profile', 'executable_id', 'command_fingerprint', '
                             'peak_rss_bytes', 'merged', 'worker_action', 'requested_device',
                             'observed_device', 'selected_device', 'required_device', 'executed_items', 'cached_items',
                             'device_backend', 'device_precision', 'cache_evidence', 'device_applicability',
-                            'fallback_reason'})
+                            'fallback_reason', 'worker_performance', 'execution_id'})
 _PROCESS_MONOTONIC_ORIGIN = time.monotonic()
 _EVENT_LOCK_TIMEOUT = 30
 _WINDOWS_THREAD_LOCKS = WeakValueDictionary()

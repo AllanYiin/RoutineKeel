@@ -2,6 +2,8 @@
 
 from ..runtime import digest
 from .dispatch_assessment import dispatch_findings
+from .inference_assessment import inference_findings
+from .scheduling import queue_finding
 
 
 def assess_run(report):
@@ -78,7 +80,10 @@ def assess_run(report):
                  {"retention_coverage": report["device_coverage"], "paired_cost": None}),
     ]
     subject = {field: report[field] for field in ("run_id", "step_attempt_id", "node_path") if field in report}
-    return assessment_result(subject, digest(report), [*findings[:-1], *dispatch_findings(report), findings[-1]])
+    return assessment_result(subject, digest(report), [
+        *findings[:-1], *dispatch_findings(report), *inference_findings(report),
+        queue_finding(report.get("queue_observation", {})), findings[-1],
+    ])
 
 
 def assessment_result(subject, watermark, findings):

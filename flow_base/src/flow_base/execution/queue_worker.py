@@ -83,9 +83,24 @@ def run_queue_worker(workspace, *, once=False, poll_interval=0.5, idle_timeout=0
                     return {'status': 'stopped', 'processed': completed}
                 continue
             store.mark_running(execution_id, token, started.run_id)
+            if claimed['status'] == 'dispatching' and claimed['worker_token'] != token:
+                _record_recovered_dispatch(runtime, item['flow_id'], started.run_id, execution_id)
             if store.get(execution_id)['status'] == 'cancel_requested':
                 try:
                     service.cancel_run(started.run_id)
                 except FlowError as exc:
                     if exc.code != 'STATE_CONFLICT':
                         raise
+
+
+def _record_recovered_dispatch(runtime, flow_id, run_id, execution_id):
+    from ..efficiency import collection_enabled
+    from ..efficiency.scheduling import RECOVERED_DISPATCH
+    from ..observability.events import EventRecorder
+    from ..observability.recovery import SecondaryOperation
+
+    if collection_enabled():
+        with SecondaryOperation("queue.dispatch_recovery"):
+            EventRecorder(runtime, run_id, runtime.logs / flow_id / run_id).record(
+                RECOVERED_DISPATCH, attributes={"execution_id": execution_id},
+            )

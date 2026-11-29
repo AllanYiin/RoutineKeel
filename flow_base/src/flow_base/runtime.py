@@ -182,11 +182,14 @@ def log_tail(log, limit=8000):
         return ''
 
 
-def run_process(argv, *, timeout=60, cwd=None, env=None, log: Path | None = None, progress=None, cancel_event=None, grace_seconds=10, max_log_bytes=4_000_000, max_log_segments=4):
+def run_process(argv, *, timeout=60, cwd=None, env=None, log: Path | None = None, progress=None,
+                cancel_event=None, grace_seconds=10, max_log_bytes=4_000_000,
+                max_log_segments=4, process_observation=None):
     from .execution.process import run_process as controlled
     return controlled(argv, timeout=timeout, cwd=cwd, env=env, log=log, progress=progress,
                       cancel_event=cancel_event, grace_seconds=grace_seconds,
-                      max_log_bytes=max_log_bytes, max_log_segments=max_log_segments)
+                      max_log_bytes=max_log_bytes, max_log_segments=max_log_segments,
+                      process_observation=process_observation)
 
 
 def inspect_environment(home: Path, output: Path | None = None):
@@ -485,7 +488,7 @@ class Runtime:
                 raise
         if context is None and log is None:
             warnings.warn('Worker has no RunContext; pass context explicitly across threads', RuntimeWarning, stacklevel=2)
-        _, python = self.environment(profile)
+        environment, python = self.environment(profile)
         if not python.is_file():
             raise FlowError("ENV_MISSING", "Run prepare first", profile=profile)
         work = self.home / "requests"
@@ -501,6 +504,12 @@ class Runtime:
                          'span_id': active_span.span_id if active_span else context.span_id,
                          'parent_span_id': active_span.parent_span_id if active_span else None}
                         if context is not None else {})
+            from .efficiency import collection_enabled
+
+            process_observation = {} if context and context.event_sink and collection_enabled() else None
+            profile_fingerprint = digest(["runtime_profile", environment.name])
+            if process_observation is not None:
+                metadata["collect_performance"] = True
             atomic_json(path, {**request, **metadata, "response_path": str(response)})
             from .execution.process import worker_environment
             env = worker_environment()
@@ -508,10 +517,27 @@ class Runtime:
             from .presentation import ACTIVE
             reporter = context.reporter if context else ACTIVE.get()
             worker_started = time.monotonic_ns()
-            run_process([python, self.workers[profile], path], timeout=timeout, env=env, log=worker_log,
-                        progress=reporter.progress if reporter else None,
-                        cancel_event=context.cancel_requested if context else None)
+            try:
+                run_process([python, self.workers[profile], path], timeout=timeout, env=env, log=worker_log,
+                            progress=reporter.progress if reporter else None,
+                            cancel_event=context.cancel_requested if context else None,
+                            process_observation=process_observation)
+            except FlowError as error:
+                if process_observation is not None:
+                    from .efficiency.worker_metrics import record_performance
+
+                    record_performance(self, context, request, profile_fingerprint, process_observation,
+                                       failure_code=error.code)
+                raise
             result = read_json(response)
+            if isinstance(result, dict) and isinstance(result.get("execution_profiling"), dict):
+                from .efficiency.resource_signals import collect_backend_profiling
+
+                result["execution_profiling"] = collect_backend_profiling(result, request, profile_fingerprint, env)
+            if process_observation is not None:
+                from .efficiency.worker_metrics import record_performance
+
+                record_performance(self, context, request, profile_fingerprint, process_observation, result=result)
             if isinstance(result, dict) and isinstance(result.get("execution_device"), dict):
                 from .efficiency.device import record_device
 

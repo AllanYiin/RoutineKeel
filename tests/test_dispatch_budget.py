@@ -164,3 +164,147 @@ def test_router_shares_configured_budget_across_distinct_jobs_and_keeps_lost_req
     observed, = inspect_run_limits(ws.runtime, "fixture")["scopes"]
     assert observed["remaining"]["requests"] == 0
     assert observed["pending"] == [{"request_key": row["request_key"], "state": "reconcile_required"}]
+
+
+def test_provider_retry_after_is_shared_before_reserving_another_route(workspace, monkeypatch):
+    from email.message import Message
+    from urllib.error import HTTPError
+
+    from flow_base.efficiency import rate_gate
+
+    stamp = 1_700_000_000.0
+    monkeypatch.setattr(rate_gate, "time", type("Clock", (), {"time": staticmethod(lambda: stamp)}))
+    ws = Workspace(workspace)
+    atomic_json(ws.runtime.home / "settings/router.json", {
+        "enabled": True, "model": "fixture", "pricing_verified": True, "pricing_note": "fixture pricing",
+        "budget_usd": 0.25, "input_usd_per_million": 1, "output_usd_per_million": 2,
+    })
+    task = ws.task("ai_flow02")
+    headers = Message()
+    headers["Retry-After"] = "10"
+    submissions = []
+
+    def transport(settings, payload):
+        submissions.append(payload)
+        raise HTTPError(settings.endpoint, 429, "fixture limited", headers, None)
+
+    with pytest.raises(HTTPError, match="fixture limited"):
+        model_intent(ws, "limited route", transport=transport, selected=task)
+    second = Workspace(workspace)
+    with pytest.raises(FlowError) as cooldown:
+        model_intent(second, "another route", transport=transport, selected=second.task("ai_flow02"))
+    assert cooldown.value.code == "LLM_RATE_LIMITED" and cooldown.value.details["retry_after_seconds"] == 10
+    assert len(submissions) == 1 and len(DispatchBudget(ws.runtime).pending()) == 1
+    stamp += 10
+    with pytest.raises(HTTPError, match="fixture limited"):
+        model_intent(second, "another route", transport=transport, selected=second.task("ai_flow02"))
+    assert len(submissions) == 2
+
+
+@pytest.mark.parametrize(
+    ("worker_request", "observation", "blocked", "sent"),
+    [
+        ({"device": "cpu", "required_device": "cuda"}, {"observed": "cpu", "executed": 1, "cached": 0}, True, False),
+        ({"device": "cuda", "required_device": "cuda"}, {"observed": "cpu", "executed": 1, "cached": 0}, True, True),
+        ({"device": "cuda", "required_device": "cuda"}, {"observed": None, "executed": 1, "cached": 0}, True, True),
+        ({"device": "cuda", "required_device": "cuda"}, {"observed": None, "executed": 0, "cached": 2}, False, True),
+        ({"device": "auto"}, {"observed": "cpu", "executed": 1, "cached": 0, "fallback_reason": "RuntimeError"},
+         False, True),
+    ],
+)
+def test_hard_device_observation_controls_worker_continuation(
+    tmp_path, monkeypatch, worker_request, observation, blocked, sent,
+):
+    import flow_base.runtime as runtime_module
+
+    runtime = Runtime(tmp_path / "share_states")
+    runtime.workers["fixture"] = tmp_path / "bounded_adapter.py"
+    monkeypatch.setattr(runtime, "environment", lambda _key: (tmp_path, Path(sys.executable)))
+    calls = []
+
+    def execute(arguments, **_kwargs):
+        calls.append(True)
+        envelope = read_json(arguments[2])
+        atomic_json(Path(envelope["response_path"]), {"execution_device": observation})
+
+    monkeypatch.setattr(runtime_module, "run_process", execute)
+    options = {"action": "fixture", **worker_request}
+    if blocked:
+        with pytest.raises(FlowError) as error:
+            runtime.worker("fixture", options, log=tmp_path / "worker.log")
+        assert error.value.code == "PREFLIGHT_BLOCKED"
+    else:
+        assert runtime.worker("fixture", options, log=tmp_path / "worker.log")["execution_device"] == observation
+    assert bool(calls) is sent
+
+
+def test_late_overage_is_kept_as_actual_and_blocks_following_dispatch(tmp_path):
+    from flow_base.efficiency.budget import inspect_run_limits
+    from flow_base.efficiency.dispatch_assessment import dispatch_findings
+
+    runtime = Runtime(tmp_path / "share_states")
+    budget = DispatchBudget(runtime)
+    atomic_json(runtime.home / "settings/efficiency-budget.json",
+                {"schema_version": 1, "workspace": {"micro_usd": 10}})
+    limits = {"workspace": {"micro_usd": 10}}
+    budget.reserve("provider-op", limits, {"micro_usd": 4})
+    assert budget.begin_send("provider-op")
+    budget.settle("provider-op", "late-provider-invoice", {"micro_usd": 11})
+    assert budget.committed("workspace")["micro_usd"] == 11
+    with pytest.raises(FlowError) as gate:
+        budget.reserve("unstarted", limits, {"micro_usd": 1})
+    assert gate.value.code == "BUDGET_EXHAUSTED"
+    report = {"worker_devices": [], "dispatch_budget": inspect_run_limits(runtime, "fixture")}
+    finding = next(row for row in dispatch_findings(report) if row["rule_id"] == "COST-06")
+    assert finding["verdict"] == "blocked"
+    assert finding["evidence"]["overdrawn_limits"] == [{"scope": "workspace", "unit": "micro_usd"}]
+
+
+def test_pending_dispatch_export_is_read_only_and_keeps_historical_holds(tmp_path):
+    from flow_base.efficiency.budget import inspect_pending_dispatches
+    from test_workspace import cli
+
+    runtime = Workspace(tmp_path).runtime
+    budget = DispatchBudget(runtime)
+    limits = {"workspace": {"requests": 2, "micro_usd": 10}}
+    budget.reserve("north", limits, {"requests": 1, "micro_usd": 4})
+    budget.reserve("south", limits, {"requests": 1, "micro_usd": 6})
+    assert budget.begin_send("north")
+    assert budget.require_reconciliation("north")
+    first = cli(tmp_path, "efficiency", "pending-dispatches", "--limit", "1")["result"]
+    row, = first["dispatches"]
+    assert first["next_cursor"] == "north"
+    assert row["request_key"] == "north" and row["state"] == "reconcile_required"
+    assert row["reserved"]["micro_usd"] == 4 and row["actual"]["micro_usd"] is None
+    remaining = inspect_pending_dispatches(runtime, cursor=first["next_cursor"], limit=1)
+    assert remaining["next_cursor"] is None and remaining["dispatches"][0]["request_key"] == "south"
+    assert [item["state"] for item in budget.pending()] == ["reconcile_required", "reserved"]
+
+
+def test_host_retry_budget_covers_model_rounds_without_counting_builtin_tools_as_external(tmp_path):
+    from flow_base.efficiency.host_budget import (
+        prepare_host_claim,
+        reconcile_host_claim,
+    )
+
+    runtime = Runtime(tmp_path / "share_states")
+    policy = runtime.home / "settings/efficiency-budget.json"
+    atomic_json(policy, {"schema_version": 1, "workspace": {"requests": 2, "micro_usd": 0}})
+    scope = {"session_id": "session", "node_id": "node", "resources": {"model_calls": 2, "cost_micro_usd": 0},
+             "model_profile": {"tool_mode": {"max_tool_calls": 1}},
+             "tool_registry": {"tool": {"binding": {"provider": "builtin"}}}}
+    task = {"scope": scope, "idempotency_key": "bounded-host"}
+    budget, limits, state = prepare_host_claim(runtime, "run", task)
+    assert state == "reserved" and budget.committed("workspace")["requests"] == 2
+    assert budget.begin_send(task["idempotency_key"], limits=limits)
+    assert not budget.begin_send(task["idempotency_key"], limits=limits)
+    reconcile_host_claim(runtime, task, {
+        "outcome": "succeeded", "provider_receipt": "fixture-receipt",
+        "usage": {"model_calls": 2, "tool_calls": 1, "cost_micro_usd": 0},
+    })
+    assert budget.pending() == [] and budget.committed("workspace")["requests"] == 2
+    atomic_json(policy, {"schema_version": 1, "workspace": {"requests": 10, "micro_usd": 0}})
+    scope["tool_registry"]["tool"]["binding"]["provider"] = "desktop_host"
+    with pytest.raises(FlowError) as rejected:
+        prepare_host_claim(runtime, "run", {**task, "idempotency_key": "opaque-host"})
+    assert rejected.value.code == "BUDGET_EXHAUSTED" and rejected.value.details["unit"] == "micro_usd"

@@ -343,7 +343,7 @@ def _stop_tree(process, job, grace_seconds, worker_pid=None, worker_started_at=N
 
 def run_process(argv, *, timeout=60, cwd=None, env=None, log=None, progress=None,
                 cancel_event=None, grace_seconds=10, max_log_bytes=4_000_000,
-                max_log_segments=4):
+                max_log_segments=4, process_observation=None):
     """Run without a shell, drain all output, and preserve bounded process evidence."""
     from ..core.run_context import current
     from ..runtime import FlowError, atomic_json, digest
@@ -581,6 +581,13 @@ def run_process(argv, *, timeout=60, cwd=None, env=None, log=None, progress=None
                         output_manifest=str(Path(log).with_name(Path(log).name + '.manifest.json')) if log is not None else None,
                         output_reader_error=capture.reader_error,
                         progress_callback_error=capture.progress_error)
+        if process_observation is not None:
+            process_observation.update({
+                'token': identifier, 'pid': worker_pid or process.pid,
+                'started_at': evidence['worker_started_at'] if worker_pid else evidence['process_started_at'],
+                'duration_ms': evidence['duration_ms'], 'peak_rss_bytes': peak,
+                'status': evidence['status'], 'exit_code': process.returncode,
+            })
         evidence_persisted = False
         if evidence_path:
             with SecondaryOperation('write process evidence', catch=BaseException) as evidence_write:

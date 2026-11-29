@@ -4,6 +4,7 @@ from __future__ import annotations
 import re
 
 from flow_base.runtime import FlowError, atomic_json, read_json, sha256
+from flow_base.efficiency.resource_signals import cuda_host_evidence
 
 from .contracts import Segment
 from .resources import SEPARATOR, SEPARATOR_PROFILE, catalogue, resource_path
@@ -72,9 +73,17 @@ def transcribe(ctx, step, dependencies, target):
     options = ctx.workflow.options
     vad_plan = next(iter(dependencies.values()))
     resource = catalogue()[ctx.workflow.model]
+    backend = (ctx.prepared.get("execution_profiling") or {}).get("device", {})
+    selection = ctx.prepared.get("execution_selection") or ctx.workflow.execution_selection
     request = {"action": "transcribe", "vad_path": str(vad_plan), "output": str(target),
                "model": ctx.workflow.model, "model_revision": resource.revision,
                "model_path": str(resource_path(ctx.runtime, resource)), "device": ctx.prepared["device"],
+               "requested_device": (selection.get("requested") or {}).get("device", options.device),
+               "host_device_evidence": cuda_host_evidence(selection),
+               "qualified_backend_environment": backend.get("observed_environment"),
+               "word_timestamps_required": True,
+               "required_device": "cuda" if ctx.prepared["device"] == "cuda" and not options.allow_cpu_fallback
+               else None,
                "allow_cpu_fallback": False, "language": options.language, "traditional_chinese": options.traditional_chinese, "beam_size": options.beam_size,
                "vad_min_silence_ms": options.vad_min_silence_ms, "vad_speech_pad_ms": options.vad_speech_pad_ms,
                "prompt": options.initial_prompt}
