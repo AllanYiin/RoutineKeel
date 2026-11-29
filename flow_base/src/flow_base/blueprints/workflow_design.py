@@ -55,6 +55,8 @@ def _host_contract(workspace):
             "preview_share": "work_id and destination ZIP inside the selected workspace",
             "export_share": "work_id, work revision, preview scope_hash, approved_skills, and actual user_text",
             "import_share": "archive inside the receiving workspace, intent, and request_id",
+            "preview_purge": "workflow_id or design work_id and optional extra_files for the deletion scope",
+            "purge": "same selector and extra_files, scope_hash and the exact confirmation from preview_purge",
         },
         "tool_observation": observed,
         "configured_tools": [
@@ -499,6 +501,12 @@ def workflow_design(service, operation, work_id=None, payload=None):
             {key: item.get(key) for key in fields}
             for item in store.designs(body.get("workflow_id"), archived=body.get("include_archived", False))
         ]}
+    if operation in {"preview_purge", "purge"}:
+        from .workflow_purge import manage_purge
+
+        return manage_purge(service, operation, work_id, body)
+    if (runtime.home / "workflow_purge_pending.json").is_file():
+        require(operation in {"history", "questions", "review_section", "preview_share", "preview_install"}, "請先接續尚未完成的工作流清除。")
     request_id = body.pop("request_id", None)
     expected = body.pop("expected_revision", None)
     observing = operation in {"status", "questions", "history", "review_section", "preview_share", "preview_install"}

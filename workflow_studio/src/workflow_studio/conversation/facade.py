@@ -317,6 +317,10 @@ def preview(workspace, relative):
 def dispatch(studio, workspace, action, params, *, runtime_python=None):
     """Ordinary transport data can propose an answer, never attest its author."""
     p = dict(params)
+    if action in {"preview_workflow_purge", "purge_workflow_projects"}:
+        from ..project import purge
+
+        return (purge.preview if action == "preview_workflow_purge" else purge.purge)(studio, **p)
     if action == "create":
         return studio.interviews.create(**p)
     if action == "list":

@@ -92,7 +92,8 @@ class WorkflowService:
     def workflow_design(self, operation, work_id=None, payload=None):
         from ..blueprints.workflow_design import workflow_design
 
-        return workflow_design(self, operation, work_id, payload)
+        with self.workspace.runtime.state_lock("workflow-design-management", timeout=10):
+            return workflow_design(self, operation, work_id, payload)
 
     def resolve_blueprint_capabilities(self, draft_id, *, offline=False, planning_search=None):
         report, _ = self._blueprint_readiness(draft_id, offline=offline, planning_search=planning_search)
