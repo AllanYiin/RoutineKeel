@@ -1,5 +1,22 @@
 # 工作流設計與定稿整併驗證
 
+## 內建交付技能 0.2.3
+
+`routinekeel-internal-v023` 採 E2 證據。依序盤點工作入口、精簡作用域規則、接上內建資源，再驗證來源安裝與實際工具呼叫。0.2.2 的 `SKILL.md` 有 86 行且無內建讀取入口。0.2.3 的入口有 22 行，將初稿、送交及交付移入三個按需章節。既有 27 筆案例保留，新增兩筆早期載入案例。
+
+| 檢查 | 證據 |
+| --- | --- |
+| 載入邊界 | `tests/test_workflow_design.py` 記錄檔案讀取。例行清冊讀取零份技能檔，`host_contract` 讀入口，`skill_section` 讀指定章節。未知章節拒絕且未建立工作。 |
+| 實際宿主介面 | `tests/test_mcp_stdio.py` 透過 SDK 連線測試初始化提示及設計、藍圖兩個 MCP 工具。再用最終候選的底座及契約 wheel 啟動獨立 MCP stdio，兩個入口及按需章節均可讀取，未建立任何工作狀態。Studio `guide` 與分包測試共 10 項通過。 |
+| 指令作用域 | 根、底座、Studio、字幕四份 `AGENTS.md` 分別為 16、16、9、10 行。逐份核對連結與本層獨有規則，測試確認新入口只有根層擁有。套件各有直接可讀的操作入口。現有適用目錄無 `CLAUDE.md`。 |
+| SkillOps | `revise --require-security` 與 `evolve --require-security` 均通過。報告為 `dist/routinekeel-internal-v023-revise.json` 與 `dist/routinekeel-internal-v023-evolve.json`。 |
+| sdist | Windows 沙盒阻擋 uv 暫存解壓。改為在工作區驗證每個 tar 成員並解壓，再以獨立目錄重建 wheel。核對八個技能檔，隔離 CLI 成功載入 0.2.3。 |
+| 最終候選包 | `dist/candidate-internal-skill-023-final/release/` 的五份 ZIP 完整性與 SHA-256 均通過。底座和 Studio 的技能目錄與 `source.zip` 各自包含與來源逐位元組一致的八份檔案。解壓後的 CLI、套件結構及 Agent 指引專項 7 項通過。見 `dist/routinekeel-internal-v023-final-package.xml`。 |
+| 例行執行 | 較早一輪 20 項通過，複製範例的第二次 CLI 超過 45 秒測試上限。使用最終候選包獨立重跑，同一案例通過，包含空清冊、首次執行、第二次快取及成果內容。見 `dist/routinekeel-internal-v023-clean-workspace.xml`。 |
+| 工作契約回歸 | 技能載入、初稿確認停點、同版校閱、CLI／MCP 續作及中斷回復的 8 項專項全數通過。見 `dist/routinekeel-internal-v023-focused.xml`。涵蓋設計與藍圖補強全部 74 項的擴大測試未跑完。 |
+
+本次證據支持應用程式的載入順序、範圍及既有工作入口。Codex 等桌面模型的實際觸發、工具選用與原事故軌跡尚未重播。來源回復點在 `dist/internal-skill-023-rollback/`，安裝環境以同批底座及 Studio 套件回復。
+
 [技術規格](technical.md) · [分階段開發計畫](implementation-plan.md)
 
 ## 本階段驗收結案

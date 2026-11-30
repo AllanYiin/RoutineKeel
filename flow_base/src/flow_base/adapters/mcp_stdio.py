@@ -6,8 +6,10 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from pydantic import ValidationError
+from routinekeel_contracts.runtime_environment import product_upgrade_error
 
 from .. import __version__
+from ..blueprints.host_skill import ENTRY_INSTRUCTION
 from ..core.service import WorkflowService
 from ..core.types import PlanRequest, SubmitRequest
 from ..observability.errors import explain_exception
@@ -40,10 +42,7 @@ def create_server(workspace: Path | str):
 
     server = MCPServer('RoutineKeel', version=__version__,
                        instructions=(
-                           'Use workflow_design to design, review, and finalize a workflow in this workspace. '
-                           'Call host_contract and show the first or revised Mermaid draft in the conversation. '
-                           'Record draft approval with confirm_draft before looking up or testing tools. '
-                           'Show the final Mermaid and obtain separate approval before submitting it. '
+                           ENTRY_INSTRUCTION + ' '
                            'Relay actual user replies through native questions or the same chat as text. '
                            'Run a finalized workflow by workflow_id@version or use the installed workflow ID. '
                            'Use authorized paths inside this local workspace.'
@@ -51,6 +50,8 @@ def create_server(workspace: Path | str):
                        lifespan=lifespan)
 
     def result(call):
+        if error := product_upgrade_error(service.workspace.root):
+            return {'ok': False, 'error': {**error, 'error_id': None}}
         try:
             with studio.activate():
                 return {'ok': True, 'result': call()}
@@ -84,23 +85,18 @@ def create_server(workspace: Path | str):
                          resolution: dict | None = None, cases: list[dict] | None = None,
                          build_id: str | None = None, install_hash: str | None = None,
                          member: str | None = None, offset: int = 0) -> dict:
-        """Import a workspace blueprint, trial a resolution, or install a verified build by hash."""
+        """Import a local workflow package, trial its configuration, or install a verified build by hash."""
         return result(lambda: service.install_workflow(archive=archive, draft_id=draft_id,
             resolution=resolution, cases=cases, build_id=build_id, install_hash=install_hash,
             member=member, offset=offset))
 
     @server.tool()
-    def blueprint_completion(operation: str, work_id: str | None = None, payload: dict | None = None) -> dict:
-        """Find work for an imported draft or continue tool choices and adapter qualification."""
-        return result(lambda: service.blueprint_completion(operation, work_id, payload))
-
-    @server.tool()
     def workflow_design(operation: str, work_id: str | None = None, payload: dict | None = None) -> dict:
-        """Guide a user from workflow design to a verified executable version. Start with host_contract."""
+        """Design, revise or deliver a workflow. Begin with host_contract and read the current skill_section."""
         return result(lambda: service.workflow_design(operation, work_id, payload))
 
     @server.tool()
-    def blueprint_task(session_id: str, operation: str = 'next', payload: dict | None = None) -> dict:
+    def workflow_task(session_id: str, operation: str = 'next', payload: dict | None = None) -> dict:
         """Read the next pinned task, claim an external action, submit evidence, or revise a step."""
         return result(lambda: service.blueprint_task(session_id, operation, payload))
 
@@ -187,9 +183,6 @@ def create_server(workspace: Path | str):
     def workflow_quality(session_id:str,operation:str="preview",payload:dict | None=None) -> dict:
         """Preview a graph result and record version-bound feedback from this desktop conversation."""
         return result(lambda:service.workflow_quality(session_id,operation,payload))
-    @server.tool()
-    def resolve_blueprint_capabilities(draft_id: str, offline: bool=False) -> dict:
-        return result(lambda: service.resolve_blueprint_capabilities(draft_id,offline=offline))
     register(server, service.workspace.root, result)
     return server
 

@@ -45,21 +45,25 @@ def test_three_binding_views_use_the_same_runtime_and_gaps(tmp_path):
 
     archive = gap_archive(tmp_path / "fixture.zip")
     payload = tmp_path / "request.json"
-    atomic_json(payload, {"request_id": "stage1-runtime-consistency"})
-    opened = cli(tmp_path, "blueprint-completion", "start", "--archive", archive, "--payload", payload)["result"]
+    atomic_json(payload, {"request_id": "stage1-runtime-consistency", "archive": str(archive)})
+    opened = cli(tmp_path, "workflow-design", "import_workflow", "--payload", payload)["result"]
 
     async def mcp_status():
         async with client_for(tmp_path) as client:
-            return (await call(client, "blueprint_completion", operation="status", work_id=opened["work_id"]))["result"]
+            state = (await call(client, "workflow_design", operation="status", work_id=opened["work_id"]))["result"]
+            assert state == opened
+            return (await call(
+                client, "workflow_design", operation="preview_import_bindings", work_id=opened["work_id"],
+            ))["result"]
 
-    assert asyncio.run(mcp_status()) == opened
+    preview = asyncio.run(mcp_status())
     source, _ = inspect_blueprint(archive.read_bytes())
     proposal = {"graph": source["graph"], "display_text": ""}
     design_preflight(proposal, tmp_path)
     studio = proposal["build_preflight"]
-    assert studio["binding_environment"] == opened["binding_environment"]
+    assert studio["binding_environment"] == preview["binding_environment"]
     assert {(gap["node"], gap["code"]) for gap in studio["capability_gaps"]} == {
-        (gap["location"], gap["code"]) for gap in opened["gaps"] if gap["kind"] == "capability"
+        (gap["node"], gap["code"]) for gap in preview["gaps"]
     }
 
 

@@ -1,7 +1,8 @@
-"""Build one ZIP per component in dist, with a separate test workspace."""
+"""Build the product and workflow releases in dist, with a separate test workspace."""
 import argparse
 import ast
 import hashlib
+import io
 import json
 import re
 import shutil
@@ -10,15 +11,22 @@ import sys
 import tempfile
 import tomllib
 import zipfile
+from email.parser import BytesParser
 from pathlib import Path
 
-from agent_guidance import write_package_guide, write_workspace_guide
+from agent_guidance import (
+    BUILTIN_SKILL,
+    write_embedded_skill,
+    write_package_guide,
+    write_workspace_guide,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 DIST = ROOT / 'dist'
 PRODUCT = ROOT
 BASE = PRODUCT / 'flow_base'
 STUDIO = PRODUCT / 'workflow_studio'
+RELEASE_CHANNELS = {'candidate': '開發候選', 'release': '正式發行資產'}
 
 
 def sha(path):
@@ -56,14 +64,15 @@ def project_info(path):
             raise ValueError(f'Invalid package or archive name in {path}')
     if not re.fullmatch(r'\d+\.\d+\.\d+', version):
         raise ValueError(f'Expected major.minor.patch in {path}')
-    if path == BASE:
-        tree = ast.parse((path / 'src/flow_base/__init__.py').read_text(encoding='utf-8'))
+    if path in {BASE, STUDIO}:
+        module = name.replace('-', '_')
+        tree = ast.parse((path / 'src' / module / '__init__.py').read_text(encoding='utf-8'))
         declared = [node.value.value for node in tree.body
                     if isinstance(node, ast.Assign) and isinstance(node.value, ast.Constant)
                     and any(isinstance(target, ast.Name) and target.id == '__version__'
                             for target in node.targets)]
         if declared != [version]:
-            raise ValueError('flow_base.__version__ must match pyproject.toml before packaging')
+            raise ValueError(f'{module}.__version__ must match pyproject.toml before packaging')
     return name, version, archive
 
 
@@ -154,6 +163,7 @@ def build_project(path, staging):
     shutil.copyfile(path / 'LICENSE' if (path / 'LICENSE').is_file() else ROOT / 'LICENSE', dest / 'LICENSE')
     write_package_guide(dest, path)
     if path == BASE:
+        write_embedded_skill(dest, wheel)
         # Optional local media operations are a separate, offline-installable distribution.
         from studio_release import build_contract_wheel
         contracts_wheel = build_contract_wheel(BASE, wheels, run)
@@ -163,7 +173,7 @@ def build_project(path, staging):
         media_wheel = wheels / f'routinekeel_blueprint_media-{project_info(media)[1]}-py3-none-any.whl'
         shutil.copyfile(media_wheel, dest / media_wheel.name)
         write_bootstrap(dest, wheel, version, media_wheel, contracts_wheel=contracts_wheel)
-        (dest / 'blueprint-tools.json').write_text(json.dumps({
+        (dest / 'workflow-tools.json').write_text(json.dumps({
             'media': {'wheel':media_wheel.name, 'sha256':sha(media_wheel),
                      'operations':['audio.timeline','subtitle.srt','video.compose']}
         }, indent=2), encoding='utf-8')
@@ -171,13 +181,13 @@ def build_project(path, staging):
         write_ui_launchers(dest)
         for document in ('user-guide.md', 'mcp-local.md', 'blueprint-install.md', 'graph-quality.md',
                          'workflow-evolution.md', 'workflow-updates.md', 'known-issues.md'):
-            shutil.copyfile(path / 'docs' / document, dest / document)
+            contents = (path / 'docs' / document).read_text(encoding='utf-8')
+            contents = contents.replace('../../workflow_studio/', '../workflow_studio/')
+            (dest / document).write_text(contents, encoding='utf-8')
+        shutil.copyfile(path / 'specs/agent-operation.md', dest / 'agent-operation.md')
         sources = [(BASE, 'flow_base/'), (ROOT / 'tools', 'tools/'),
-                   (ROOT / 'blueprints/binding-guides', 'blueprints/binding-guides/'),
+                   (ROOT / BUILTIN_SKILL, BUILTIN_SKILL + '/'),
                    (ROOT / 'examples/blueprint-install', 'examples/blueprint-install/')]
-        guides = staging / 'workspace/blueprints/binding-guides'
-        shutil.copytree(ROOT / 'blueprints/binding-guides', guides,
-                        ignore=shutil.ignore_patterns('__pycache__', '*.pyc'))
     else:
         manifest = json.loads((path / 'flow.template.json').read_text(encoding='utf-8'))
         if manifest['version'] != version or (manifest.get('module') or manifest.get('id')) != name:
@@ -196,10 +206,8 @@ def build_project(path, staging):
     output = staging / 'release' / f'{archive_name}-{version}.zip'
     with zipfile.ZipFile(output, 'w', zipfile.ZIP_DEFLATED) as archive:
         if path == BASE:
-            for directory in ('workflows/', 'blueprints/', 'flow_base/share_logs/', 'flow_base/share_states/'):
+            for directory in ('workflows/', 'flow_base/share_logs/', 'flow_base/share_states/'):
                 archive.writestr(directory, b'')
-            for guide in sorted(guides.glob('*.json')):
-                archive.write(guide, guide.relative_to(staging / 'workspace').as_posix())
         for file in sorted(dest.rglob('*')):
             if file.is_file():
                 member = file.relative_to(staging / 'workspace').as_posix()
@@ -220,33 +228,107 @@ def build_project(path, staging):
 
 def workspace_directories(workspace):
     """Create empty layout scaffolding, never copy an installed environment."""
-    for name in ('workflows', 'blueprints', 'workflow_studio',
+    for name in ('workflows', 'workflow_studio',
                  'flow_base/share_logs', 'flow_base/share_states'):
         (workspace / name).mkdir(parents=True, exist_ok=True)
 
 
-def write_workspace_archive(staging, reports):
+def write_product_assets(workspace, version, channel):
+    requirements = workspace / "product-requirements.txt"
+    run([
+        "uv", "export", "--locked", "--project", str(ROOT / "tools/product_environment"),
+        "--no-dev", "--no-emit-project", "--no-emit-package", "flow-base",
+        "--no-emit-package", "workflow-studio", "--no-emit-package", "routinekeel-contracts",
+        "--output-file", str(requirements), "--no-header", "--quiet",
+    ])
+    product_bootstrap = workspace / "product-bootstrap.py"
+    shutil.copyfile(ROOT / "tools/product_bootstrap.py", product_bootstrap)
+    product_upgrade = workspace / "product-upgrade.py"
+    shutil.copyfile(ROOT / "tools/product_upgrade.py", product_upgrade)
+    studio_version = project_info(STUDIO)[1]
+    if studio_version != version:
+        raise ValueError("The runtime and Studio must be built for the same product release")
+    versions = {"flow-base": version, "workflow-studio": studio_version}
+    base_wheel, = (workspace / "flow_base").glob(f"flow_base-{version}-*.whl")
+    studio_wheel, = (workspace / "workflow_studio").glob(f"workflow_studio-{studio_version}-*.whl")
+    contracts, = (workspace / "flow_base").glob("routinekeel_contracts-*.whl")
+    media, = (workspace / "flow_base").glob("routinekeel_blueprint_media-*.whl")
+    wheels = [base_wheel, studio_wheel, contracts]
+    relative = lambda path: path.relative_to(workspace).as_posix()
+    manifest = {
+        "schema_version": 1,
+        "version": version,
+        "channel": channel,
+        "components": versions,
+        "requirements": relative(requirements),
+        "wheels": [relative(wheel) for wheel in wheels],
+        "media": relative(media),
+        "files": {relative(path): sha(path) for path in [
+            requirements, product_bootstrap, product_upgrade, media, *wheels,
+        ]},
+    }
+    (workspace / "routinekeel-product.json").write_text(
+        json.dumps(manifest, indent=2) + "\n", encoding="utf-8",
+    )
+    shell = '#!/bin/sh\nHERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)\nexec sh "$HERE/flow_base/start.sh" "$@"\n'
+    for name in ("start.sh", "run_app.command"):
+        (workspace / name).write_text(shell, encoding="utf-8", newline="\n")
+    (workspace / "start.ps1").write_text(
+        '& (Join-Path $PSScriptRoot "flow_base/start.ps1") @args\nexit $LASTEXITCODE\n', encoding="utf-8",
+    )
+    (workspace / "run_app.bat").write_text(
+        '@echo off\npowershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0start.ps1" %*\nexit /b %ERRORLEVEL%\n',
+        encoding="ascii",
+    )
+
+
+def version_note(version, channel):
+    return f'產品版本：`{version}`｜發行通道：{RELEASE_CHANNELS[channel]}。'
+
+
+def write_workspace_archive(staging, reports, channel):
     workspace = staging / 'workspace'
     workspace_directories(workspace)
+    version = project_info(BASE)[1]
+    facts = version_note(version, channel)
+    for component, title, description, guide in (
+        ('flow_base', 'RoutineKeel 底座', '底座負責工作流安裝、執行、紀錄與成果。', 'user-guide.md'),
+        ('workflow_studio', 'RoutineKeel Studio', 'Studio 在宿主對話保存工作流草案、修訂及確認。', 'docs/host-conversation.md'),
+    ):
+        (workspace / component / 'README.md').write_text(
+            f'# {title}\n\n{facts}\n\n{description}\n\n'
+            '回到 RoutineKeel 根目錄，Windows 執行 `start.ps1 --prepare-only`，'
+            'macOS 或 Linux 執行 `sh start.sh --prepare-only`。'
+            '整包啟動器一次準備底座與 Studio 的共用 Python 環境。\n\n'
+            f'[操作指南]({guide}) · [整包工作區](../README.md)\n', encoding='utf-8',
+        )
     (workspace / 'README.md').write_text(
-        '# RoutineKeel 本機工作區\n\n'
-        '在桌面對話說「建立工作流」、「執行工作流」或「改善工作流」。首次連線由安裝者設定本機底座與 Studio。\n\n'
-        'Studio 把訪談整理成藍圖。底座另建候選工作流，在臨時工作區載入並實際測試。通過後才安裝到正式工作區。'
+        f'# RoutineKeel 本機工作區\n\n{facts}\n\n'
+        '在根目錄執行 `start.ps1 --prepare-only`（Windows）或 `sh start.sh --prepare-only`（macOS、Linux），'
+        '準備底座與 Studio 的共用 Python 環境。看到就緒收據後，可以在桌面對話說'
+        '「建立工作流」、「執行工作流」或「改善工作流」。\n\n'
+        'Studio 保存工作流草案及各次修訂。流程確認後由底座建置同一版本，在臨時工作區載入並實際測試。'
+        '通過後才安裝到正式工作區。'
         '只有指定的業務判斷、關鍵校閱或對外授權需要回覆。\n\n'
         '[對話操作與真人走查](flow_base/user-guide.md) · [本機 MCP 設定](flow_base/mcp-local.md) · '
         '[支援範圍](flow_base/known-issues.md)\n\n'
         '宿主指引位於 workflow_studio/AGENTS.md。全包首次解壓時，workflows/ 保持空白。\n\n'
         '兩個待安裝的參考流程 ZIP 位於 examples/workflows/。想使用其中一個時，把選定的 ZIP '
-        '解壓到本 RoutineKeel 根目錄，再從 flow_base/ 的共用入口執行。\n\n'
-        '共享執行紀錄與狀態會放在 flow_base/share_logs/ 和 flow_base/share_states/。'
-        '首次啟動會建立本機環境。\n', encoding='utf-8')
-    version = project_info(BASE)[1]
+        '解壓到本 RoutineKeel 根目錄，再從根目錄的共用入口執行。\n\n'
+        '共享執行紀錄與狀態位於 flow_base/share_logs/ 和 flow_base/share_states/。\n', encoding='utf-8')
+    write_product_assets(workspace, version, channel)
     output = staging / 'release' / f'RoutineKeel-workspace-{version}.zip'
     with zipfile.ZipFile(output, 'w', zipfile.ZIP_DEFLATED) as archive:
         archive.writestr('RoutineKeel/', b'')
+        standalone_studio = {
+            'runtime', 'studio_bootstrap.py', 'bundle.json', 'bundle.sha256', 'studio-requirements.txt',
+        }
         for file in sorted(workspace.rglob('*')):
             relative = file.relative_to(workspace)
             if relative.parts[0] == 'workflows' and len(relative.parts) > 1:
+                continue
+            if (len(relative.parts) > 1 and relative.parts[0] == 'workflow_studio'
+                    and relative.parts[1] in standalone_studio):
                 continue
             member = 'RoutineKeel/' + relative.as_posix()
             if file.is_dir():
@@ -268,18 +350,112 @@ def write_workspace_archive(staging, reports):
         if archive.testzip() is not None:
             raise ValueError('Corrupted workspace ZIP')
     return {'file': output.name, 'folder': 'RoutineKeel', 'version': version,
-            'bytes': output.stat().st_size, 'sha256': sha(output),
+            'bytes': output.stat().st_size, 'sha256': sha(output), 'channel': channel,
             'components': [item['folder'] for item in reports]}
+
+
+def check_wheel_metadata(data, filename, name, version):
+    module = name.replace('-', '_')
+    if not re.fullmatch(rf'{re.escape(module)}-{re.escape(version)}-[^/]+\.whl', Path(filename).name):
+        raise ValueError(f'Wheel filename does not match package metadata: {filename}')
+    with zipfile.ZipFile(io.BytesIO(data)) as wheel:
+        metadata, = [n for n in wheel.namelist() if n.endswith('.dist-info/METADATA')]
+        fields = BytesParser().parsebytes(wheel.read(metadata), headersonly=True)
+        if fields.get('Name', '').replace('_', '-').lower() != name.replace('_', '-').lower() or fields.get('Version') != version:
+            raise ValueError(f'Wheel name or version does not match pyproject.toml: {filename}')
+
+
+def verify_release_manifest(directory, *, expected_channel=None):
+    """Validate public assets against their source projects and their actual archive bytes."""
+    version = project_info(BASE)[1]
+    if project_info(STUDIO)[1] != version:
+        raise ValueError('The runtime and Studio must be built for the same product release')
+    product = f'RoutineKeel-workspace-{version}.zip'
+    sources = {product: ('RoutineKeel', version)}
+    flow_distributions = {}
+    for path in discover_projects()[1:]:
+        name, flow_version, archive_name = project_info(path)
+        filename = f'{archive_name}-{flow_version}.zip'
+        sources[filename] = (path.relative_to(ROOT).as_posix(), flow_version)
+        flow_distributions[filename] = name
+
+    rows = json.loads((directory / 'versions.json').read_text(encoding='utf-8'))
+    by_name = {row['file']: row for row in rows}
+    sums = [tuple(line.split(maxsplit=1)) for line in (directory / 'SHA256SUMS').read_text(encoding='utf-8').splitlines()]
+    expected = {(row['sha256'], filename) for filename, row in by_name.items()}
+    if (len(rows) != len(by_name) or set(by_name) != set(sources) or len(sums) != len(sources)
+            or set(sums) != expected or {p.name for p in directory.iterdir()} != {*sources, 'versions.json', 'SHA256SUMS'}):
+        raise ValueError('Public assets, versions.json and SHA256SUMS must list the same unique files')
+    for filename, (folder, expected_version) in sources.items():
+        row = by_name[filename]
+        asset = directory / filename
+        if ((row['folder'], row['version']) != (folder, expected_version) or not asset.is_file()
+                or asset.is_symlink() or asset.stat().st_size != row['bytes'] or sha(asset) != row['sha256']):
+            raise ValueError(f'Public asset metadata or checksum mismatch: {filename}')
+
+    channel = by_name[product].get('channel')
+    if channel not in RELEASE_CHANNELS or expected_channel is not None and channel != expected_channel:
+        raise ValueError('Product release channel mismatch')
+    components = {'flow-base': 'flow_base', 'workflow-studio': 'workflow_studio'}
+    listed_components = by_name[product]['components']
+    expected_components = {*components.values(), *(sources[filename][0] for filename in flow_distributions)}
+    if len(listed_components) != len(expected_components) or set(listed_components) != expected_components:
+        raise ValueError('Release manifest product component list mismatch')
+    with zipfile.ZipFile(directory / product) as archive:
+        if len(archive.infolist()) != len(set(archive.namelist())):
+            raise ValueError(f'Duplicate ZIP member: {product}')
+        manifest = json.loads(archive.read('RoutineKeel/routinekeel-product.json'))
+        if (manifest['schema_version'], manifest['version'], manifest.get('channel'), manifest['components']) != (
+            1, version, channel, dict.fromkeys(components, version),
+        ):
+            raise ValueError('Product manifest version, schema or channel mismatch')
+        wheel_names = [*manifest['wheels'], manifest['media']]
+        required_files = {manifest['requirements'], 'product-bootstrap.py', 'product-upgrade.py', *wheel_names}
+        if not required_files <= manifest['files'].keys():
+            raise ValueError('Product manifest is missing a required asset digest')
+        for filename, digest in manifest['files'].items():
+            if hashlib.sha256(archive.read('RoutineKeel/' + filename)).hexdigest() != digest:
+                raise ValueError(f'Product manifest checksum mismatch: {filename}')
+        for filename in ('README.md', *(f'{folder}/README.md' for folder in components.values())):
+            readme = archive.read('RoutineKeel/' + filename).decode('utf-8')
+            if [line for line in readme.splitlines() if line.startswith('產品版本：')] != [version_note(version, channel)]:
+                raise ValueError(f'Product README version or channel mismatch: {filename}')
+        projects = [BASE, STUDIO, BASE / 'components/workflow_contracts', BASE / 'components/blueprint_media']
+        for project in projects:
+            name, expected_version, _ = project_info(project)
+            module = name.replace('-', '_')
+            filename, = [n for n in wheel_names if Path(n).name.startswith(module + '-')]
+            check_wheel_metadata(archive.read('RoutineKeel/' + filename), filename, name, expected_version)
+        if len(wheel_names) != len(projects):
+            raise ValueError('Product manifest lists an unexpected wheel set')
+        for filename, name in flow_distributions.items():
+            folder, flow_version = sources[filename]
+            if hashlib.sha256(archive.read('RoutineKeel/examples/workflows/' + filename)).hexdigest() != by_name[filename]['sha256']:
+                raise ValueError(f'Embedded workflow ZIP checksum mismatch: {filename}')
+            with zipfile.ZipFile(directory / filename) as flow:
+                if len(flow.infolist()) != len(set(flow.namelist())):
+                    raise ValueError(f'Duplicate ZIP member: {filename}')
+                flow_manifest = json.loads(flow.read(folder + '/flow.json'))
+                wheel_name = flow_manifest['package']
+                wheel_bytes = flow.read(folder + '/' + wheel_name)
+                if (flow_manifest['version'] != flow_version
+                        or hashlib.sha256(wheel_bytes).hexdigest() != flow_manifest['sha256']):
+                    raise ValueError(f'Workflow manifest version or wheel checksum mismatch: {filename}')
+                check_wheel_metadata(wheel_bytes, wheel_name, name, flow_version)
+    return {'version': version, 'channel': channel, 'assets': sorted(sources)}
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--project', help='Optional component folder name or Python package name')
+    parser.add_argument('--project', help='Select a workflow or a component for a named development candidate')
     parser.add_argument('--candidate', help='Build in a new named directory below dist, preserving other package sets')
     parser.add_argument('--reference-packs', action='store_true', help='Build optional domain packs with a named candidate')
+    parser.add_argument('--release-channel', choices=RELEASE_CHANNELS, default='candidate')
     args = parser.parse_args()
     if args.reference_packs and (not args.candidate or args.project):
         parser.error('--reference-packs requires a named complete candidate')
+    if args.release_channel == 'release' and args.project:
+        parser.error('The release channel requires a complete product build')
     # The default distribution centers on Studio/runtime plus two existing examples.
     projects = ([STUDIO] if args.project in {'studio', 'workflow_studio', 'workflow-studio'}
                 else discover_projects())
@@ -292,6 +468,9 @@ def main():
 
     if not args.project:
         projects.append(STUDIO)
+    component_only = bool(args.project and projects[0] in {BASE, STUDIO})
+    if component_only and not args.candidate:
+        parser.error('Standalone component builds require --candidate and are stored in components/')
 
     if DIST.is_symlink() or (hasattr(DIST, 'is_junction') and DIST.is_junction()):
         raise ValueError('Build output cannot be a linked directory')
@@ -319,11 +498,22 @@ def main():
         else:
             write_workspace_guide(staging / 'workspace')
         if not args.project:
-            reports.append(write_workspace_archive(staging, reports))
-        (staging / 'release/SHA256SUMS').write_text(
+            reports.append(write_workspace_archive(staging, reports, args.release_channel))
+        component_reports = [report for report in reports if report["folder"] in {"flow_base", "workflow_studio"}]
+        if component_reports:
+            private_components = staging / "components"
+            private_components.mkdir()
+            for report in component_reports:
+                (staging / "release" / report["file"]).rename(private_components / report["file"])
+        if not component_only:
+            reports = [report for report in reports if report not in component_reports]
+        manifest_dir = staging / ('components' if component_only else 'release')
+        (manifest_dir / 'SHA256SUMS').write_text(
             ''.join(f"{item['sha256']}  {item['file']}\n" for item in reports), encoding='utf-8')
-        (staging / 'release/versions.json').write_text(
+        (manifest_dir / 'versions.json').write_text(
             json.dumps(reports, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+        if not args.project:
+            verify_release_manifest(manifest_dir, expected_channel=args.release_channel)
         if args.reference_packs:
             from reference_packs import build_reference_packs
 
@@ -334,7 +524,11 @@ def main():
             destination = staging / 'candidate'
             destination.mkdir()
         # Default builds replace old package sets; named candidates start empty.
-        directory_names = ('release', 'workspace', 'wheels')
+        directory_names = ('workspace', 'wheels')
+        if not component_only:
+            directory_names = ('release',) + directory_names
+        if component_reports:
+            directory_names += ('components',)
         if args.reference_packs:
             directory_names += ('domain-packs',)
         for name in directory_names:

@@ -1047,6 +1047,14 @@ def completion(service, operation, work_id=None, payload=None, *, origin=None):
     require(operation in COMPLETION_OPERATIONS, "未支援的藍圖補強操作。")
     require(payload is None or isinstance(payload, dict), "補強參數須為物件。")
     payload = dict(payload or {})
+    if operation in {"host_contract", "skill_section"}:
+        from .host_skill import skill_index, skill_section
+
+        require(work_id is None, "內建技能指引不需提供工作識別碼。")
+        if operation == "skill_section":
+            return skill_section(payload)
+        require(not payload, "宿主契約查詢不需提供額外參數。")
+        return {"host_skill": skill_index("delivery")}
     runtime = service.workspace.runtime
     store = CompletionStore(runtime)
     if operation == "find":

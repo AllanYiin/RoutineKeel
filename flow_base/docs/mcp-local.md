@@ -1,23 +1,22 @@
 # 桌面宿主的 MCP 連線與本機佇列
 
-新增或改版工作流時，從開發候選的 `workflow_design` 查詢 `host_contract`，依同一工作完成設計、校閱與定稿。版本通過驗證後可指定 `workflow_id@version` 執行。既有藍圖仍可使用 `install_workflow` 與 `blueprint_task`。佇列執行到第一個宿主待辦後，`get_workflow_result` 會帶回 `blueprint_session_id`。 [定稿與分享](user-guide.md) · [舊版藍圖安裝](blueprint-install.md)
+新增、改版或匯入工作流時，先用 `workflow_design` 查詢 `host_contract`，依同一工作完成設計、校閱與定稿。通過驗證後可指定 `workflow_id@version` 執行。佇列執行到宿主待辦時，用 `get_workflow_result` 回傳的 `blueprint_session_id` 呼叫 `workflow_task` 接續。[定稿與分享](user-guide.md) · [工作流來源匯入](blueprint-install.md)
 
 RoutineKeel 的 MCP 入口只處理短時間的提交、查詢和取消。任務先寫入 SQLite，立即回 `execution_id`；**另外啟動**的本機 `queue-worker` 逐件領取，正式執行時才建立 `run_id`。關閉 Codex、重啟 MCP 或換對話，都可用相同 `execution_id` 查狀態與結果。若 Worker 未啟動，任務會保持 `queued`；提交成功並不代表流程已開始。
 
 ## 啟動順序
 
-1. 在發行工作區另開啟 `flow_base/queue_worker.bat`（Windows）、`queue_worker.command`（macOS），或執行 `queue_worker.sh`（Linux）。它委派既有 `run_app` bootstrap，不開 Port。視窗須保持開啟才能領取後續工作；可用 Ctrl+C 停止，佇列資料仍留 SQLite。
-2. MCP 是選配套件。由安裝者為宿主執行一次選配安裝。Windows PowerShell 用 `& .\flow_base\start.ps1 --install-mcp`；macOS／Linux 用 `sh ./flow_base/start.sh --install-mcp`。一般 CLI／Worker 不需要 MCP 依賴。**宿主的 MCP command 不可指向會顯示 bootstrap 文字的 `run_app`／`start.ps1`**；Windows 指向工作區 `.venv\Scripts\python.exe`，macOS／Linux 指向 `.venv/bin/python`，參數依序為 `-X utf8 -I -m flow_base --workspace <工作區根目錄> mcp-stdio`。如此 `stdout` 只供 MCP 訊息，日誌走 stderr 或本機檔案。
+1. 在完整產品根目錄準備共用環境。Windows 用 `& .\start.ps1 --prepare-only`，macOS／Linux 用 `sh ./start.sh --prepare-only`。啟用收據同時驗證底座、Studio 與 MCP。
+2. 以就緒收據的 `result.python` 作為 MCP 的 `command`，參數為 `-X utf8 -I -m flow_base --workspace <工作區根目錄> mcp-stdio`。讓 `stdout` 專供 MCP 協定訊息，診斷由 stderr 或本機檔案提供。
+3. 使用佇列時，另從 `flow_base/` 開啟 `queue_worker.bat`（Windows）、`queue_worker.command`（macOS）或 `queue_worker.sh`（Linux）。保留該程序以領取工作，可用 Ctrl+C 停止。
+4. 先 `plan_workflow`，再 `submit_workflow` 並記下 `execution_id`。同一 `idempotency_key` 和相同規格重送會回原 ID。`get_workflow_status` 提供執行進度、`run_id` 與輪詢間隔，`get_workflow_result` 提供已驗證成果與審閱狀態。以 `cancel_workflow` 取消工作，正在執行的 Run 以終態確認是否停止。
 
-   在開發環境執行：
+在開發環境執行：
 
-   ```powershell
-   uv sync --project flow_base --extra mcp --group dev
-   uv run --locked --project flow_base --extra mcp flow_base --workspace <工作區根目錄> mcp-stdio
-   ```
-
-   MCP Client 以 stdio 啟動，使用官方 SDK 協商；安裝步驟與正式協定連線分開。
-3. 先 `plan_workflow`，再 `submit_workflow`；記下 `execution_id`。同一 `idempotency_key`＋相同有效規格重送會回原 ID，不同規格拒絕。`get_workflow_status` 回 queued／running／terminal、`run_id`（未開跑時為 null）、安全進度及建議輪詢間隔；`get_workflow_result` 回已驗證成果路徑和審閱狀態。`cancel_workflow` 在排隊時立即取消，執行中先回 `cancel_requested`，直到 Run 停止才算確認。
+```powershell
+uv sync --project flow_base --extra mcp --group dev
+uv run --locked --project flow_base --extra mcp flow_base --workspace <工作區根目錄> mcp-stdio
+```
 
 MCP 工具：`list_workflows`、`describe_workflow`、`plan_workflow`、`submit_workflow`、`get_workflow_status`、`get_workflow_result`、`cancel_workflow`。CLI 也有 `submit`、`execution-status`、`execution-result`、`execution-cancel`、`queue-worker`，共用相同 Service。CLI 原有 `run` 仍可同步執行，不受佇列模式影響。
 

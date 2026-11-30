@@ -1,0 +1,13 @@
+[project]
+name = "routinekeel-product-environment"
+version = "0.0.0"
+requires-python = ">=3.12,<3.13"
+dependencies = ["flow-base[mcp]", "workflow-studio"]
+
+[tool.uv]
+package = false
+
+[tool.uv.sources]
+flow-base = { path = "../../flow_base" }
+workflow-studio = { path = "../../workflow_studio" }
+routinekeel-contracts = { path = "../../flow_base/components/workflow_contracts" }

@@ -16,7 +16,7 @@ from test_graph_builder import data_graph
 from test_graph_review_external import approval
 from test_graph_scheduler import setup
 
-GUIDE = Path(__file__).resolve().parents[1] / "blueprints/binding-guides/course-video-subtitles"
+GUIDE = Path(__file__).resolve().parents[1] / "examples/course-subtitles-observation"
 RESOURCES = {"cost_micro_usd": 0, "model_call_batch": {"input": "segments", "size": 4}}
 
 

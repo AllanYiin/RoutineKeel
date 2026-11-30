@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import sys
 from pathlib import Path
@@ -10,7 +11,6 @@ from pydantic import ValidationError
 from flow_base.observability.recovery import SecondaryOperation
 
 from . import __version__
-from .blueprints import COMPLETION_OPERATIONS
 from .core.service import WorkflowService
 from .core.types import PlanRequest, StartRequest, SubmitRequest
 from .diagnostics import cli_error
@@ -31,10 +31,12 @@ def parser():
     c = commands.add_parser('studio', help='桌面對話訪談、實際答覆與續編')
     c.add_argument('operation')
     c.add_argument('--payload', default='{}', help='操作參數 JSON')
-    c = commands.add_parser('workflow-design', help='在同一件工作設計、送交定稿並取得可執行版本')
+    c = commands.add_parser('workflow-design', help='設計與定稿工作流，先用 host_contract 載入指引')
     c.add_argument('operation')
     c.add_argument('--work-id')
-    c.add_argument('--payload', type=Path, help='操作參數 JSON 檔')
+    guidance = c.add_mutually_exclusive_group()
+    guidance.add_argument('--payload', type=Path, help='操作參數 JSON 檔')
+    guidance.add_argument('--section', help='skill_section 的章節識別碼')
     c = commands.add_parser('queue-worker', help='另外啟動本機任務佇列 Worker；不由 MCP 派生')
     c.add_argument('--once', action='store_true', help='處理一件工作後退出；沒有工作時立即退出')
     c.add_argument('--poll-interval', type=float, default=0.5)
@@ -116,18 +118,11 @@ def parser():
     c.add_argument('session_id')
     c.add_argument('operation', choices=['preview','feedback','history','save_profile','profiles'], nargs='?', default='preview')
     c.add_argument('--payload',type=Path)
-    c = commands.add_parser('resolve-blueprint', help='核對藍圖需要的工具與目前可用能力')
-    c.add_argument('--draft-id', required=True)
-    c.add_argument('--offline', action='store_true')
-    c = commands.add_parser('qualify-blueprint', help='預覽或在本機核准並試做 Adapter 綁定')
-    c.add_argument('--draft-id', required=True)
-    c.add_argument('--selections', type=Path, required=True)
-    c.add_argument('--execute', action='store_true')
     c = commands.add_parser('qualify-degradation', help='核對並核准另版的選用能力降級')
     c.add_argument('--draft-id', required=True)
     c.add_argument('--source-draft-id', required=True)
     c.add_argument('--execute', action='store_true')
-    c = commands.add_parser('install-workflow', help='匯入訪談藍圖、試做或首次安裝')
+    c = commands.add_parser('install-workflow', help='匯入工作流套件、試做或安裝已驗證版本')
     selector = c.add_mutually_exclusive_group(required=True)
     selector.add_argument('--archive', type=Path)
     selector.add_argument('--draft-id')
@@ -137,13 +132,7 @@ def parser():
     c.add_argument('--cases', type=Path)
     c.add_argument('--build-id')
     c.add_argument('--install-hash')
-    c = commands.add_parser('blueprint-completion', help='補強藍圖並續做候選工作流')
-    c.add_argument('operation', choices=COMPLETION_OPERATIONS)
-    c.add_argument('--work-id')
-    c.add_argument('--archive', type=Path)
-    c.add_argument('--draft-id')
-    c.add_argument('--payload', type=Path)
-    c = commands.add_parser('blueprint-task', help='取得待辦、回傳結果或退回重做')
+    c = commands.add_parser('workflow-task', help='取得工作流待辦、回傳結果或退回重做')
     c.add_argument('session_id')
     c.add_argument('operation', choices=[
         'next', 'status', 'authorize', 'decline', 'claim', 'stream_delta', 'complete',
@@ -410,14 +399,45 @@ def diagnostic_command(workspace, args):
         return 3
 
 
+def _workflow_payload(args, default=None):
+    if args.section is not None:
+        if args.operation != 'skill_section':
+            raise FlowError('INVALID_CONFIGURATION', '--section 只適用於 skill_section。')
+        return {'section': args.section}
+    return read_json(args.payload) if args.payload else default
+
+
 def main(argv=None):
-    args = parser().parse_args(argv)
+    arguments = sys.argv[1:] if argv is None else list(argv)
+    index = 0
+    if arguments and arguments[0] == '--workspace':
+        index = 2
+    elif arguments and arguments[0].startswith('--workspace='):
+        index = 1
+    retired = {
+        'blueprint-completion': 'workflow-design host_contract',
+        'blueprint-task': 'workflow-task',
+        'resolve-blueprint': 'workflow-design plan_tools',
+        'qualify-blueprint': 'workflow-design resolve',
+    }
+    if index < len(arguments) and arguments[index] in retired:
+        print(json.dumps({'ok': False, 'error': {
+            'code': 'WORKFLOW_COMMAND_RETIRED', 'message': '舊入口已退場，請使用工作流入口。',
+            'next_action': retired[arguments[index]],
+        }}, ensure_ascii=False))
+        return 2
+    from routinekeel_contracts.runtime_environment import product_upgrade_error
+
+    args = parser().parse_args(arguments)
     workspace = Workspace(args.workspace)
     runtime = workspace.runtime
+    command = args.command or ('chat' if sys.stdin.isatty() else 'list')
+    if command != 'mcp-stdio' and (error := product_upgrade_error(workspace.root)):
+        emit({'ok': False, 'error': error})
+        return 2
     service = WorkflowService(workspace, authorized_external_paths=[
         getattr(args, 'input', None), getattr(args, 'output', None), getattr(args, 'archive', None)])
     try:
-        command = args.command or ('chat' if sys.stdin.isatty() else 'list')
         if command == 'studio':
             from .studio import studio_request, studio_terminal
             params = json.loads(args.payload)
@@ -483,14 +503,8 @@ def main(argv=None):
             result = service.workflow_evolution(args.session_id,args.operation,read_json(args.payload))
         elif command == 'workflow-quality':
             result=service.workflow_quality(args.session_id,args.operation,read_json(args.payload) if args.payload else {})
-        elif command == 'resolve-blueprint':
-            result = service.resolve_blueprint_capabilities(args.draft_id,offline=args.offline)
-        elif command in {'qualify-blueprint', 'qualify-degradation'}:
-            if command == 'qualify-blueprint':
-                selections = read_json(args.selections)
-                result = service.preview_binding_qualification(args.draft_id, selections)
-            else:
-                result = service.preview_blueprint_degradation(args.source_draft_id, args.draft_id)
+        elif command == 'qualify-degradation':
+            result = service.preview_blueprint_degradation(args.source_draft_id, args.draft_id)
             if args.execute:
                 from secrets import token_hex
 
@@ -506,28 +520,30 @@ def main(argv=None):
                 if input().strip() != challenge:
                     raise FlowError('USER_CONFIRMATION_REQUIRED', '這次資格檢查未獲確認。')
                 review = BindingReview(result["request_hash"], challenge)
-                if command == 'qualify-blueprint':
-                    result = service.qualify_blueprint_bindings(args.draft_id, selections, review)
-                else:
-                    result = service.approve_blueprint_degradation(
-                        args.source_draft_id, args.draft_id, review,
-                    )
+                result = service.approve_blueprint_degradation(args.source_draft_id, args.draft_id, review)
         elif command == 'install-workflow':
-            result = service.install_workflow(archive=args.archive, draft_id=args.draft_id,
-                resolution=read_json(args.resolution) if args.resolution else None,
-                cases=read_json(args.cases) if args.cases else None, build_id=args.build_id,
-                install_hash=args.install_hash, member=args.member, offset=args.offset)
-        elif command == 'blueprint-completion':
-            payload = read_json(args.payload) if args.payload else {}
-            if args.archive:
-                payload = {**payload, 'archive': str(args.archive.resolve())}
-            if args.draft_id:
-                payload = {**payload, 'draft_id': args.draft_id}
-            result = service.blueprint_completion(args.operation, args.work_id, payload)
+            if args.archive is None:
+                result = service.install_workflow(draft_id=args.draft_id,
+                    resolution=read_json(args.resolution) if args.resolution else None,
+                    cases=read_json(args.cases) if args.cases else None, build_id=args.build_id,
+                    install_hash=args.install_hash, member=args.member, offset=args.offset)
+            else:
+                from .blueprints.installer import read_archive
+                from .outputs import reject_links
+
+                if any(value is not None for value in (args.resolution, args.cases, args.build_id, args.install_hash, args.member)):
+                    raise FlowError('INVALID_CONFIGURATION', '請先匯入工作流，再依工作的目前版本接續。')
+                supplied = args.archive.expanduser()
+                reject_links(supplied if supplied.is_absolute() else workspace.root / supplied)
+                archive = service._path(supplied, allow_external=True)
+                checksum = hashlib.sha256(read_archive(archive)).hexdigest()
+                result = service.workflow_design('import_workflow', payload={
+                    'archive': str(archive), 'archive_sha256': checksum,
+                    'intent': 'install', 'request_id': 'install-workflow:' + checksum,
+                })
         elif command == 'workflow-design':
-            result = service.workflow_design(args.operation, args.work_id,
-                                             read_json(args.payload) if args.payload else None)
-        elif command == 'blueprint-task':
+            result = service.workflow_design(args.operation, args.work_id, _workflow_payload(args))
+        elif command == 'workflow-task':
             result = service.blueprint_task(args.session_id, args.operation,
                                            read_json(args.payload) if args.payload else None)
         elif command == 'host-dispatch':

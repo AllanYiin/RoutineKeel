@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 345" role="img" aria-labelledby="title desc">
+  <title id="title">安裝就緒與工作流草案的畫面示意</title>
+  <desc id="desc">左側顯示安裝完成及開啟 Studio 的按鈕，右側顯示課程影片轉字幕第 3 版及確認這版流程的操作。</desc>
+  <rect width="900" height="345" rx="18" fill="#f4f7fb"/>
+  <g font-family="Microsoft JhengHei, Noto Sans TC, sans-serif" fill="#152c49">
+    <text x="34" y="40" font-size="23" font-weight="700">安裝完成後進入 Studio</text>
+    <rect x="36" y="64" width="370" height="247" rx="11" fill="#fff" stroke="#a3b8d4"/>
+    <text x="58" y="100" font-size="15">安裝 RoutineKeel</text>
+    <text x="58" y="145" font-size="24" font-weight="700" fill="#17452f">RoutineKeel 已就緒</text>
+    <text x="58" y="181" font-size="15">可以開始設計和執行工作流。</text>
+    <rect x="58" y="247" width="157" height="41" rx="7" fill="#235daa"/>
+    <text x="136" y="273" text-anchor="middle" font-size="16" fill="#fff">開啟 Studio</text>
+    <text x="427" y="184" font-size="29" fill="#345277">→</text>
+    <rect x="478" y="64" width="386" height="247" rx="11" fill="#fff" stroke="#a3b8d4"/>
+    <text x="500" y="100" font-size="15">Studio · 工作流</text>
+    <text x="500" y="141" font-size="23" font-weight="700">課程影片轉字幕</text>
+    <text x="500" y="170" font-size="15" fill="#704309">第 3 版草案 · 待確認</text>
+    <text x="500" y="204" font-size="15">課程影片與說明 → 字幕檔</text>
+    <rect x="500" y="247" width="165" height="41" rx="7" fill="#235daa"/>
+    <text x="583" y="273" text-anchor="middle" font-size="16" fill="#fff">確認這版流程</text>
+    <text x="688" y="273" font-size="14" fill="#345277">查看版本紀錄</text>
+  </g>
+</svg>

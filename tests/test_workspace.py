@@ -19,10 +19,10 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 
-def cli(workspace, *args, ok=True):
+def cli(workspace, *args, ok=True, timeout=40):
     env = dict(os.environ, PYTHONPATH=str(ROOT / 'flow_base/src'), PYTHONDONTWRITEBYTECODE='1')
     r = subprocess.run([sys.executable, '-m', 'flow_base', '--workspace', str(workspace), *map(str, args)],
-                       env=env, capture_output=True, text=True, timeout=40, check=False)
+                       env=env, capture_output=True, text=True, timeout=timeout, check=False)
     if ok:
         assert r.returncode == 0, r.stdout + r.stderr
     else:
@@ -251,15 +251,10 @@ def test_distributions_never_bundle_environment_or_models():
         folder = {'ai_flow01': '課程影片產生字幕', 'ai_flow02': '檔案複製範例'}.get(name, name)
         project = ROOT / folder if name == 'flow_base' else ROOT / 'workflows' / ('FLOW_' + folder)
         version = tomllib.loads((project/'pyproject.toml').read_text())['project']['version']
-        with zipfile.ZipFile(RELEASE/f'{archive_name}-{version}.zip') as z:
+        archive = (RELEASE.parent / 'components' if name == 'flow_base' else RELEASE) / f'{archive_name}-{version}.zip'
+        with zipfile.ZipFile(archive) as z:
             folder = 'flow_base' if name == 'flow_base' else 'workflows/FLOW_' + folder
-            allowed = set()
-            if name == 'flow_base':
-                allowed = {'workflows/', 'blueprints/'}
-                for guide in (ROOT / 'blueprints/binding-guides').glob('*.json'):
-                    member = guide.relative_to(ROOT).as_posix()
-                    assert z.read(member) == guide.read_bytes()
-                    allowed.add(member)
+            allowed = {'workflows/'} if name == 'flow_base' else set()
             assert all(n.startswith(folder + '/') or n in allowed for n in z.namelist())
             assert not any('.venv' in n.split('/') or n.endswith('model.bin') for n in z.namelist())
             assert z.testzip() is None

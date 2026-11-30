@@ -134,7 +134,7 @@ def test_desktop_design_export_and_builder_use_same_graph_and_receipt(
     assert environment["status"] == "ready"
     assert Path(environment["python_executable"]).resolve() == Path(sys.executable).resolve()
     assert proposal["build_preflight_guidance"]["scope"] == "candidate_trial"
-    assert proposal["build_preflight_guidance"]["completion_tool"] == "blueprint_completion"
+    assert proposal["build_preflight_guidance"]["completion_tool"] == "workflow_design"
     if with_gaps:
         assert preflight["status"] == "blocked"
         assert preflight["blocks_blueprint_export"] is False

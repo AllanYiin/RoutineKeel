@@ -2,6 +2,24 @@
 
 第一次由安裝者把完整候選包解壓到新的工作區，準備底座、Studio 與本機 MCP 連線。日常使用只需在同一個桌面對話提出要求。你的回覆會連同問題與工作版本保存。[宿主連線設定](mcp-local.md)
 
+## 升級舊工作區
+
+先停止舊工作區的執行、佇列 Worker 與編輯。從解壓後的新產品根目錄執行預覽，將 `<舊工作區>` 換成原底座工作區或獨立 Studio 的資料夾。
+
+```powershell
+& .\start.ps1 upgrade preview --source "<舊工作區>"
+& .\start.ps1 upgrade apply --source "<舊工作區>" --scope-hash "<預覽的 scope_hash>"
+```
+
+macOS／Linux 將命令開頭換成 `sh ./start.sh`。預覽會列出來源、目標、待匯入的舊工作流定義和衝突。核對範圍後再使用同一個 `scope_hash` 套用。舊工作區是外部來源時，原資料保留於原位置。若升級中斷，CLI、MCP 與 Studio 會暫停開啟該工作區。以原來源和同一範圍重送 `apply` 接續。成功後重新讀取就緒收據，再接回桌面宿主。
+
+```powershell
+& .\start.ps1 upgrade status --upgrade-id "<升級識別碼>"
+& .\start.ps1 upgrade rollback --upgrade-id "<升級識別碼>" --scope-hash "<狀態中的 rollback_scope_hash>"
+```
+
+`status` 會列出升級後有變化的受管資料。確認此範圍再回復。回復會將受影響的新資料保存於該次升級的 `after/` 目錄。
+
 ## 建立工作流
 
 告訴宿主你重複做什麼、希望交付什麼。例如「把品名整理成原文和大寫兩欄，交付前給我看一次」。Studio 會詢問還缺的條件。你可以指明哪些步驟需要你決定，其餘步驟可以自動檢查資料後繼續。暫停後可從原專案編號續編。

@@ -1,6 +1,11 @@
 $ErrorActionPreference = 'Stop'
 $LauncherArgs = @($args)
 $env:FLOW_BASE_WORKSPACE = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+$Product = Test-Path -LiteralPath (Join-Path $env:FLOW_BASE_WORKSPACE 'routinekeel-product.json') -PathType Leaf
+if ($Product -and $LauncherArgs.Count -gt 0 -and ($LauncherArgs[0] -eq '--offline' -or
+        ($LauncherArgs[0] -eq '--prepare-only' -and $LauncherArgs -contains '--offline'))) {
+    $env:UV_OFFLINE = '1'
+}
 $StateRoot = if (Test-Path -LiteralPath (Join-Path $env:FLOW_BASE_WORKSPACE 'workflows') -PathType Container) { $PSScriptRoot } else { $env:FLOW_BASE_WORKSPACE }
 $env:FLOW_BASE_HOME = Join-Path $StateRoot 'share_states'
 [System.IO.Directory]::CreateDirectory($env:FLOW_BASE_HOME) | Out-Null
@@ -71,6 +76,7 @@ $PrivateUV = Join-Path $Bootstrap 'uv.exe'
 $UvExe = Select-FlowUv -Candidates @($KnownUV | ForEach-Object { $_.Source })
 if (-not $UvExe) { $UvExe = Select-FlowUv -Candidates @($PrivateUV) }
 if (-not $UvExe) {
+    if ($Product -and $env:UV_OFFLINE) { throw '離線準備找不到可用的 uv。請先備妥 uv 再重試。' }
     Write-Host 'Preparing pinned uv 0.13.6 binary from PyPI...'
     [System.IO.Directory]::CreateDirectory($Bootstrap) | Out-Null
     $Archive = Join-Path $Bootstrap ('uv-' + [guid]::NewGuid().ToString() + '.zip')
@@ -155,6 +161,35 @@ function Invoke-FlowBootstrapUv {
     & $UvExe @Arguments 2>&1 | ForEach-Object { Write-Host ([string]$_) }
     return $LASTEXITCODE
 }
+function Get-FlowBasePython {
+    $Found = Find-FlowBasePython
+    if (-not $Found) {
+        $InstallDir = $env:UV_PYTHON_INSTALL_DIR
+        try {
+            Remove-Item Env:UV_PYTHON_INSTALL_DIR
+            $Found = Find-FlowBasePython
+        } finally { $env:UV_PYTHON_INSTALL_DIR = $InstallDir }
+    }
+    if (-not $Found -and -not $env:UV_OFFLINE) {
+        Write-Host '正在準備工作區的 Python 3.12。'
+        if ((Invoke-FlowBootstrapUv @('python', 'install', '--no-config', '--no-bin', '--no-registry', '3.12')) -eq 0) {
+            $Found = Find-FlowBasePython
+        }
+    }
+    if (-not $Found) { throw '無法準備可用的 CPython 3.12。請查看日誌中的下載、解壓或權限錯誤。' }
+    return $Found
+}
+if ($Product) {
+    $BasePython = Get-FlowBasePython
+    $LaunchPhase = 'product'
+    Set-FlowLaunchState 'running'
+    Stop-Transcript | Out-Null
+    $TranscriptActive = $false
+    & $BasePython -I -X utf8 (Join-Path $env:FLOW_BASE_WORKSPACE 'product-bootstrap.py') --uv $UvExe -- @LauncherArgs
+    $CommandExitCode = $LASTEXITCODE
+    if ($CommandExitCode -eq 0) { Set-FlowLaunchState 'completed' } else { Set-FlowLaunchState 'failed' }
+    exit $CommandExitCode
+}
 $Expected = $Actual + '|@CONTRACTS_SHA256@|' + $env:FLOW_BASE_WORKSPACE + '|Windows|' + $env:PROCESSOR_ARCHITECTURE
 $Saved = if (Test-Path $Marker) { (Get-Content -Raw $Marker).Trim() } else { '' }
 if (($Saved -ne $Expected) -or (-not (Test-FlowRuntime))) {
@@ -177,21 +212,7 @@ if (($Saved -ne $Expected) -or (-not (Test-FlowRuntime))) {
             $PreviousPython = & $Python -I -c 'import sys; print(sys._base_executable)'
             $BasePython = Select-FlowBasePython $PreviousPython
         }
-        if (-not $BasePython) { $BasePython = Find-FlowBasePython }
-        if (-not $BasePython) {
-            $InstallDir = $env:UV_PYTHON_INSTALL_DIR
-            try {
-                Remove-Item Env:UV_PYTHON_INSTALL_DIR
-                $BasePython = Find-FlowBasePython
-            } finally { $env:UV_PYTHON_INSTALL_DIR = $InstallDir }
-        }
-        if (-not $BasePython) {
-            Write-Host '正在準備工作區的 Python 3.12。'
-            if ((Invoke-FlowBootstrapUv @('python', 'install', '--no-config', '--no-bin', '--no-registry', '3.12')) -eq 0) {
-                $BasePython = Find-FlowBasePython
-            }
-        }
-        if (-not $BasePython) { throw '無法準備可用的 CPython 3.12。請查看日誌中的下載、解壓或權限錯誤。' }
+        if (-not $BasePython) { $BasePython = Get-FlowBasePython }
         $BackupRoot = Join-Path $env:FLOW_BASE_HOME 'retired_envs'
         if (Test-Path -LiteralPath $Venv) {
             [System.IO.Directory]::CreateDirectory($BackupRoot) | Out-Null
@@ -228,7 +249,7 @@ if (($Saved -ne $Expected) -or (-not (Test-FlowRuntime))) {
 }
 Set-FlowLaunchState 'ready'
 Write-Host '環境準備完成，進入 flow_base。'
-if (($LauncherArgs.Count -eq 1) -and ($LauncherArgs[0] -eq '--install-blueprint-media')) {
+if (($LauncherArgs.Count -eq 1) -and ($LauncherArgs[0] -in @('--install-media', '--install-blueprint-media'))) {
     $MediaWheel = Join-Path $PSScriptRoot '@MEDIA_WHEEL@'
     if ((Get-FlowSha256 $MediaWheel) -ne '@MEDIA_SHA256@') { throw 'Media package integrity check failed.' }
     & $UvExe pip install --offline --no-config --no-deps --python $Python $MediaWheel

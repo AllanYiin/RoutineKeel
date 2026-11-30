@@ -269,10 +269,10 @@ class WorkflowManagementTest(unittest.TestCase):
         work = self.draft(app, "archived-copy")
         work = self.change(app, "cancel", work)
         work = self.change(app, "archive", work)
-        guide = app.workspace.root / "blueprints" / "extra.json"
+        guide = app.workspace.root / "shares" / "extra.json"
         guide.parent.mkdir()
         guide.write_text("{}", encoding="utf-8")
-        files = {"extra_files": ["blueprints/extra.json"]}
+        files = {"extra_files": ["shares/extra.json"]}
         with self.assertRaises(FlowError):
             app.workflow_design(
                 "preview_purge", work["work_id"], {"extra_files": ["flow_base/lib.whl"]}

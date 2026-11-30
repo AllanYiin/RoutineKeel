@@ -11,7 +11,11 @@ from queue import Empty, Queue
 from threading import Lock, Thread
 
 from routinekeel_contracts.domain_assets import content_hash
-from routinekeel_contracts.runtime_environment import python_in, workspace_environment
+from routinekeel_contracts.runtime_environment import (
+    product_environment,
+    python_in,
+    workspace_environment,
+)
 
 from .execution.process import worker_environment
 from .runtime import FlowError
@@ -20,6 +24,9 @@ _studio_bridge = ContextVar("studio_bridge", default=None)
 
 
 def studio_python():
+    product = product_environment(sys.prefix)
+    if product is not None:
+        return python_in(product)
     executable = "Scripts/python.exe" if os.name == "nt" else "bin/python"
     explicit = os.environ.get("ROUTINEKEEL_STUDIO_PYTHON")
     if explicit:
@@ -42,7 +49,7 @@ def studio_python():
 
 
 def _studio_command(workspace):
-    environment = workspace_environment(workspace)
+    environment = product_environment(sys.prefix) or workspace_environment(workspace)
     runtime = str(python_in(environment)) if environment else sys.executable
     return [
         str(studio_python()), "-I", "-X", "utf8", "-m", "workflow_studio",
@@ -204,8 +211,8 @@ def design_preflight(proposal, workspace):
     else:
         proposal["build_preflight_guidance"] = {
             "scope": "candidate_trial",
-            "completion_tool": "blueprint_completion",
-            "message": "依目前定稿與確認狀態繼續設計。藍圖匯出後由底座接手補強與試做。",
+            "completion_tool": "workflow_design",
+            "message": "以工作流進入定稿，確認目前版本後由底座接續工具補強與試做。",
         }
     proposal["display_text"] += "\n".join(lines)
 

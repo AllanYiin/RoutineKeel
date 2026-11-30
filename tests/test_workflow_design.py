@@ -2,6 +2,7 @@
 
 import asyncio
 import copy
+import hashlib
 import json
 from concurrent.futures import ThreadPoolExecutor
 from time import monotonic, sleep
@@ -12,6 +13,40 @@ from flow_base.runtime import FlowError
 from test_graph_builder import data_graph
 from test_mcp_stdio import call, client_for
 from test_workspace import cli
+
+
+@pytest.mark.parametrize(("method", "first_section"), [
+    ("workflow_design", "design"), ("blueprint_completion", "delivery"),
+])
+def test_bundled_host_skill_reads_one_phase_without_work_state(tmp_path, monkeypatch, method, first_section):
+    from flow_base.blueprints import host_skill
+
+    engine = WorkflowService(tmp_path)
+    original_read = host_skill._read
+    reads = []
+
+    def record_read(path):
+        reads.append(path)
+        return original_read(path)
+
+    monkeypatch.setattr(host_skill, "_read", record_read)
+    operate = getattr(engine, method)
+    assert engine.list_workflows() == []
+    assert reads == []
+    before = list(tmp_path.rglob('*'))
+    index = operate("host_contract")["host_skill"]
+    assert index["name"] == "routinekeel-internal" and index["first_section"] == first_section
+    assert set(index["sections"]) == {"design", "review", "delivery"}
+    assert reads == ["SKILL.md"]
+    assert index["entry_sha256"] == hashlib.sha256(index["entry"].encode()).hexdigest()
+    assert "工具綁定補強操作表" not in index["entry"]
+    section = operate("skill_section", payload={"section": first_section})
+    assert reads == ["SKILL.md", f"references/operations/{first_section}.md"]
+    assert section["sha256"] == hashlib.sha256(section["content"].encode()).hexdigest()
+    assert list(tmp_path.rglob('*')) == before
+    with pytest.raises(FlowError, match="技能章節"):
+        operate("skill_section", payload={"section": "../SKILL.md"})
+    assert len(reads) == 2
 
 
 def test_design_start_initializes_schema_without_recovering_other_runs(tmp_path, monkeypatch):
@@ -116,6 +151,24 @@ def test_ready_tool_preview_keeps_bindings_without_preparing_options(tmp_path, m
         "tool_selection": [], "research_required": [], "automatic_work": [],
         "available_bindings": {"transform": binding},
     }
+
+
+def test_packaged_binding_guides_ignore_the_legacy_workspace_directory(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    from flow_base.blueprints.binding_options import _guide
+
+    legacy = tmp_path / "blueprints"
+    legacy.mkdir()
+    original_stat = Path.stat
+
+    def guarded_stat(path, *args, **kwargs):
+        assert not path.is_relative_to(legacy), f"Read retired workspace directory: {path}"
+        return original_stat(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "stat", guarded_stat)
+    guide = _guide(tmp_path, {"workflow": {"id": "course-video-subtitles"}})
+    assert guide["course.description.terms"]["options"][0]["approach"] == "local_implementation"
 
 
 def _shown(proposal):
@@ -468,6 +521,7 @@ def test_negative_reply_keeps_draft_and_does_not_start_a_candidate(tmp_path, wor
     assert result["status"] == "drafting" and "finalization" not in result
     assert result["answers"]["submit_for_finalization"]["message_ref"] == "host/decline"
     assert not (tmp_path / "share_states" / "blueprint_drafts").exists()
+    assert not (tmp_path / "share_states" / "workflow_sources").exists()
 
 
 def test_host_contract_example_and_paginated_review_use_the_same_scope(tmp_path):
@@ -576,7 +630,8 @@ def test_plain_text_cli_design_runs_and_exports_the_finalized_workflow(tmp_path,
     source.write_text(json.dumps({"inputs": {"text": "plain text"}}), encoding="utf-8")
     version = state["finalized"]["reference"]
     assert not cli(tmp_path, "plan", "--task", version, "--input", source)["result"]["blocked"]
-    run = cli(tmp_path, "run", "--task", version, "--input", source)["result"]
+    # A cold Windows invocation includes the supervised worker and publication.
+    run = cli(tmp_path, "run", "--task", version, "--input", source, timeout=120)["result"]
     assert run["blueprint"]["outputs"] == {"original": "plain text", "upper": "PLAIN TEXT"}
     assert not (tmp_path / "blueprints").exists()
 
@@ -893,7 +948,7 @@ def test_preflight_tool_choice_survives_single_submission(tmp_path, workflow_des
     service = WorkflowService(tmp_path)
     graph = data_graph()
     graph["nodes"][0]["capability"] = "equipment.prepare-mail"
-    guide = tmp_path / "blueprints" / "binding-guides" / "graph_copy.json"
+    guide = tmp_path / "share_states" / "workflow_guides" / "graph_copy.json"
     guide.parent.mkdir(parents=True)
     guidance = {
         "workflow": "graph_copy", "version": 1, "capabilities": {"equipment.prepare-mail": {"options": [
@@ -979,7 +1034,7 @@ def test_blocked_install_keeps_the_verified_version_runnable(tmp_path, workflow_
     source.write_text(json.dumps({"inputs": {"text": "ready"}}), encoding="utf-8")
     version = blocked["finalized"]
     assert version["reference"] == "graph-copy_v2@1.0.0"
-    proof, = service.workspace.runtime.home.glob(f"blueprint_drafts/*/builds/{version['build_id']}/verification.json")
+    proof, = service.workspace.runtime.home.glob(f"workflow_sources/*/builds/{version['build_id']}/verification.json")
     evidence = json.loads(proof.read_bytes())["evidence"]
     assert evidence["plan_execution"] == "isolated_trial" and evidence["artifact_archive"]
     results = proof.parent / evidence["cases"][0]["artifacts"] / "results.json"

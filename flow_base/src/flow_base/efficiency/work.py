@@ -103,14 +103,16 @@ def _planning_observations(runtime, state):
 def _draft_expansion(runtime, draft_id):
     if not _fingerprint(draft_id):
         return []
-    path = runtime.home / "blueprint_drafts" / draft_id / "blueprint.json"
+    from ..workflow_sources import directory
+
     try:
+        path = directory(runtime.home, draft_id) / "blueprint.json"
         if path.resolve() != path:
             return []
         with path.open("rb") as source:
             body = source.read(4_000_001)
         draft = json.loads(body) if len(body) <= 4_000_000 else None
-    except (OSError, ValueError, RuntimeError):
+    except (FlowError, OSError, ValueError, RuntimeError):
         return []
     if not isinstance(draft, dict) or draft.get("source_hash") != draft_id:
         return []

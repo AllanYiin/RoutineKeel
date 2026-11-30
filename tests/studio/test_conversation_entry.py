@@ -32,6 +32,10 @@ raise SystemExit(main())
     guide = json.loads(result.stdout)["result"]
     assert guide["mode"] == "host_conversation"
     assert guide["native_window"] is False and guide["model_calls"] == 0
+    assert guide["workflow_delivery"]["mcp"] == {
+        "tool": "workflow_design",
+        "operation": "host_contract",
+    }
     assert [layer["layer"] for layer in guide["layers"]] == list(range(9))
     assert not list(tmp_path.iterdir())
 

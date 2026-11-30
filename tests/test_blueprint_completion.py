@@ -349,19 +349,11 @@ def test_completion_retains_gaps_and_rejects_stale_changes(tmp_path):
 
 def test_completion_cli_retains_verified_source_for_later_use(tmp_path):
     path = gap_archive(tmp_path / "design.zip")
-    request = tmp_path / "request.json"
-    request.write_text(json.dumps({"request_id": "cli-start"}), encoding="utf-8")
-    started = cli(
-        tmp_path,
-        "blueprint-completion",
-        "start",
-        "--archive",
-        path,
-        "--payload",
-        request,
-    )["result"]
+    started = WorkflowService(tmp_path).blueprint_completion(
+        "start", payload={"request_id": "cli-start", "archive": str(path)},
+    )
     reopened = cli(
-        tmp_path, "blueprint-completion", "status", "--work-id", started["work_id"]
+        tmp_path, "workflow-design", "status", "--work-id", started["work_id"]
     )["result"]
     assert reopened == started and started["source_draft_id"] == started["draft_id"]
     assert (
@@ -370,6 +362,21 @@ def test_completion_cli_retains_verified_source_for_later_use(tmp_path):
         ]
         == []
     )
+
+
+def test_install_archive_cli_resumes_as_a_workflow_without_installing(tmp_path):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    archive = gap_archive(tmp_path / "older-workflow.zip")
+    arguments = ("install-workflow", "--archive", archive)
+    work = cli(workspace, *arguments)["result"]
+    assert work["status"] == "needs_binding_confirmation"
+    assert work["intent"] == "install"
+    assert work["work_id"].startswith("design_")
+    assert cli(workspace, *arguments)["result"] == work
+    assert cli(workspace, "workflow-design", "status", "--work-id", work["work_id"])["result"] == work
+    assert not (workspace / "blueprints").exists()
+    assert not WorkflowService(workspace).workspace.discover(read_only=True)
 
 
 def test_completion_ranks_locally_detected_binding_and_records_selection(tmp_path, monkeypatch):
@@ -1045,10 +1052,14 @@ def test_invalid_source_is_replaceable_in_same_job(tmp_path, monkeypatch):
     assert repaired["draft_id"] == repaired["source_draft_id"]
 
 
-def test_dead_trial_worker_can_resume_same_reserved_attempt(tmp_path, monkeypatch):
+@pytest.mark.parametrize("partial_package", [False, True])
+def test_dead_trial_worker_can_resume_same_reserved_attempt(tmp_path, monkeypatch, partial_package):
     from types import SimpleNamespace
 
-    service, key = draft(tmp_path, data_graph())
+    from flow_base.blueprints.installer import draft_dir
+
+    graph = data_graph()
+    service, key = draft(tmp_path, graph)
     with monkeypatch.context() as fault:
         fault.setattr(
             "flow_base.blueprints.completion_delivery.Popen",
@@ -1060,6 +1071,11 @@ def test_dead_trial_worker_can_resume_same_reserved_attempt(tmp_path, monkeypatc
     assert not service.blueprint_completion("status", first["work_id"])[
         "trial_progress"
     ]["worker_alive"]
+    if partial_package:
+        build = draft_dir(service.workspace, key) / "builds" / first["trial"]["build_id"]
+        build.mkdir(parents=True)
+        (build / "rk_bp_graph_copy-1.0.0-py3-none-any.whl").write_bytes(b"interrupted wheel")
+        (build / "workflow.zip").write_bytes(b"interrupted archive")
     resumed = service.blueprint_completion(
         "advance",
         first["work_id"],
@@ -1069,7 +1085,7 @@ def test_dead_trial_worker_can_resume_same_reserved_attempt(tmp_path, monkeypatc
         },
     )
     assert resumed["trial"]["build_id"] == first["trial"]["build_id"]
-    assert wait_completion(service, resumed)["status"] == "verified"
+    assert wait_completion(service, resumed, timeout=180)["status"] == "verified"
 
 
 def test_repeated_worker_loss_becomes_a_resumable_gap(tmp_path, monkeypatch):

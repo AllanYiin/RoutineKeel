@@ -2,7 +2,8 @@
 
 import json
 import shutil
-from importlib import metadata
+from importlib import metadata, resources
+from pathlib import Path
 from typing import Literal
 from urllib.parse import urlsplit
 
@@ -18,6 +19,7 @@ from routinekeel_contracts.privacy import contains_private_data
 
 from ..outputs import reject_links
 from ..runtime import FlowError, digest
+from ..workspace import Workspace
 from .source import require
 
 
@@ -55,21 +57,38 @@ class BindingSelection(Contract):
     option_id: str
 
 
+def _shipped_guide(filename):
+    module = Path(__file__).resolve()
+    if module.parents[2].name == "src":
+        studio = module.parents[4] / "workflow_studio/src/workflow_studio"
+    else:
+        studio = resources.files("workflow_studio")
+    return studio.joinpath("data", "workflow_guides", filename)
+
+
 def _guide(root, graph):
     workflow = graph["workflow"]["id"]
-    path = root / "blueprints" / "binding-guides" / f"{workflow}.json"
+    filename = f"{workflow}.json"
+    local = Workspace(root).runtime.home / "workflow_guides" / filename
     try:
-        reject_links(path)
-        if not path.is_file() or path.stat().st_size > 128 * 1024:
-            return {}
-        guide = json.loads(path.read_bytes())
+        reject_links(local)
+        if local.is_file():
+            if local.stat().st_size > 128 * 1024:
+                return {}
+            raw = local.read_bytes()
+        else:
+            packaged = _shipped_guide(filename)
+            if not packaged.is_file():
+                return {}
+            raw = packaged.read_bytes()
+        guide = json.loads(raw)
         capabilities = guide.get("capabilities")
         if (
             guide.get("workflow") == workflow and guide.get("version") == 1
             and isinstance(capabilities, dict)
         ):
             return capabilities
-    except (FlowError, OSError, ValueError, AttributeError):
+    except (FlowError, OSError, ValueError, AttributeError, ModuleNotFoundError):
         pass
     return {}
 
