@@ -39,10 +39,14 @@ def launcher(tmp_path, *, runtime_version="0.3.0"):
     return script
 
 
-def run_launcher(script):
+def run_launcher(script, *, offline=True):
     # Prefer the running CPython base executable even when this test runs in a venv.
     base_dir = Path(sys._base_executable).parent
-    env = {**os.environ, "UV_OFFLINE": "1", "PATH": os.pathsep.join((str(base_dir), os.environ["PATH"]))}
+    env = {**os.environ, "PATH": os.pathsep.join((str(base_dir), os.environ["PATH"]))}
+    if offline:
+        env["UV_OFFLINE"] = "1"
+    else:
+        env.pop("UV_OFFLINE", None)
     return subprocess.run([PWSH, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
                            "-File", str(script), "--bootstrap-only"], env=env,
                           capture_output=True, encoding="utf-8", errors="replace", timeout=60, check=False)
@@ -74,7 +78,8 @@ def test_failed_runtime_verification_restores_previous_environment(tmp_path):
     assert not (state / "base-creating").exists() and not (state / "bootstrap.lock").exists()
 
 
-def test_python_extraction_failure_is_logged_before_replacing_venv(tmp_path):
+@pytest.mark.parametrize("offline", [False, True])
+def test_missing_python_preserves_venv_and_only_attempts_install_online(tmp_path, offline):
     script = launcher(tmp_path)
     source = script.read_text(encoding="utf-8-sig")
     simulation = """
@@ -89,9 +94,10 @@ function Invoke-FlowBootstrapUv {
     venv.mkdir()
     original = venv / "pyvenv.cfg"
     original.write_text("existing configuration", encoding="utf-8")
-    result = run_launcher(script)
+    result = run_launcher(script, offline=offline)
     assert result.returncode != 0
     assert original.read_text(encoding="utf-8") == "existing configuration"
     assert not (tmp_path / "share_states/retired_envs").exists()
     log = next((tmp_path / "share_logs/launcher").glob("*.log"))
-    assert "failed to extract the Python archive: Access is denied." in log.read_text(encoding="utf-8-sig")
+    attempted_install = "failed to extract the Python archive: Access is denied." in log.read_text(encoding="utf-8-sig")
+    assert attempted_install == (not offline)
