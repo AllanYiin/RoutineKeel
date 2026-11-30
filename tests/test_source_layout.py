@@ -8,8 +8,9 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def test_checkout_component_roots_match_distribution_locations():
     assert not (ROOT / 'routinekeel').exists()
-    for name in ('flow_base', 'workflow_studio', 'workflows', 'blueprints'):
+    for name in ('flow_base', 'workflow_studio', 'workflows', 'examples'):
         assert (ROOT / name).is_dir()
+    assert (ROOT / 'workflow_studio/src/workflow_studio/data/workflow_guides/course-video-subtitles.json').is_file()
     for name in ('share_states', 'share_logs'):
         assert (ROOT / 'flow_base' / name / '.gitkeep').is_file()
     for project in (ROOT / 'workflows').iterdir():
