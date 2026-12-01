@@ -52,10 +52,10 @@ def finish(workspace, draft, configuration, request_id="finalize", **overrides):
     )
 
 
-def approve(workspace, proposal, **overrides):
+def approve(workspace, proposal, *, operation="export_blueprint", **overrides):
     return studio_request(
         workspace,
-        "export_blueprint",
+        operation,
         {
             "project_id": proposal["project_id"],
             "expected_revision": proposal["revision"],
@@ -143,7 +143,7 @@ def test_final_review_requires_complete_researched_inventory_and_exact_confirmat
     }
     resumed = studio_request(tmp_path, "next_batch", {"project_id": pid})
     assert resumed["design_progress"]["stage"] == "final_review_required"
-    assert resumed["questions"] == [] and resumed["next_actions"][0] == "export_blueprint"
+    assert resumed["questions"] == [] and resumed["next_actions"][0] == "export_workflow_source"
     shown = final["design_review"]
     assert "底座 · 檢核輸入" in shown["final_diagram"]
     assert "底座 · 建立文件索引" in shown["final_diagram"]
@@ -172,7 +172,12 @@ def test_final_review_requires_complete_researched_inventory_and_exact_confirmat
     with pytest.raises(FlowError, match="明確核准"):
         approve(tmp_path, final, user_text="初稿可進入定稿", request_id="draft-reply-is-not-export")
     assert not (tmp_path / "blueprints").exists()
-    exported = approve(tmp_path, final)
+    exported = approve(tmp_path, final, operation=resumed["next_actions"][0])
+    delivered = studio_request(tmp_path, "next", {"project_id": pid})
+    assert delivered["next_actions"] == ["get_workflow_export", "revise"]
+    assert studio_request(tmp_path, delivered["next_actions"][0], {
+        "project_id": pid, "sha256": exported["sha256"],
+    }) == exported
     with ZipFile(exported["path"]) as archive:
         saved = json.loads(archive.read("design/blueprint.json"))
     assert saved["provenance"]["design_review"]["sha256"] == final["review_hash"]

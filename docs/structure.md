@@ -1,19 +1,18 @@
 # 目錄與協作方式
 
-原始碼、Release 與本機安裝的元件位置相同，完整結構與遷移驗證見 [目錄遷移說明](layout-migration.md)。
+RoutineKeel 整合版以完整 ZIP 交付底座與 Studio。在工作區根目錄啟動產品，兩個元件使用同一套 Python。完整結構與遷移方式見[目錄遷移說明](layout-migration.md)。
 
-| 原始碼與安裝路徑 | Release 分包 |
+| 原始碼與安裝路徑 | 發行資產 |
 | --- | --- |
-| `flow_base/` | `flow_base-<版本>.zip` |
+| `flow_base/` | `RoutineKeel-workspace-<版本>.zip` |
 | `workflows/FLOW_課程影片產生字幕/` | `flow_subtitles-<版本>.zip` |
 | `workflows/FLOW_檔案複製範例/` | `flow_copy-<版本>.zip` |
-| `workflow_studio/` | `workflow-studio-<版本>.zip` |
-| `blueprints/` | 全包內提供空目錄；私人內容不打包 |
+| `workflow_studio/` | `RoutineKeel-workspace-<版本>.zip` |
 
-全包 `RoutineKeel-workspace-<底座版本>.zip` 內的 `workflows/` 初始為空。待安裝的兩個參考流程 ZIP 放在 `examples/workflows/`。
+全包內的 `workflows/` 初始為空。待安裝的參考流程 ZIP 放在 `examples/workflows/`。選定工作流包後，解壓到完整產品的工作區根目錄，保留其 `workflows/FLOW_…/` 路徑。
 
-Studio 訪談、不可變修訂與來源屬於設計期。底座在工作區狀態目錄的 `blueprint_drafts/` 保存來源與候選建置，在 `blueprint_jobs/` 保存節點與待辦，在 `graph_evolution/` 保存修訂比較。正式工作流仍由 `workflows/` 探索。備份時一併保存工作流、兩個元件的狀態及對應成果。[版本與驗收索引](specs/README.md)
-分包解壓至共同的 RoutineKeel 根目錄；不要將流程移出 workflows/。
-Python 匯入名稱保留在各元件 src/ 內；共享環境、快取、日誌與各流程 outputs/ 由執行時建立。
+Studio 訪談、不可變修訂與來源保存於共用狀態目錄。底座以 `workflow_sources/` 管理工作流來源及候選建置。正式工作流由 `workflows/` 探索。備份時一併保存工作流、共用狀態及對應成果。[版本與驗收索引](specs/README.md)
+
+Python 匯入名稱保留在各元件的 `src/`。共用環境、快取、日誌與各流程的 `outputs/` 會在使用時建立。
 
 RK-NEXT 的模組、資料版本、測試命令與還原演練見[開發基線](specs/rk-next-baseline.md)。

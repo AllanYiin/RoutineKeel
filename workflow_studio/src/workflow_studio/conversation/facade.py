@@ -48,8 +48,8 @@ def next_question(state, domain=None):
     if domain is None and state["phase"] == "exported":
         return {
             **result,
-            "text": "已匯出已確認的藍圖，可檢視交付或開始下一版修訂。",
-            "next_actions": ["get_blueprint", "revise"],
+            "text": "已匯出確認過的工作流來源，可檢視交付或開始下一版修訂。",
+            "next_actions": ["get_workflow_export", "revise"],
         }
     progress = design_progress(state)
     if progress:
@@ -63,9 +63,9 @@ def next_question(state, domain=None):
                 "以及輸出的名稱、型別、格式、下游用途與完成條件，再補上分支、例外、復原和驗收。"
                 "在設計時確認能力需求，交給底座在目標工作區解析實際工具。"
                 "有會改變設計且無法合理提案的缺口，再指定領域向使用者提問。",
-                "next_actions": ["prepare_blueprint", "pause", "status"],
+                "next_actions": [progress["next_action"], "pause", "status"],
             }
-        if stage in {"draft_review_required", "final_review_required"}:
+        if stage in {"draft_review_required", "final_review_required", "workflow_review_required"}:
             return {
                 **result,
                 "text": state["blueprint_proposal"]["display_text"],
@@ -76,7 +76,7 @@ def next_question(state, domain=None):
             return {
                 **result,
                 "text": "設計已失效或缺少初稿校閱紀錄。請沿用已確認的答覆，重新預覽初稿。",
-                "next_actions": ["prepare_blueprint", "pause", "status"],
+                "next_actions": [progress["next_action"], "pause", "status"],
             }
         domain = progress["open_design_domains"][0]
     item = state["coverage"][domain]
@@ -90,7 +90,7 @@ def next_question(state, domain=None):
     )
     next_actions = ["reply", "revise", "skip", "pause", "status"]
     if progress and progress["stage"] == "draft_required":
-        next_actions.insert(0, "prepare_blueprint")
+        next_actions.insert(0, progress["next_action"])
     return {
         **result,
         "domain": domain,
@@ -429,7 +429,9 @@ def dispatch(studio, workspace, action, params, *, runtime_python=None):
         "prepare_blueprint",
         "prepare_workflow_draft",
         "export_blueprint",
+        "export_workflow_source",
         "get_blueprint",
+        "get_workflow_export",
     }:
         from . import blueprints
 
@@ -439,7 +441,7 @@ def dispatch(studio, workspace, action, params, *, runtime_python=None):
             return blueprints.prepare(
                 studio, pid, **p, workflow_submission=action == "prepare_workflow_draft"
             )
-        if action == "export_blueprint":
+        if action in {"export_blueprint", "export_workflow_source"}:
             return blueprints.export(
                 studio,
                 workspace,
@@ -451,7 +453,7 @@ def dispatch(studio, workspace, action, params, *, runtime_python=None):
         for state in reversed(studio.interviews.history(pid)):
             revision = state.get("blueprint_revision")
             if revision and revision["sha256"] == p["sha256"]:
-                return blueprints.deliver(studio, workspace, revision, pid)
+                return blueprints.deliver(studio, revision, pid)
         raise StudioError("REVISION_NOT_FOUND", "找不到此專案的藍圖版本。")
     if action == "attach":
         src = studio.sources.import_path(pid, p["expected_revision"], p["path"], kind=p.get("kind"))

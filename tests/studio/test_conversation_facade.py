@@ -2,6 +2,7 @@ import json
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
+from types import SimpleNamespace
 
 import pytest
 from PIL import Image
@@ -17,6 +18,21 @@ from workflow_studio.service import StudioService
 from workflow_studio import __main__ as cli
 
 
+def test_studio_upgrade_blocks_status_and_bridge_without_opening_storage(tmp_path, capsys):
+    (tmp_path / "workflows").mkdir()
+    (tmp_path / "routinekeel-product.json").write_text("{}", encoding="utf-8")
+    pending = tmp_path / "flow_base/share_states/product/pending-upgrade.json"
+    pending.parent.mkdir(parents=True)
+    pending.write_text("{}", encoding="utf-8")
+
+    assert cli.main(["--workspace", str(tmp_path), "status"]) == 2
+    response = json.loads(capsys.readouterr().out)
+    assert response["error"]["code"] == "PRODUCT_UPGRADE_PENDING"
+    args = SimpleNamespace(workspace=tmp_path)
+    assert cli.request_response(args, "create", "{}")["error"] == response["error"]
+    assert not (pending.parent.parent / "workflow_studio").exists()
+
+
 def test_retry_creating_project_does_not_create_a_second_interview(tmp_path):
     with StudioService.open_workspace(tmp_path) as studio:
         params = {"name": "重試", "task": "同一份工作", "request_id": "start-1"}
@@ -30,7 +46,7 @@ def test_retry_creating_project_does_not_create_a_second_interview(tmp_path):
 def test_text_reply_in_desktop_conversation_preserves_scope_and_words(tmp_path):
     with StudioService.open_workspace(tmp_path) as studio:
         state = dispatch(studio, tmp_path, "create", {"name": "案例", "task": "分類文件"})
-        assert next_question(state)["next_actions"][0] == "prepare_blueprint"
+        assert next_question(state)["next_actions"][0] == "prepare_workflow_draft"
         assert next_questions(state)["questions"] == []
         question = next_question(state, "goal")
         params = {
@@ -50,7 +66,7 @@ def test_text_reply_in_desktop_conversation_preserves_scope_and_words(tmp_path):
             == saved["coverage"]["goal"]["user_text"]
             == "分類報表"
         )
-        assert next_question(saved)["next_actions"][0] == "prepare_blueprint"
+        assert next_question(saved)["next_actions"][0] == "prepare_workflow_draft"
         assert saved["coverage"]["goal"]["status"] == "confirmed"
         with pytest.raises(StudioError):
             dispatch(

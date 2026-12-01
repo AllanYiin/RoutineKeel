@@ -90,8 +90,11 @@ class WorkflowService:
         return completion(self, operation, work_id, payload)
 
     def workflow_design(self, operation, work_id=None, payload=None):
+        from ..blueprints.host_skill import OPERATIONS as HOST_GUIDANCE_OPERATIONS
         from ..blueprints.workflow_design import workflow_design
 
+        if operation in HOST_GUIDANCE_OPERATIONS:
+            return workflow_design(self, operation, work_id, payload)
         with self.workspace.runtime.state_lock("workflow-design-management", timeout=10):
             return workflow_design(self, operation, work_id, payload)
 

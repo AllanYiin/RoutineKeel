@@ -91,6 +91,8 @@ def test_real_importer_round_trip_immutable_export_and_reopen(tmp_path, workflow
         assert not (tmp_path / "blueprints").exists()
         result = dispatch(studio, tmp_path, "export_blueprint", approved(proposal))
         path = Path(result["path"])
+        assert path.is_relative_to(studio.repository.root / "workflow_exports")
+        assert not (tmp_path / "blueprints").exists()
         assert hashlib.sha256(path.read_bytes()).hexdigest() == result["sha256"]
         with zipfile.ZipFile(path) as z:
             assert set(z.namelist()) == {

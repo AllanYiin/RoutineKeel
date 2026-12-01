@@ -194,6 +194,7 @@ def _plan(service, workflow_id, work_id, extra_files):
     from routinekeel_contracts.graph_validator import validate_blueprint
 
     from ..graph.qualification import graph_fingerprint
+    from ..workflow_sources import LEGACY_DRAFT_SOURCES, WORKFLOW_SOURCES
     from .completion_delivery import RUNNING, worker_alive
     from .sessions import ASSET, refs
 
@@ -205,20 +206,22 @@ def _plan(service, workflow_id, work_id, extra_files):
         match = next((row for row in reversed(rows) if row["work_id"] == work_id), {})
         workflow_id = match.get("workflow_id") or workflow_id
         require(not workflow_id or WORKFLOW.fullmatch(workflow_id), "設計工作的工作流識別碼無效。")
-    paths, draft_ids, graph_hashes = set(), set(), set()
+    paths, draft_ids, graph_hashes, draft_folders = set(), set(), set(), set()
     paths.update(workspace.root / name for name in extra_files)
     if workflow_id:
-        guide = _path(workspace, workspace.root / "blueprints" / "binding-guides" / f"{workflow_id}.json")
+        guide = _path(workspace, runtime.home / "workflow_guides" / f"{workflow_id}.json")
         manifest = read_json(guide) if guide.is_file() else None
         if isinstance(manifest, dict) and manifest.get("workflow") == workflow_id:
             paths.add(guide)
-    for path, source in _iter_records(runtime.home / "blueprint_drafts", "*/blueprint.json"):
-        if _belongs(source.get("manifest", {}).get("id"), workflow_id) and HEX.fullmatch(path.parent.name):
-            draft_ids.add(path.parent.name)
-            graph = source.get("graph")
-            if graph:
-                model, _ = validate_blueprint(graph)
-                graph_hashes.add(graph_fingerprint(model))
+    for sources in (WORKFLOW_SOURCES, LEGACY_DRAFT_SOURCES):
+        for path, source in _iter_records(runtime.home / sources, "*/blueprint.json"):
+            if _belongs(source.get("manifest", {}).get("id"), workflow_id) and HEX.fullmatch(path.parent.name):
+                draft_ids.add(path.parent.name)
+                draft_folders.add(path.parent)
+                graph = source.get("graph")
+                if graph:
+                    model, _ = validate_blueprint(graph)
+                    graph_hashes.add(graph_fingerprint(model))
     selected = _select_work(rows, workflow_id, work_id, draft_ids)
     latest = {row["work_id"]: row for row in selected}
     work_ids = set(latest)
@@ -244,8 +247,7 @@ def _plan(service, workflow_id, work_id, extra_files):
                     "SELECT lock_hash FROM portable_binding_locks WHERE graph_hash IN (SELECT value FROM json_each(?))",
                     (json.dumps(sorted(graph_hashes)),),
                 ) if HEX.fullmatch(row[0]))
-    for key in draft_ids:
-        folder = runtime.home / "blueprint_drafts" / key
+    for folder in draft_folders:
         paths.add(folder)
         for _, record in _iter_records(folder, "builds/*/verification.json"):
             plan_hash = record.get("plan_hash", "")
@@ -389,8 +391,8 @@ def _extra_files(workspace, values):
         file = Path(name)
         path = _path(workspace, file if file.is_absolute() else workspace.root / file)
         relative = path.relative_to(workspace.root)
-        require(len(relative.parts) >= 2 and relative.parts[0] in {"blueprints", "fixtures", "shares"}
-                and (not path.exists() or path.is_file()), "附帶檔案須位於 blueprints、fixtures 或 shares。")
+        require(len(relative.parts) >= 2 and relative.parts[0] in {"fixtures", "shares"}
+                and (not path.exists() or path.is_file()), "附帶檔案須位於 fixtures 或 shares。")
         result.add(relative.as_posix())
     return sorted(result)
 

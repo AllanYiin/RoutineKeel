@@ -4,12 +4,16 @@ import sys
 from contextlib import redirect_stdout
 from pathlib import Path
 
+from routinekeel_contracts.runtime_environment import product_upgrade_error
+
 from .service import StudioService
 
 
 def request_response(args, operation, raw=None):
     from .contracts import StudioError
 
+    if error := product_upgrade_error(args.workspace):
+        return {"ok": False, "error": error}
     try:
         if args.command == "interview" and operation == "stream":
             from .conversation.facade import stream_text
@@ -81,6 +85,9 @@ def main(argv=None):
         print(json.dumps(response, ensure_ascii=False))
         return 0 if response["ok"] else 2
     else:
+        if error := product_upgrade_error(args.workspace):
+            print(json.dumps({"ok": False, "error": error}, ensure_ascii=False))
+            return 2
         with StudioService.open_workspace(args.workspace) as studio:
             result = (
                 studio.status()

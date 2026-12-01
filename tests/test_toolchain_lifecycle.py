@@ -317,7 +317,7 @@ def test_installed_three_tool_workflow_resumes_after_normalizer_drift(
     assert repair["status"] == "verified", repair.get("gaps")
     assert repair["candidate"]["status"] == "verified"
     assert repair["candidate"]["build_id"] != installed["candidate"]["build_id"]
-    scope = cli(workspace, "blueprint-task", session_id, "preview_rebind")["result"]
+    scope = cli(workspace, "workflow-task", session_id, "preview_rebind")["result"]
     assert not scope["needs_approval"]
     completed = service.blueprint_task(session_id, "next")
     assert completed["status"] == "complete", completed
@@ -334,7 +334,7 @@ def test_installed_three_tool_workflow_resumes_after_normalizer_drift(
     activation = workspace / "activate-rebind.json"
     activation.write_text(json.dumps({"scope_hash": scope["scope_hash"]}), encoding="utf-8")
     replay = cli(
-        workspace, "blueprint-task", session_id, "activate_rebind", "--payload", activation
+        workspace, "workflow-task", session_id, "activate_rebind", "--payload", activation
     )
     assert replay["result"]["active_run_id"] == active_run
     with closing(runtime.connect()) as db:

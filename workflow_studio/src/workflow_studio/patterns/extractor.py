@@ -456,7 +456,7 @@ def export_extraction(studio, workspace, project_id, extraction_id):
         ):
             archive.writestr(zipfile.ZipInfo(name), canonical_json(body))
     raw = data.getvalue()
-    path = materialize(workspace, "pattern_drafts", raw)
+    path = materialize(studio, "pattern_drafts", raw)
     return {
         "path": str(path),
         "sha256": hashlib.sha256(raw).hexdigest(),

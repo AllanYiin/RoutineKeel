@@ -20,6 +20,11 @@ LAYERS = [
 def guide():
     return {
         "mode": "host_conversation",
+        "workflow_delivery": {
+            "mcp": {"tool": "workflow_design", "operation": "host_contract"},
+            "cli": "workflow-design host_contract",
+            "instruction": "交付工作流時先讀 host_skill.entry，再用 skill_section 讀當前階段。",
+        },
         "next_question": LAYERS[0][2],
         "layers": [{"layer": i, "title": title, "instruction": text} for i, title, text in LAYERS],
         "model_calls": 0,

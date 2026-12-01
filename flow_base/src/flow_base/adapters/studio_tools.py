@@ -384,26 +384,6 @@ def register(server, workspace, result):
         )
 
     @server.tool()
-    def studio_preview_blueprint(
-        project_id: str,
-        expected_revision: int,
-        request_id: str,
-        graph: dict,
-        design: dict | None = None,
-        skills: list[dict] | None = None,
-    ) -> dict:
-        """Show all review sections, including step data contracts. Build preflight applies to building."""
-        return call(
-            "prepare_blueprint",
-            project_id=project_id,
-            expected_revision=expected_revision,
-            request_id=request_id,
-            graph=graph,
-            design=design,
-            skills=skills or [],
-        )
-
-    @server.tool()
     def studio_research_parameter_source(url: str, excerpt: str) -> dict:
         """Verify a passage from an official public source found through web search."""
         return call("research_parameter_source", url=url, excerpt=excerpt)
@@ -418,30 +398,6 @@ def register(server, workspace, result):
         return call(
             "finalize_workflow_design", project_id=project_id, expected_revision=expected_revision,
             request_id=request_id, draft_id=draft_id, review=review, draft_reply=draft_reply,
-            shown_sections=shown_sections,
-        )
-
-    @server.tool()
-    def studio_export_blueprint(
-        project_id: str,
-        expected_revision: int,
-        request_id: str,
-        proposal_id: str,
-        decision: str,
-        user_text: str,
-        review_hash: str | None = None,
-        shown_sections: dict[str, str] | None = None,
-    ) -> dict:
-        """Relay the user's actual decision and the IDs and SHA-256 values of all displayed final sections."""
-        return call(
-            "export_blueprint",
-            project_id=project_id,
-            expected_revision=expected_revision,
-            request_id=request_id,
-            proposal_id=proposal_id,
-            decision=decision,
-            user_text=user_text,
-            review_hash=review_hash,
             shown_sections=shown_sections,
         )
 

@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 452" role="img" aria-labelledby="title desc">
+  <title id="title">RoutineKeel 整合安裝與工作流資料流</title>
+  <desc id="desc">安裝器準備並啟用產品環境，Studio 與底座共用這個環境，工作流版本由 Studio 保存、由底座驗證及安裝。</desc>
+  <defs>
+    <marker id="arrow" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto">
+      <path d="M0 0 L7 4 L0 8Z" fill="#345277"/>
+    </marker>
+  </defs>
+  <rect width="900" height="452" rx="18" fill="#f4f7fb"/>
+  <g font-family="Microsoft JhengHei, Noto Sans TC, sans-serif" fill="#152c49">
+    <text x="34" y="39" font-size="23" font-weight="700">RoutineKeel 整合安裝與工作流資料流</text>
+    <rect x="38" y="62" width="824" height="65" rx="10" fill="#e5eefb" stroke="#8ca9ce"/>
+    <text x="58" y="89" font-size="17" font-weight="700">完整發行包與啟動器</text>
+    <text x="58" y="112" font-size="14">驗證包內容 · 準備 · 啟用 · 升級與回復</text>
+    <rect x="38" y="153" width="824" height="166" rx="10" fill="#fff" stroke="#8ca9ce"/>
+    <text x="58" y="180" font-size="17" font-weight="700">共用產品 Python venv</text>
+    <rect x="60" y="198" width="339" height="95" rx="8" fill="#eef5fd" stroke="#a3b8d4"/>
+    <text x="79" y="230" font-size="17" font-weight="700">Studio</text>
+    <text x="79" y="257" font-size="14">保存草案、修訂與確認</text>
+    <rect x="501" y="198" width="339" height="95" rx="8" fill="#eef5fd" stroke="#a3b8d4"/>
+    <text x="520" y="230" font-size="17" font-weight="700">底座 CLI／MCP</text>
+    <text x="520" y="257" font-size="14">接續補強、試跑、安裝與執行</text>
+    <rect x="38" y="356" width="824" height="68" rx="10" fill="#eaf3ed" stroke="#9db9a9"/>
+    <text x="58" y="383" font-size="17" font-weight="700">工作流版本、執行與成果</text>
+    <text x="58" y="407" font-size="14">Studio 修訂 · 已安裝版本索引 · Run 與 Artifact · 升級收據及回復備份</text>
+  </g>
+  <g stroke="#345277" stroke-width="2.5" marker-end="url(#arrow)">
+    <path d="M450 127 V149"/>
+    <path d="M404 245 H495"/>
+    <path d="M227 295 V350"/>
+    <path d="M674 295 V350"/>
+  </g>
+</svg>

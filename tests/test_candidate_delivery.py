@@ -21,7 +21,8 @@ def test_all_delivered_documents_and_archive_hashes():
     sums = dict(
         line.split(maxsplit=1)[::-1] for line in (RELEASE / "SHA256SUMS").read_text().splitlines()
     )
-    assert len(sums) == len(records) == 5
+    assert len(sums) == len(records) == 3
+    assert {record["folder"].split("/")[0] for record in records} == {"RoutineKeel", "workflows"}
     for record in records:
         archive = RELEASE / record["file"]
         assert archive.stat().st_size == record["bytes"]
@@ -79,3 +80,47 @@ def test_failed_named_build_leaves_the_previous_package_set_intact(tmp_path, mon
         with pytest.raises(SystemExit) as invalid:
             release.main()
         assert invalid.value.code == 2 and old.read_bytes() == b"previous"
+
+
+@pytest.mark.parametrize(("project", "folder", "filename"), [
+    ("base", "flow_base", "flow_base-0.4.6.zip"),
+    ("studio", "workflow_studio", "workflow-studio-0.4.6.zip"),
+])
+def test_standalone_component_build_is_private(tmp_path, monkeypatch, project, folder, filename):
+    monkeypatch.syspath_prepend(str(ROOT / "tools"))
+    import release
+
+    dist = tmp_path / "dist"
+    published = dist / "release" / "RoutineKeel-workspace-0.4.6.zip"
+    published.parent.mkdir(parents=True)
+    published.write_bytes(b"existing product archive")
+    monkeypatch.setattr(release, "ROOT", tmp_path)
+    monkeypatch.setattr(release, "DIST", dist)
+    monkeypatch.setattr(release, "discover_projects", lambda: [release.BASE])
+    builds = []
+
+    def build(path, staging):
+        builds.append(path.name)
+        (staging / "workspace").mkdir()
+        (staging / "wheels").mkdir()
+        archive = staging / "release" / filename
+        archive.write_bytes(b"fixture component archive")
+        return {"folder": folder, "file": filename, "sha256": release.sha(archive)}
+
+    monkeypatch.setattr(release, "build_project", build)
+    monkeypatch.setattr(sys, "argv", ["release.py", "--project", project])
+    with pytest.raises(SystemExit) as error:
+        release.main()
+    assert error.value.code == 2 and builds == []
+    assert published.read_bytes() == b"existing product archive"
+
+    monkeypatch.setattr(sys, "argv", ["release.py", "--project", project, "--candidate", "isolated"])
+    release.main()
+    candidate = dist / "candidate-isolated"
+    private = candidate / "components"
+    assert builds == [folder]
+    assert published.read_bytes() == b"existing product archive"
+    assert not (candidate / "release").exists()
+    record, = json.loads((private / "versions.json").read_text(encoding="utf-8"))
+    assert record == {"folder": folder, "file": filename, "sha256": release.sha(private / filename)}
+    assert (private / "SHA256SUMS").read_text().split() == [record["sha256"], filename]

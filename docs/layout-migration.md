@@ -1,47 +1,49 @@
-# 統一目錄與回復
+# 整合產品的目錄與移轉
 
-GitHub 原始碼、Release 解壓結果與本機安裝使用相同的元件相對位置：
+## 摘要
+
+適用於從 0.4.5 的底座、Studio 單裝或完整分裝工作區，移轉到 0.4.6 整合候選。以完整產品 ZIP 建立新工作區，核對升級預覽後保存原草案、已安裝工作流、執行紀錄與成果。
+
+## 不相容變更
 
 ```text
 RoutineKeel/
-├── .venv/                         # 首次啟動建立，不提交或打包
+├── start.ps1 和 start.sh
 ├── flow_base/
-│   ├── share_logs/                # 執行紀錄，不提交或打包內容
-│   └── share_states/              # 狀態、快取與模型，不提交或打包內容
+│   ├── share_logs/
+│   └── share_states/
+│       ├── product/active.json
+│       ├── product/venvs/
+│       ├── workflow_studio/
+│       └── workflow_sources/
 ├── workflows/
-│   └── FLOW_<流程名稱>/
-├── examples/workflows/           # 全包提供待安裝的參考流程 ZIP
-├── blueprints/                    # 藍圖來源，尚未轉成可執行流程
+├── examples/workflows/
 └── workflow_studio/
 ```
 
-原始碼另保留 `tests/`、`tools/`、`docs/`、`assets/` 與 CI 設定。
-Python import 名稱、flow_id、job_id 與 run_id 不因資料夾前綴而改名。
-`flow_base/components/blueprint_media/` 是底座可選的獨立媒體套件原始碼。
-私人藍圖、已安裝流程、設定、模型與既有成果不會自動加入 GitHub。
+根目錄啟動器準備底座與 Studio 共用的 Python 環境。`product/active.json` 記錄啟用的環境，各受管目錄會在使用時建立。完整包解壓後的 `workflows/` 起初為空。需要參考流程時，把 `examples/workflows/` 中選定的 ZIP 解壓至同一個根目錄。
 
-從根目錄執行 `python tools/release.py`，產生四個元件 ZIP，以及
-`RoutineKeel-workspace-<底座版本>.zip` 全包。全包解壓得到 `RoutineKeel/` 和空白的 `workflows/`。
-需要範例時，把 `examples/workflows/` 裡選定的分包解壓至同一個 `RoutineKeel/`，保留 `workflows/FLOW_…/` 路徑。
-`.venv/` 不隨 ZIP 分發；共享環境由底座啟動器在根目錄建立。
+### 工作區相容性（Compatibility）
 
-舊版平面工作區仍可執行，不能只建立空的 `workflows/` 就宣稱完成遷移。
-用獨立的流程 ZIP 更新既有流程。底座以識別碼配對並保留原資料夾。
-不要直接將新 ZIP 覆蓋到正在使用的舊安裝；先結束工作並保存完整備份。
-有排隊或非終態 Run 時，套件更新會拒絕。
+整合版沿用工作流、工作和 Run 的識別。舊工作流來源由升級流程匯入，Studio 草案與版本及底座候選由共用狀態目錄管理。只更新一個已安裝工作流時，使用該流程的 ZIP 與[套件更新入口](../flow_base/docs/workflow-updates.md)。
 
-本次 E 工作樹的搬移前檔案、原有 staged／unstaged diff 與搬移對照保存在
-`dist/layout-source-backup/`；原發行包保存在 `dist/release-backups/`。
-回復前先另存目前檔案與狀態，依 `moves.json` 將目錄反向搬回，
-再使用 `source-before.zip` 核對或還原搬移前原始碼。不要使用 `git reset --hard`
-丟棄使用者既有修改。資料庫需使用成組備份，不能只回復程式或單一索引。
+## 升級步驟
 
-驗證命令（Python 3.12）：
+1. 停止舊工作區的 Worker、執行及編輯，備份兩個元件的資料庫、已安裝流程與成果。
+2. 在新目錄解壓完整產品，從新工作區根目錄執行 `upgrade preview`，核對來源、目標及衝突。
+3. 以預覽回傳的 `scope_hash` 執行 `upgrade apply`。中途停止時，保留原來源和確認範圍，以同一命令接續。
+4. 準備完成後用就緒收據的 `result.python` 重新連線，讀回原草案及版次，並查詢已安裝流程、Run 與成果。
 
-```powershell
-python tools/release.py
-uv run --project flow_base --group dev python -m pytest tests workflows --ignore=tests/studio -q
-uv run --project workflow_studio --group dev python -m pytest tests/studio -q -k "not test_real_tk_buttons and not test_tk_analysis and not test_ui_state_multiline"
-```
+[升級命令與參數範例](../flow_base/docs/user-guide.md#升級舊工作區)
 
-GitHub 發布仍經 `.github/workflows/packages.yml` 的三平台測試與手動發布 Gate。
+## 回退
+
+停止新工作區的 Worker、執行及編輯。沿升級收據的 `upgrade_id` 查詢 `upgrade status`，核對變更範圍後，以 `rollback_scope_hash` 執行 `upgrade rollback`。受影響的新資料保留在該次升級的 `after/` 目錄。回到舊工作區後，確認原草案、已安裝版本及既有成果可讀。
+
+## 驗證與已知限制（Known issues）
+
+維護者可用 `tools/verify_product_release.py` 在隔離副本驗證安裝、升級、重送和回復。Windows 已完成整包驗收，Linux、macOS 交由後續系統測試。[驗收指令](maintenance.md#整合產品驗收) · [目前支援範圍](../flow_base/docs/known-issues.md)
+
+## 早期原始碼搬移紀錄
+
+早期 E 槽工作樹的搬移曾以 `dist/layout-source-backup/` 保存搬移前快照與 `moves.json` 對照，原發行資料位在當輪的 `dist/release-backups/`。如果持有該輪備份，先另存目前狀態，再依 `moves.json` 和 `source-before.zip` 在隔離副本核對舊目錄。產品資料回復仍走本頁的工作區回復程序。

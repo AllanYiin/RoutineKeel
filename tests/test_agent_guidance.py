@@ -30,8 +30,25 @@ def test_guidance_keeps_domain_policy_out_of_base(tmp_path):
     assert '../../flow_base/AGENTS.md' in domain
     assert (flow/'../../flow_base/AGENTS.md').resolve() == base/'AGENTS.md'
     assert '../../../flow_base' not in domain
-    assert 'propose_bindings' in common and 'select_bindings' in common
+    assert 'blueprint_completion host_contract' not in common
+    assert 'skills/routinekeel-internal/SKILL.md' in common
     assert 'flow_base/AGENTS.md' in (tmp_path/'AGENTS.md').read_text()
+
+
+def test_agent_rules_are_scoped_and_reference_authoritative_files():
+    import re
+
+    candidates = [ROOT / 'AGENTS.md', ROOT / 'flow_base/AGENTS.md', ROOT / 'workflow_studio/AGENTS.md',
+                  ROOT / 'workflows/FLOW_課程影片產生字幕/AGENTS.md']
+    assert not list(ROOT.glob('CLAUDE.md'))
+    for path in candidates:
+        content = path.read_text(encoding='utf-8')
+        assert len(content.splitlines()) < 60, path
+        assert not (path.parent / 'CLAUDE.md').exists()
+        for reference in re.findall(r'\]\(([^)]+)\)', content):
+            assert (path.parent / reference.split('#')[0]).exists(), (path, reference)
+    assert 'host_contract' in candidates[0].read_text(encoding='utf-8')
+    assert all('host_contract' not in path.read_text(encoding='utf-8') for path in candidates[1:])
 
 
 def test_generic_flow_gets_guide_without_domain_source(tmp_path):

@@ -1,6 +1,8 @@
 """Convert interview blueprints into versioned, host-assisted workflows."""
 
 COMPLETION_OPERATIONS = (
+    "host_contract",
+    "skill_section",
     "start",
     "find",
     "status",

@@ -481,7 +481,7 @@ def design_progress(state):
     ):
         return {
             "stage": "draft_stale" if proposal else "draft_required",
-            "next_action": "prepare_blueprint",
+            "next_action": "prepare_workflow_draft",
         }
     if proposal.get("status") == "ready_for_confirmation":
         if proposal.get("workflow_submission"):
@@ -492,10 +492,10 @@ def design_progress(state):
                 "review_hash": proposal["review_hash"],
             }
         if not proposal.get("draft_confirmation"):
-            return {"stage": "draft_stale", "next_action": "prepare_blueprint"}
+            return {"stage": "draft_stale", "next_action": "prepare_workflow_draft"}
         return {
             "stage": "final_review_required",
-            "next_action": "export_blueprint",
+            "next_action": "export_workflow_source",
             "proposal_id": proposal["proposal_id"],
             "review_hash": proposal["review_hash"],
         }

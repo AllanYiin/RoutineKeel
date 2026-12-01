@@ -160,17 +160,17 @@ def session_status(service, sid):
             "task_id": task["id"],
             **{k: task[k] for k in ("scope_hash", "payload_hash") if k in task},
         }
-        next_actions.append(action("blueprint_task", session_id=sid, operation=op, payload=payload))
+        next_actions.append(action("workflow_task", session_id=sid, operation=op, payload=payload))
         if task["kind"] == "authorize_external":
             next_actions.append(
-                action("blueprint_task", session_id=sid, operation="decline", payload=payload)
+                action("workflow_task", session_id=sid, operation="decline", payload=payload)
             )
     if view.get("assessment_id"):
         next_actions.append(action("workflow_quality", session_id=sid, operation="preview"))
     if view.get("rebind_work_id"):
-        next_actions.append(action("blueprint_completion", work_id=view["rebind_work_id"], operation="status"))
+        next_actions.append(action("workflow_design", work_id=view["rebind_work_id"], operation="status"))
         if rebind and not rebind.get("pending_operations"):
-            next_actions.append(action("blueprint_task", session_id=sid, operation="next"))
+            next_actions.append(action("workflow_task", session_id=sid, operation="next"))
     return {
         "session_id": sid,
         "workflow_id": view["workflow_id"],

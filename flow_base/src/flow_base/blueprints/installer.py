@@ -30,6 +30,7 @@ from ..runtime import (
     read_json,
     sha256,
 )
+from ..workflow_sources import directory as source_directory
 from ..workspace import Manifest
 from .adapter import ADAPTER_SOURCE, workflow_module
 from .ir import POLICY_VERSION, check_with_studio, studio_ir
@@ -96,14 +97,11 @@ def read_archive(path):
 
 
 def draft_dir(ws, key):
-    require(isinstance(key, str) and re.fullmatch("[a-f0-9]{64}", key), "草稿編號無效")
-    folder = ws.runtime.home / "blueprint_drafts" / key
-    reject_links(folder)
-    return folder
+    return source_directory(ws.runtime.home, key)
 
 
-def import_source(ws, path):
-    raw = read_archive(path)
+def unpack_workflow_source(path, raw):
+    """Read the design embedded in an older executable workflow, when present."""
     suggested = None
     # Portable packages carry the original, inert blueprint. Recompile locally.
     with zipfile.ZipFile(io.BytesIO(raw)) as archive:
@@ -117,6 +115,11 @@ def import_source(ws, path):
             require(item.file_size <= MAX_ZIP, "藍圖來源過大")
             raw = wheel.read(item)
             suggested = json.loads(wheel.read(manifest.python_module + "/conversion.json"))
+    return raw, suggested
+
+
+def import_source(ws, path):
+    raw, suggested = unpack_workflow_source(path, read_archive(path))
     src = _draft_source(raw)
     folder = draft_dir(ws, src["source_hash"])
     with package_lock(ws):
@@ -211,7 +214,7 @@ def pack(directory, src, plan, raw, resolution, ir, registry):
     wheel = directory / f"{module}-{version}-py3-none-any.whl"
     guide = (
         "此流程透過底座接受 JSON 工作輸入。執行 run 後查看 blueprint.pending；"
-        "透過 blueprint-task 完成各步並依回執續跑。見 flow_base/AGENTS.md。"
+        "透過 workflow-task 完成各步並依回執續跑。見 flow_base/AGENTS.md。"
     )
     if plan["format"] == 2:
         manifest.update(
@@ -229,7 +232,11 @@ def pack(directory, src, plan, raw, resolution, ir, registry):
         "conversion.json": encoded({k: v for k, v in resolution.items() if k != "bindings"}),
     }
     # Keep attachment code inert. Only selected Markdown is exposed at execution.
-    write_wheel(wheel, module, version, {module + "/" + k: v for k, v in payload.items()})
+    reject_links(wheel)
+    with tempfile.TemporaryDirectory(prefix=".wheel-", dir=directory) as temporary:
+        staged_wheel = Path(temporary) / "candidate.whl"
+        write_wheel(staged_wheel, module, version, {module + "/" + k: v for k, v in payload.items()})
+        atomic_copy(staged_wheel, wheel)
     manifest.update(
         module=module,
         version=version,
@@ -261,13 +268,16 @@ def pack(directory, src, plan, raw, resolution, ir, registry):
         "settings.example.json": b"{}",
     }
     path = directory / "workflow.zip"
-    with zipfile.ZipFile(path, "w") as z:
+    reject_links(path)
+    archive = io.BytesIO()
+    with zipfile.ZipFile(archive, "w") as z:
         for name, body in sorted(release.items()):
             member = zipfile.ZipInfo(manifest["id"] + "/" + name)
             member.create_system = 3
             member.external_attr = 0o100644 << 16
             member.compress_type = zipfile.ZIP_DEFLATED
             z.writestr(member, body)
+    atomic_bytes(path, archive.getvalue())
     _read_archive(path)
     return path
 

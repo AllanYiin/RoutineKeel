@@ -1,4 +1,35 @@
-# flow_base 0.2.15
+# RoutineKeel 底座
+
+## 概覽
+
+底座與 Studio 隨 RoutineKeel 完整 ZIP 一起交付，共用同一套 Python 環境。底座管理工作流版本、執行、紀錄及成果；Studio 保存草案、版次與確認。整包內的 README 顯示實際產品版本與發行通道。
+
+## 安裝前置條件（Prerequisites）
+
+從完整 ZIP 解壓取得 RoutineKeel 根目錄。整包啟動器依 `product-requirements.txt` 準備 Python 3.12 及鎖定相依。初次下載需要連線，快取齊備後可離線準備。
+
+## 快速開始
+
+在 RoutineKeel 根目錄準備共用環境。
+
+```powershell
+& .\start.ps1 --prepare-only
+```
+
+macOS／Linux 使用 `sh ./start.sh --prepare-only`。成功時會取得 `ready: true` 與 `result.python` 的就緒收據。
+
+## 使用方式與故障排除
+
+以就緒收據的 Python 連接宿主，使用 `workflow_design` 的 `host_contract` 開始設計或續作。需要執行佇列時，從底座目錄啟動本機 Worker。依[宿主連線設定](docs/mcp-local.md)核對工作區與直譯器。
+
+碰到離線缺件時依啟動收據補齊快取。舊工作區升級及回復使用整包根目錄的 `upgrade` 命令。完整步驟見[桌面對話使用指南](docs/user-guide.md#升級舊工作區)，執行失敗可依[錯誤代碼與診斷](docs/error-catalog.md)查詢。
+
+## 早期版本維護紀錄
+
+<details>
+<summary>底座 0.2.15 及更早版的操作與技術紀錄</summary>
+
+### flow_base 0.2.15
 
 **學員使用：解壓縮後，開啟 `flow_base` 資料夾，Windows 雙擊 `run_app.bat`、macOS 雙擊 `run_app.command`，Linux 執行 `run_app.sh`。** 不必先安裝 uv、Python、PowerShell 7 或手動執行 pip。Windows 使用內建 Windows PowerShell；命令視窗會顯示準備進度，完成後進入共用自然語言入口。
 
@@ -357,3 +388,5 @@ Token 用量以本次 run 期間、經底座登錄的 provider usage 為準。Le
 流程可以在 flow.json 宣告 recovery_action（必須同時存在於 actions）。共用 launcher 會生成 recover_failed_run.bat／.command／.sh，委派原本 run_app 與同層底座，沒有第二套安裝器。launch --action <已宣告能力> --params <選用 JSON> 直接執行該能力，不先準備或載入領域模型。底座只提供 action_context 的 flow_id、run_id、流程位置及 logdir；是否能恢復、來源驗證及處理方式由流程實作。
 
 一般工作失敗時 run.json 會同步標為 failed／interrupted；pending_step.json 保存最新待執行節點的產物位置供診斷。恢復操作有自己的 run_id，不將原失敗歷史改成成功。
+
+</details>

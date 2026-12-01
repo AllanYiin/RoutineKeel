@@ -347,11 +347,11 @@ def check_import(raw, expected, workspace, *, runtime_python=None):
             fail("底座匯入結果與已確認設計不一致。")
 
 
-def materialize(workspace, workflow, raw):
+def materialize(studio, workflow, raw):
     key = hashlib.sha256(raw).hexdigest()
-    root = Path(workspace).resolve()
-    folder = root / "blueprints" / safe_relative(workflow)
-    for parent in (root / "blueprints", folder):
+    exports = studio.repository.root / "workflow_exports"
+    folder = exports / safe_relative(workflow)
+    for parent in (exports, folder):
         parent.mkdir(exist_ok=True)
         reject_links(parent)
     target = folder / (key + ".zip")
@@ -362,7 +362,7 @@ def materialize(workspace, workflow, raw):
         if target.exists() or target.is_symlink():
             reject_links(target)
             if target.read_bytes() != raw:
-                fail("現有藍圖與版本內容不符，已保留原檔。")
+                fail("已儲存的工作流來源與版本內容不符，已保留原檔。")
         else:
             with tempfile.NamedTemporaryFile(dir=folder, delete=False) as temp:
                 staged = Path(temp.name)
@@ -556,7 +556,7 @@ def export(
             "graph_sha256": digest(revision["graph"]),
             "archive_data": base64.b64encode(raw).decode("ascii"),
         }
-    return deliver(studio, workspace, state["blueprint_revision"], project_id)
+    return deliver(studio, state["blueprint_revision"], project_id)
 
 
 def approved_archive(studio, revision, project_id):
@@ -568,10 +568,10 @@ def approved_archive(studio, revision, project_id):
     return raw
 
 
-def deliver(studio, workspace, revision, project_id):
+def deliver(studio, revision, project_id):
     raw = approved_archive(studio, revision, project_id)
     graph = revision["graph"]
-    path = materialize(workspace, graph["workflow"]["id"], raw)
+    path = materialize(studio, graph["workflow"]["id"], raw)
     return {
         "status": "exported",
         "project_id": project_id,

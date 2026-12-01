@@ -28,6 +28,7 @@ from .workflow_draft_review import (
 from .workflow_questions import collect_answers, confirmed_choices, reviewed_questions
 
 WORK_ID = re.compile(r"design_[a-f0-9]{32}")
+RECOVERY_ID = re.compile(r"completion_[a-f0-9]{32}")
 STUDIO_WRITES = {
     "prepare": "prepare_workflow_draft",
     "review": "prepare_workflow_submission",
@@ -52,8 +53,11 @@ def _tool_inventory(workspace):
 
 
 def _host_contract(workspace):
+    from .host_skill import skill_index
+
     text = {"type": "string"}
     return {
+        "host_skill": skill_index("design"),
         "server": {
             "name": "routinekeel", "transport": "stdio", "command": sys.executable,
             "args": ["-m", "flow_base", "--workspace", str(workspace.root), "mcp-stdio"],
@@ -62,6 +66,7 @@ def _host_contract(workspace):
         "reply_source": "actual_user_message",
         "conversation_presentation": "Pass presentation=conversation when starting a host-guided job.",
         "operations": {
+            "skill_section": "Read the current stage from host_skill.sections using payload.section.",
             "start": "name, task, intent (build or install), presentation, request_id",
             "versions": "workflow_id for the current installed version and verified local candidates",
             "start_update": "workflow_id of the currently installed workflow, optional name/task, and request_id",
@@ -85,6 +90,7 @@ def _host_contract(workspace):
             "preview_share": "work_id and destination ZIP inside the selected workspace",
             "export_share": "work_id, work revision, preview scope_hash, approved_skills, and actual user_text",
             "import_share": "archive inside the receiving workspace, intent, and request_id",
+            "import_workflow": "older workflow design ZIP inside the workspace, intent, and request_id",
             "preview_import_bindings": "show the receiving workspace's bindings, gaps and questions for the imported work",
             "confirm_import_bindings": "expected_revision, request_id, preview scope_hash, actual user_text and local answers",
             "preview_purge": "workflow_id or design work_id and optional extra_files for the deletion scope",
@@ -527,7 +533,7 @@ def _studio_write(service, store, state, operation, body, request_id, request_ha
     return _public(_save(store, state, updates, request_id, request_hash))
 
 
-def _import_share(service, store, work_id, body, request_id, request_hash):
+def _import_workflow(service, store, work_id, body, request_id, request_hash, *, shared):
     from pathlib import Path
 
     from ..outputs import reject_links
@@ -540,10 +546,20 @@ def _import_share(service, store, work_id, body, request_id, request_hash):
     supplied = Path(body["archive"]).expanduser()
     supplied = supplied if supplied.is_absolute() else service.workspace.root / supplied
     reject_links(supplied)
-    archive = service._path(supplied, allow_external=False)
-    workflow_id, version, raw, shared_hash = audit_import(service, archive)
-    require("archive_sha256" not in body or body["archive_sha256"] == shared_hash,
-            "分享 ZIP 與指定的指紋不符。")
+    archive = service._path(supplied, allow_external=not shared)
+    if shared:
+        workflow_id, version, raw, archive_hash = audit_import(service, archive)
+    else:
+        archive_bytes = installer.read_archive(archive)
+        archive_hash = hashlib.sha256(archive_bytes).hexdigest()
+        raw, _ = installer.unpack_workflow_source(archive, archive_bytes)
+        source = installer._draft_source(raw)
+        require("graph" in source, "無法從這份舊來源建立可校閱的工作流定義。")
+        workflow_id = source["manifest"]["id"]
+        version = source["manifest"]["version"]
+    require("archive_sha256" not in body or body["archive_sha256"] == archive_hash,
+            "工作流 ZIP 與指定的指紋不符。")
+    _version_key(version)
     active = service.workspace.discover(read_only=True).get(workflow_id)
     base = None
     if active is not None:
@@ -555,7 +571,7 @@ def _import_share(service, store, work_id, body, request_id, request_hash):
         "status": "needs_binding_confirmation", "intent": intent, "presentation": "conversation",
         "workflow_id": workflow_id, "version_reference": f"{workflow_id}@{version}", "source_id": source_id,
         "completion_request": completion_request, "completion_id": "completion_" + digest(completion_request)[:32],
-        "confirmed_choices": [], "imported_archive_sha256": shared_hash,
+        "confirmed_choices": [], "imported_archive_sha256": archive_hash,
         **({"base_version": base} if base else {}),
     }, request_id, request_hash)
     return _view(service, store, state)
@@ -602,7 +618,8 @@ def _preview_import_bindings(service, state):
         "workspace": str(workspace.root), "work_id": state["work_id"], "revision": state["revision"],
         "reference": state["version_reference"],
         "archive_sha256": state["imported_archive_sha256"], "intent": state["intent"],
-        "binding_fingerprint": readiness["fingerprint"], "tools": tools, "gaps": readiness["gaps"],
+        "binding_fingerprint": readiness["fingerprint"], "binding_environment": readiness["binding_environment"],
+        "tools": tools, "gaps": readiness["gaps"],
         "build_gaps": readiness["build_gaps"],
         "installed": {"version": active.manifest.version, "fingerprint": active.fingerprint} if active else None,
         "questions": [question for question in questions if question["kind"] == "choice"],
@@ -647,16 +664,39 @@ def _plan_draft_tools(service, state, body):
     }
 
 
+def _resume_existing_work(service, store, operation, work_id, body):
+    current = store.observe(work_id)
+    require(current is not None, "找不到這項工作流補強。")
+    require(not current.get("origin", {}).get("workflow_design_id"),
+            "請使用原工作流設計識別碼，以對應正確的校閱與核准。")
+    if operation == "resolve":
+        require(isinstance(body.get("action"), str), "請指定工作流補強動作。")
+        if body["action"] == "refresh_environment":
+            body.pop("action")
+            operation = "recheck"
+        else:
+            operation = "submit"
+    require(operation in {
+        "advance", "cancel", "history", "pause", "preview_revision", "recheck", "resume", "status", "submit",
+    }, "這項既有工作請先查詢目前狀態。")
+    return service.blueprint_completion(operation, work_id, body)
+
+
 def workflow_design(service, operation, work_id=None, payload=None):
     """Operate through the same contract for CLI and MCP hosts."""
     require(isinstance(operation, str), "設計操作名稱無效。")
     require(payload is None or isinstance(payload, dict), "設計請求須為物件。")
     body = dict(payload or {})
-    runtime = service.workspace.runtime
-    store = CompletionStore(runtime)
     if operation == "host_contract":
         require(work_id is None and not body, "宿主契約查詢不需提供工作或額外參數。")
         return _host_contract(service.workspace)
+    if operation == "skill_section":
+        from .host_skill import skill_section
+
+        require(work_id is None, "內建技能指引不需提供工作識別碼。")
+        return skill_section(body)
+    runtime = service.workspace.runtime
+    store = CompletionStore(runtime)
     if operation == "find":
         require(work_id is None and set(body) <= {"workflow_id", "include_archived"}
                 and (body.get("workflow_id") is None or isinstance(body["workflow_id"], str))
@@ -681,6 +721,8 @@ def workflow_design(service, operation, work_id=None, payload=None):
 
         require(work_id is None, "請以正式工作流識別碼預覽及確認回退。")
         return manage_rollback(service.workspace, operation, body)
+    if isinstance(work_id, str) and RECOVERY_ID.fullmatch(work_id):
+        return _resume_existing_work(service, store, operation, work_id, body)
     request_id = body.pop("request_id", None)
     expected = body.pop("expected_revision", None)
     observing = operation in {"status", "questions", "history", "review_section", "preview_share", "preview_install",
@@ -689,7 +731,7 @@ def workflow_design(service, operation, work_id=None, payload=None):
         isinstance(request_id, str) and request_id.strip() and len(request_id) <= 96
         and not request_id.startswith("internal:")
     ), "請提供設計請求識別碼。")
-    if operation in {"start", "start_update", "import_share"}:
+    if operation in {"start", "start_update", "import_share", "import_workflow"}:
         require(work_id is None and expected is None, "建立設計工作由底座分配識別碼。")
         work_id = "design_" + digest(request_id)[:32]
     require(isinstance(work_id, str) and WORK_ID.fullmatch(work_id), "設計工作識別碼無效。")
@@ -707,7 +749,7 @@ def workflow_design(service, operation, work_id=None, payload=None):
 
     with runtime.state_lock("workflow-design:" + work_id, timeout=10):
         state = store.observe(work_id)
-        if state is None and operation == "import_share":
+        if state is None and operation in {"import_share", "import_workflow"}:
             runtime.initialize()
         if observing:
             require(state is not None, "找不到這項工作流設計。")
@@ -760,11 +802,13 @@ def workflow_design(service, operation, work_id=None, payload=None):
             replay = store.replay(work_id, request_id, request_hash)
             if replay is not None:
                 return _view(service, store, state) if operation in {
-                    "submit_for_finalization", "import_share", "confirm_import_bindings", "install",
+                    "submit_for_finalization", "import_share", "import_workflow", "confirm_import_bindings", "install",
                 } else _public(replay)
-        if operation == "import_share":
+        if operation in {"import_share", "import_workflow"}:
             require(state is None, "這項移轉工作已存在。")
-            return _import_share(service, store, work_id, body, request_id, request_hash)
+            return _import_workflow(
+                service, store, work_id, body, request_id, request_hash, shared=operation == "import_share",
+            )
         if operation in {"start", "start_update"}:
             require(state is None, "設計工作已存在。")
             if operation == "start_update":

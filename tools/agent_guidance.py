@@ -1,17 +1,30 @@
 """Ship host-agent instructions separately from runtime and domain implementations."""
 from pathlib import Path
+from zipfile import ZipFile
+
+BUILTIN_SKILL = 'skills/routinekeel-internal'
+WHEEL_SKILL = 'flow_base/_' + BUILTIN_SKILL + '/'
+
+
+def write_embedded_skill(destination, wheel):
+    """Expose the bundled skill to hosts that can only read application files."""
+    with ZipFile(wheel) as archive:
+        names = [name for name in archive.namelist() if name.startswith(WHEEL_SKILL)]
+        if WHEEL_SKILL + 'SKILL.md' not in names:
+            raise ValueError('Missing built-in RoutineKeel skill in runtime wheel')
+        for name in names:
+            relative = name.removeprefix(WHEEL_SKILL)
+            if any(part in {'', '.', '..'} for part in relative.split('/')) or '\\' in relative or ':' in relative:
+                raise ValueError(f'Invalid bundled skill path: {relative}')
+            target = Path(destination) / BUILTIN_SKILL / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(archive.read(name))
 
 WORKSPACE_GUIDE = '''# flow_base 工作區的 Agent 入口
 
-新建、續編或改版時，從 `workflow_design` 取得本機宿主契約。初稿及每次流程修改都須在對話展示當版完整 Mermaid，先取得使用者對流程的確認，再查找、選擇和試測工具。定稿另展示 Mermaid、工具與能力綁定、詞彙表、底座步驟、錯誤處理與驗收，再取得送交確認。底座沿原工作完成綁定和驗證，交付可執行版本。正式安裝依原請求接續，分享 ZIP 按需匯出。
-
-已安裝流程位於 `workflows/`，範例套件位於 `examples/workflows/`。使用者要求執行已安裝流程時，先讀 `flow_base/AGENTS.md` 及目標流程的 `AGENTS.md`、`flow.json` 和 `README.md`，再使用底座 CLI 執行。
-
-收到轉換藍圖的請求時，先走 flow_base 的 blueprint_completion。初檢出現缺口就用同一 work_id 接續補強。底座和宿主先查本機、可重用技能和已配置模型，彙整可勾選的解法與建議預設。技術接線及案例由宿主準備，依 flow_base/AGENTS.md 處理取捨、必要素材和授權。
-
-預設每個流程各自建立 Codex 專案，這個父資料夾只作為共用執行工作區。只有使用者明確要跨流程管理時，才以此處作為對話專案。選擇流程不等於重新選擇技術棧；不要另寫替代流程或掃描其他磁碟找現成結果。沒有指定流程時，先呼叫底座 catalog，按宣告能力選擇；缺必要資訊才詢問。
-
-一般操作不修改 wheel、安裝器或封裝程式；開發需求才閱讀 source.zip。依據本次 report 與 run 紀錄回報結果，不以檔名推定工作已完成。
+- 使用適用的元件與流程指引。例行執行從 [flow_base/AGENTS.md](flow_base/AGENTS.md) 與目標流程開始，由同一底座服務獨立的流程專案。
+- 工作流交付在開始時讀 `host_contract` 或元件隨附的內建技能。先取得當版流程確認再試工具，送交另取同版答覆，續作保留原工作。
+- 依本次狀態、報告及實際收據判定結果。由宿主與底座接續可自行完成的工作，實質取捨與授權交由使用者。
 '''
 
 

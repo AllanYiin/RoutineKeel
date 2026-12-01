@@ -1,17 +1,17 @@
-# 從訪談藍圖建置、驗證與安裝工作流
+# 建置、驗證與安裝工作流版本
 
-原始藍圖是設計資料。底座讀取設計與工具綁定，建置 `workflow.zip`，內含候選工作流的 manifest 與 wheel。底座先在臨時工作區驗證套件。依使用者看完文字案例後的選擇，底座在該工作區試做，或在完成隔離載入後安裝並保留實跑待驗收項目。安裝前再核對同一份候選包與對應收據。
+底座依使用者已確認的工作流版本和工具綁定建置 `workflow.zip`，再於臨時工作區驗證套件。依已確認的案例策略進行隔離試做，或在允許的首次安裝案例中記錄待實跑驗收。安裝前再核對同一份候選包和對應收據。
 
-## 讓底座接手補強
+## 沿工作流接續
 
-使用者要求把藍圖轉成工作流時，宿主使用 MCP `blueprint_completion` 的 `start`，或底座 CLI 的 `blueprint-completion start`。傳入工作區內的 `archive` 或既有 `draft_id`，附上這次請求的 `request_id`。底座保存工作 ID、診斷工具與案例、執行已具充分證據的補強，條件齊備便啟動候選包的隔離試做。預設 `intent="build"` 交付通過的候選。使用者明確要求安裝時使用 `intent="install"`，底座依驗收結果安裝，或接續既有版本的比較與升級。
+先用 `workflow_design host_contract` 取得內建交付指引，再用 `skill_section` 讀取 `delivery`。既有工作使用原 `work_id` 查 `status`。收到舊版工作流來源 ZIP 時，使用 `import_workflow` 建立工作，展示 `preview_import_bindings`，再以 `confirm_import_bindings` 保存實際確認。接收定稿工作流分享包時使用 `import_share`。
 
 ```powershell
-flow_base --workspace . blueprint-completion start --archive "blueprints/workflow.zip" --payload request.json
-flow_base --workspace . blueprint-completion status --work-id <補強工作識別碼>
+flow_base --workspace . workflow-design import_workflow --payload request.json
+flow_base --workspace . workflow-design status --work-id <工作識別碼>
 ```
 
-上例的 `request.json` 內容可為 `{"request_id":"install-from-chat-01","intent":"install"}`。CLI 的 `--archive` 接受使用者明確指定的附件。MCP 啟動與補件使用工作區內的路徑。保存回傳的 `work_id`，可在另一輪對話、CLI 或 MCP 重連後查詢同一件工作。
+`request.json` 範例為 `{"archive":"shares/older-workflow.zip","request_id":"import-from-chat-01","intent":"install"}`。使用工作區內的來源路徑，保存回傳的工作識別碼。以下底座狀態在 `finalization` 中顯示，既有補強工作也可以原識別碼直接查詢。
 
 | 目前狀態 | 宿主接續動作 |
 | --- | --- |
@@ -21,11 +21,11 @@ flow_base --workspace . blueprint-completion status --work-id <補強工作識�
 | `needs_update` | 依 `update.action` 接續既有演進提案。提交獨立比較案例，展示比較結果並取得具體核准後再 `activate_update`。 |
 | `verified`、`installed` | 回報已驗證候選或安裝位置、版本與逐案例證據。 |
 
-提交補件時使用 `submit`，帶上當前 `expected_revision`、新的 `request_id` 及指定缺口的資料。對既有請求使用相同內容及識別碼可取回原結果。核對版本衝突時，先以 `status` 重讀最新修訂。遺失工作 ID 時，可用 `blueprint-completion find --draft-id <ID>` 或 MCP `blueprint_completion` 的 `find` 查相符的工作與已保存選擇。查詢預設為安裝工作。CLI 可在 `--payload` 指定 `{"intent":"build"}` 查候選建置，MCP 在 `payload` 同時提供 `draft_id` 和 `intent`。可用 `pause`、`resume`、`cancel`、`archive` 管理同一工作，`history` 查閱實際補強與驗收紀錄。
+提交補件用 `resolve`，附上當前工作版次 `expected_revision`、補強版次 `finalization_revision`、請求識別碼及目前缺口的證據。遺失工作識別碼時可從 `find` 查工作流，再以 `status` 或 `history` 核對進度。各次寫入以同一請求識別碼安全重送。
 
 - 工具待辦會提供候選、權限與資格收據。底座可以自動驗證純本機候選。需要使用者選擇或拒絕時用 `select_adapter` 或 `decline_adapter` 提交實際答覆。宿主資格驗證仍依具體範圍另取得授權，並透過受信清冊提交實際證據。清冊更新後用 `recheck` 接續。
-- 選定仍缺實作的方案後，`adapter_development` 會列出節點、已選工具、資料埠語意、權限、版本、執行介面及補強範圍。宿主依此重用或編寫實作，準備獨立預期及案例。本機套件就緒後，用同一 `work_id` 提交 `complete_local_adapter`、`node`、`scope_hash`、`adapter`，以及尚未隨藍圖提供的 `cases`。底座重新核對已安裝入口，執行資格測試並保存結果。仍缺其他工具時，已通過的項目可沿用。
-- 可用 `complete_case` 補上缺少的輸入與獨立預期輸出。案例對應原藍圖的驗收意圖。若藍圖在 `quality_contract.case_recipes` 提供同一案例序號的明確斷言，底座可自動產生案例。斷言支援具名輸入的 `identity`、`uppercase`，以及明列的 `value`。已確認案例或業務規則要改時，先由 Studio 匯出帶來源關聯的新修訂，再用 `preview_revision` 與 `adopt_revision` 核對並採用。
+- 選定仍缺實作的方案後，`adapter_development` 會列出節點、已選工具、資料埠語意、權限、版本、執行介面及補強範圍。宿主依此重用或編寫實作，準備獨立預期及案例。本機套件就緒後，用同一 `work_id` 提交 `complete_local_adapter`、`node`、`scope_hash`、`adapter`，以及尚未隨工作流來源提供的 `cases`。底座重新核對已安裝入口，執行資格測試並保存結果。仍缺其他工具時，已通過的項目可沿用。
+- 可用 `complete_case` 補上缺少的輸入與獨立預期輸出。案例對應原工作流來源的驗收意圖。若工作流來源在 `quality_contract.case_recipes` 提供同一案例序號的明確斷言，底座可自動產生案例。斷言支援具名輸入的 `identity`、`uppercase`，以及明列的 `value`。已確認案例或業務規則要改時，先由 Studio 匯出帶來源關聯的新修訂，再用 `preview_revision` 與 `adopt_revision` 核對並採用。
 - 用 `attach_fixture` 複製工作區內的素材，回傳名稱、大小、內容指紋及可供案例引用的位置。正式執行和驗收試做的本機素材單檔上限均為 5 GiB。若要補進案例指定的位置，一併提供缺口、範圍指紋與 `requested_path`。已存在的同名不同內容會保留，並提示核對原素材。
 - 隔離試做失敗會保留案例、檢查階段和錯誤證據。修正輸入、綁定或已確認案例後，底座重驗再接續。必要驗證、實際候選試做及安裝前重驗均須符合正式安裝條件。
 
@@ -48,9 +48,9 @@ flow_base --workspace . blueprint-completion status --work-id <補強工作識�
 
 遇到外部結果不明時，依原識別碼查回執。字幕偵測到可用 CUDA 時，先展示裝置選擇並取得確認。模型與依賴應優先重用已配置及已校驗的本機資源。
 
-Studio 將完整技能 ZIP 隨來源藍圖保存。宿主用 `install_workflow` 的 `member="skills/<id>/scripts/<name>.py"` 讀取具名程式，並核對技能版本和內容。舊藍圖可在既有技能目錄補入完整 ZIP 或展開的資料夾，底座匯入時比對已確認檔案、記錄補入成員雜湊，並以新 ZIP 指紋建立草稿。匯入回覆的 `findings` 可查尚缺的引用檔。
+Studio 將完整技能 ZIP 隨來源工作流來源保存。宿主用 `install_workflow` 的 `member="skills/<id>/scripts/<name>.py"` 讀取具名程式，並核對技能版本和內容。舊工作流來源可在既有技能目錄補入完整 ZIP 或展開的資料夾，底座匯入時比對已確認檔案、記錄補入成員雜湊，並以新 ZIP 指紋建立草稿。匯入回覆的 `findings` 可查尚缺的引用檔。
 
-`binding_plan.tool_selection` 提供可展示的選項，已有本機 Adapter 或可檢出的元件優先。每項列出範圍指紋、建議、所需準備及來源。已觀測的 Adapter 可以直接進入適用的資格程序。找到執行檔或 Python 套件時，宿主接好實際介面、核對相容版本和行為。若缺元件，先查現有配置及受信配方，再列出隔離安裝或可重用的等效方案。藍圖參考方案可放在 `blueprints/binding-guides/<workflow_id>.json`，並用能力 ID 索引。方案本身只描述準備步驟與來源。
+`binding_plan.tool_selection` 提供可展示的選項，已有本機 Adapter 或可檢出的元件優先。每項列出範圍指紋、建議、所需準備及來源。已觀測的 Adapter 可以直接進入適用的資格程序。找到執行檔或 Python 套件時，宿主接好實際介面、核對相容版本和行為。若缺元件，先查現有配置及受信配方，再列出隔離安裝或可重用的等效方案。本機工作流參考方案可放在受管狀態下的 `workflow_guides/<workflow_id>.json`，並用能力 ID 索引。方案本身只描述準備步驟與來源。
 
 選項列出 `missing_dependencies` 時，宿主查官方取得或安裝方式，展示相容版本、下載來源、目的位置及驗證／回復方式。經使用者同意後，宿主依受信配方或官方安裝方式準備元件，保存實測結果並用原工作識別碼重驗。依賴未準備期間，其他可驗證步驟繼續。
 
@@ -80,7 +80,7 @@ Studio 將完整技能 ZIP 隨來源藍圖保存。宿主用 `install_workflow` 
 
 RK-NEXT 開發版的底座及 Studio 隨附同一份 `routinekeel-contracts` 驗證器。試做成功的收據記錄 `validation.status=PASS` 與 `policy_version`。若缺少驗證器則記錄 `NOT_RUN`，契約或 wheel RECORD 檢查失敗則記錄 `FAIL`，草稿保留。安裝前會從候選 ZIP 重驗 IR、工具簽名與 wheel。舊草稿可以重新試做取得新版收據；已安裝的流程繼續使用原本的 Runtime 入口。
 
-`resolve-blueprint --draft-id <ID> --offline` 會回傳各節點需要的能力、版本、埠、權限、指紋及缺口。底座可直接辨識內建操作，以及已安裝套件宣告的離線、本機、零成本 Adapter。本機套件在 `routinekeel.portable_adapters` 登錄具名函式，並隨函式模組交付同名 `.adapters.json`，以入口名稱對應完整 `ImplementationAdapter`。一般函式接收 `inputs`、`parameters`。需要讀寫內容定址素材時，可另外宣告 keyword-only `assets`，以 `resolve` 取回檔案、`store` 保存輸出，依契約回傳 `asset:` 引用。套件入口、版本、檔案與資格會在 Runtime 重驗。
+`workflow_design` 的 `plan_tools` 或 `preview_import_bindings` 會回傳各節點需要的能力、版本、埠、權限、指紋及缺口。底座可直接辨識內建操作，以及已安裝套件宣告的離線、本機、零成本 Adapter。本機套件在 `routinekeel.portable_adapters` 登錄具名函式，並隨函式模組交付同名 `.adapters.json`，以入口名稱對應完整 `ImplementationAdapter`。一般函式接收 `inputs`、`parameters`。需要讀寫內容定址素材時，可另外宣告 keyword-only `assets`，以 `resolve` 取回檔案、`store` 保存輸出，依契約回傳 `asset:` 引用。套件入口、版本、檔案與資格會在 Runtime 重驗。
 
 宿主可用 `ROUTINEKEEL_HOST_SOURCES` 指向工作區外已配置的 MCP stdio 來源檔。來源檔的 `version` 為 `1`，`sources` 以宿主來源 ID 索引，每筆包含絕對 `command`、選用 `args`、既有工具 `grants` 及選用名稱對應 `routes`。底座用 `tools/list` 自動取得工具描述，在宿主目錄快取並於有效期滿時更新。嵌入宿主也可將已連接的 client 交給 `flow_base.adapters.host_inventory.observe_tools`，用原有的 `ROUTINEKEEL_HOST_CATALOG` 提供觀測。授權由宿主提供。不能連線的來源會列為待補，同次仍會辨識本機能力。
 
@@ -90,9 +90,9 @@ RK-NEXT 開發版的底座及 Studio 隨附同一份 `routinekeel-contracts` 驗
 
 `model_profile.tool_mode` 可以提供 `tools`（模型工具別名到同一工作流內已綁定節點的對應）、`max_rounds` 和 `max_tool_calls`。例如 `{"tools":{"uppercase":"local_upper"},"max_rounds":2,"max_tool_calls":1}` 表示最多兩次模型請求及一次工具請求。模型額度須涵蓋工具結果回填後的請求。節點可引用無副作用的本機內建工具、已有資格收據的本機 Adapter，或由宿主設定、無網路及額外權限的 MCP stdio 工具。模型的工具提議在串流結束後才整批核對，通過後先保存扣抵紀錄，再依核定清單執行並按原 ID 回填。宿主目錄的 `*.tool-rounds.json` 與模型回執使用相同的外層操作 ID。MCP 子呼叫另有獨立操作 ID，缺少回執時保留在原工作中待查。
 
-Graph v2 可在 Studio 預覽階段先查能力及案例。匯入後，`resolve-blueprint` 的 `gaps` 列出能力缺口，`build_gaps` 列出案例格式及建置支援缺口。兩者都空時 `build_status` 為 `ready`，候選包仍需實際試做。
+Graph v2 可在 Studio 預覽階段先查能力及案例。匯入後，工作流預覽的 `gaps` 列出能力缺口，`build_gaps` 列出案例格式及建置支援缺口。兩者都空時 `build_status` 為 `ready`，候選包仍需實際試做。
 
-Graph 2.3 的一般或巢狀節點可用 `capability_requirement` 宣告相容版本、資料語意、可替換條件與限制。Pattern 及此類一般節點使用共用解析、資格與環境鎖。`blueprint_completion` 會保存觀測識別、淘汰候選和判定欄位。宿主更新受信清冊後，以同一工作識別碼 `recheck`。未宣告需求的既有節點沿用原指定工具及版本。
+Graph 2.3 的一般或巢狀節點可用 `capability_requirement` 宣告相容版本、資料語意、可替換條件與限制。Pattern 及此類一般節點使用共用解析、資格與環境鎖。工作流補強會保存觀測識別、淘汰候選和判定欄位。宿主更新受信清冊後，在同一工作用 `resolve` 接續重驗。未宣告需求的既有節點沿用原指定工具及版本。
 
 宿主觀測多個連線時，可用 `observe_tools` 的 `source_id` 識別連線，為同名工具給 `routes` 派送名稱，再以 `merge_tool_observations` 合併。連線識別、派送名稱與實際工具名稱隨觀測保存。派送回覆提供 `source_id` 和 `provider_tool` 供宿主呼叫對應的連線。每個連線的授權仍由宿主提供。
 
@@ -102,7 +102,7 @@ Graph 2.3 的一般或巢狀節點可用 `capability_requirement` 宣告相容�
 
 合格的工具鏈會在環境鎖與候選中保存同一份編譯圖。純本機工具鏈以獨立程序比對已確認案例。宿主工具鏈須從受信清冊提供與目前資格範圍相符的 `portable_qualification`，含 `toolchain_graph_hash` 及每案各步驟的綁定指紋、成本與實際回執。候選試做中的宿主替身仍標為模擬，正式執行各子步驟依原權限逐次派送。
 
-本機與宿主 Adapter 缺少資格案例時，由宿主準備至少兩組不同的輸入與獨立預期值，用 `submit` 的 `complete_adapter_cases` 帶上原工作、目前修訂、`gap_id`、`scope_hash` 與 `cases`。案例保存在同一工作，可直接進入資格驗證。宿主 Adapter 接著依新的 `qualification_scope` 執行測試，把實際回執寫入受信清冊並 `recheck`。若執行本身需授權，沿用該工具的授權流程。藍圖已確認的 Adapter 案例要透過設計修訂更新。
+本機與宿主 Adapter 缺少資格案例時，由宿主準備至少兩組不同的輸入與獨立預期值，用 `submit` 的 `complete_adapter_cases` 帶上原工作、目前修訂、`gap_id`、`scope_hash` 與 `cases`。案例保存在同一工作，可直接進入資格驗證。宿主 Adapter 接著依新的 `qualification_scope` 執行測試，把實際回執寫入受信清冊並 `recheck`。若執行本身需授權，沿用該工具的授權流程。工作流來源已確認的 Adapter 案例要透過設計修訂更新。
 
 每組案例提供 `expected`、`expected_schema` 或 `expected_error` 其中一項。`expected_schema` 限本機 Adapter，按宣告的具名輸出逐一提供 JSON Schema，可檢查轉錄文字、語言與時間範圍。資格驗證仍會檢查 Adapter 本身的輸出契約。僅有輸出雜湊的宿主回執使用逐值預期 `expected`。
 
@@ -128,12 +128,12 @@ Graph v2 的桌面宿主工具可在受信清冊提供 `parameters_schema`，採
 
 | 時機 | CLI（在底座啟動器後） | 回傳與下一步 |
 |---|---|---|
-| 收到附件 | `install-workflow --archive <ZIP>` | `draft_id` 是來源 SHA-256，含步驟、能力需求、現有本機元件與交叉引用差異。使用者已改過完成品的設定時可從該 ZIP 取出內嵌藍圖及候選方案。 |
+| 收到附件 | `install-workflow --archive <ZIP>` | 建立或讀回同一筆工作流，回傳 `work_id`。沿此工作展示接收端綁定和驗收方式，取得實際確認後接續。 |
 | 補齊訪談內容 | `install-workflow --draft-id <ID>` | 取得圖、合約、設定、來源推測與試做紀錄；加 `--member skills/<id>/SKILL.md --offset 0` 讀指定原文，每頁至多 16384 字元。 |
 | 隔離試做 | `install-workflow --draft-id <ID> --resolution recipe.json --cases cases.json` | 產生新 build。成功回傳 ZIP、`build_id`、`install_hash` 與逐案證據；失敗的建置和原因保存在同一草稿。 |
 | 安裝已驗收包 | `install-workflow --draft-id <ID> --build-id <build> --install-hash <hash>` | 首次安裝回 installed，相同包重送回 already_installed。其他版本回 update_required；依回傳 ZIP 使用原有 update-workflow 預覽、套用。 |
 
-MCP 使用 `install_workflow`，同名 JSON 參數，將 CLI 的三個文件參數 resolution、cases、payload 直接以 JSON 傳遞。MCP 附件先放在工作區內。CLI 可用明確指定的外部附件。再次攜帶完成品到另一台電腦時，轉換器從包內取出原藍圖與建議 recipe，重新綁定當地工具並驗證。對既有發行版本修改程式、媒體元件或決定時，指定較新的 `package_version`。
+MCP 使用 `install_workflow`，同名 JSON 參數，將 CLI 的三個文件參數 resolution、cases、payload 直接以 JSON 傳遞。MCP 附件先放在工作區內。CLI 可用明確指定的外部附件。再次攜帶完成品到另一台電腦時，轉換器從包內取出原工作流來源與建議 recipe，重新綁定當地工具並驗證。對既有發行版本修改程式、媒體元件或決定時，指定較新的 `package_version`。
 
 ## 宿主如何完成轉換
 
@@ -145,7 +145,7 @@ MCP 使用 `install_workflow`，同名 JSON 參數，將 CLI 的三個文件參�
 
 ## Recipe 與案例
 
-`steps` 以藍圖步驟 ID 為 key。每一步指定 mode 為 local、host、human、external 或 handoff。host 表示宿主依該步技能呼叫綁定工具。human 要求具名人審及內容完成檢查。external 在核准後才可領取一次。handoff 搭配 terminal_step、final_outputs、handoff_contracts，以及 decisions.delivery_mode，可將交付定為「待人工上傳」。新合約不能覆寫原合約。
+`steps` 以工作流來源步驟 ID 為 key。每一步指定 mode 為 local、host、human、external 或 handoff。host 表示宿主依該步技能呼叫綁定工具。human 要求具名人審及內容完成檢查。external 在核准後才可領取一次。handoff 搭配 terminal_step、final_outputs、handoff_contracts，以及 decisions.delivery_mode，可將交付定為「待人工上傳」。新合約不能覆寫原合約。
 
 `bindings` 以 capability／依賴 ID 為 key。每個項目含 tool、version、kind、mapping、evidence；正式宿主工具還須 input_schema、output_schema、probe。probe 記下相同工具與版本、status=passed、request_id、observed。底座依這份宿主提供的探測收據與 I/O 合約驗證綁定。mapping 從步驟輸入名稱、inputs、inputs/欄位或 config/欄位映射到工具參數。例如 `{"inputs/首禎/圖檔":"reference_image","inputs/主角配音/音檔":"audio"}`。output_mapping 可將回應欄位取為流程輸出。claim_required 可用於需要防止重送的付費宿主任務。只傳遞引用與必要欄位，測試替身填 kind=fixture。
 
@@ -157,22 +157,22 @@ MCP 使用 `install_workflow`，同名 JSON 參數，將 CLI 的三個文件參�
 
 從 `run --task <workflow_id> --input <request.json>` 開始，request 含具名 inputs 與 config。檔案相對於 request 所在位置且位於工作區內。已取得 profile_id 時可省略先前核准的角色來源。透過 MCP 亦可使用原有 submit_workflow 與 worker，從 get_workflow_result 取得 blueprint_session_id。
 
-底座回傳 blueprint.session_id 及待辦。宿主使用 `blueprint-task <session_id> next` 取得當前節點、技能原文、素材、工具綁定、實參與輸出合約。以 `blueprint-task <session_id> complete --payload response.json` 交回 task_id、revision、outputs、evidence。MCP 對應 `blueprint_task(session_id,operation,payload)`。宿主回傳的 $file 相對工作區。重讀待辦後才可提交，過期結果會拒絕。人審的 evidence 需含 actor 及 decision=approved，代表宿主已取得當事人對該內容的決定。
+底座回傳 blueprint.session_id 及待辦。宿主使用 `workflow-task <session_id> next` 取得當前節點、技能原文、素材、工具綁定、實參與輸出合約。以 `workflow-task <session_id> complete --payload response.json` 交回 task_id、revision、outputs、evidence。MCP 對應 `workflow_task(session_id,operation,payload)`。宿主回傳的 $file 相對工作區。重讀待辦後才可提交，過期結果會拒絕。人審的 evidence 需含 actor 及 decision=approved，代表宿主已取得當事人對該內容的決定。
 
 external 或需防重送的操作先 claim，取回新 revision 後才執行。下次讀到 reconcile_receipt 時以原待辦 ID 查詢供應商紀錄，取得 receipt 才 complete。無法確認結果時保存待辦。revise 需要 revision、要退回的 step、reason，會使該步及之後的結果失效。完成時回傳正式 run_id 和 outputs 位置，results.json 以內容指紋連結實際素材。已領取對外請求時不可倒帶重送。
 
 ### 原工作續做與重綁
 
-工具失效時，Runtime 停止受影響的派送，並回傳 `REBIND_REQUIRED` 與 `rebind_work_id`。對原 `execution_id` 查詢佇列，或以原 `session_id` 查詢 Graph 工作。用 `blueprint-completion status` 追蹤該次補強。修復後原綁定通過檢查時，`next` 繼續原 Run。等效替換通過同一 Builder 的資格與試做後，`next` 會建立同一工作下唯一的續做 Run，保留 `root_run_id`、`parent_run_id`、`active_run_id` 與原 Run 的成果紀錄。
+工具失效時，Runtime 停止受影響的派送，並回傳 `REBIND_REQUIRED` 與 `rebind_work_id`。對原 `execution_id` 查詢佇列，或以原 `session_id` 查詢 Graph 工作。用 `workflow-design status` 追蹤該次補強。修復後原綁定通過檢查時，`next` 繼續原 Run。等效替換通過同一 Builder 的資格與試做後，`next` 會建立同一工作下唯一的續做 Run，保留 `root_run_id`、`parent_run_id`、`active_run_id` 與原 Run 的成果紀錄。
 
 ```powershell
-flow_base --workspace . blueprint-completion status --work-id $RebindWorkId
-flow_base --workspace . blueprint-task $SessionId status
-flow_base --workspace . blueprint-task $SessionId preview_rebind
-flow_base --workspace . blueprint-task $SessionId next
+flow_base --workspace . workflow-design status --work-id $RebindWorkId
+flow_base --workspace . workflow-task $SessionId status
+flow_base --workspace . workflow-task $SessionId preview_rebind
+flow_base --workspace . workflow-task $SessionId next
 ```
 
-`preview_rebind` 在候選通過試做後取得可啟用的範圍。若回覆 `needs_approval`，向使用者顯示權限、目的地、連網和成本差異，並取得這次操作的實際同意。把 `scope_hash`、`source_checkpoint` 的值分別填入 `scope_hash`、`revision`，並把實際答覆填入 `user_text`。以 `flow_base --workspace . blueprint-task $SessionId activate_rebind --payload approval.json` 啟用。MCP 使用 `blueprint_task` 的相同操作與 payload。範圍改變時重新預覽。以同一 `scope_hash` 重送可取回已保留的續做 Run。
+`preview_rebind` 在候選通過試做後取得可啟用的範圍。若回覆 `needs_approval`，向使用者顯示權限、目的地、連網和成本差異，並取得這次操作的實際同意。把 `scope_hash`、`source_checkpoint` 的值分別填入 `scope_hash`、`revision`，並把實際答覆填入 `user_text`。以 `flow_base --workspace . workflow-task $SessionId activate_rebind --payload approval.json` 啟用。MCP 使用 `workflow_task` 的相同操作與 payload。範圍改變時重新預覽。以同一 `scope_hash` 重送可取回已保留的續做 Run。
 
 持有已領取但尚無確定回執的外部操作時，先在原待辦查證結果。若不能證明既有外部效果可在原授權範圍內沿用，底座保留待處理狀態。已完成且可驗證的資料與校閱會在續做節點保留 `inherited_from`。最終交付以結果回覆的 `run_id` 及 `artifacts` 為準。要改業務規則或交付內容，先由 Studio 匯出新版本並走原有版次採用及驗收。
 
@@ -180,16 +180,16 @@ flow_base --workspace . blueprint-task $SessionId next
 
 ## 本機工具與復原
 
-媒體元件以獨立 wheel 隨底座 ZIP 發行。宿主在此流程需要時，以底座啟動器執行 `--install-blueprint-media`，核對內建 SHA-256 後離線安裝。另需 PATH 上的 FFmpeg 和 ffprobe。開發環境可將 `flow_base/components/blueprint_media` 安裝至實際執行底座的 Python。支援雙軌 WAV 組裝、時間軸轉 SRT，以及直式 MP4 合成。長字幕的時間分配及封面時長由已確認的 recipe 或設定決定。
+媒體元件以獨立 wheel 隨完整產品 ZIP 提供。宿主在工作流需要時，以產品啟動器執行 `--install-media`，核對內建 SHA-256 後離線安裝。另需 PATH 上的 FFmpeg 和 ffprobe。開發環境可將 `flow_base/components/blueprint_media` 安裝至實際執行底座的 Python。支援雙軌 WAV 組裝、時間軸轉 SRT，以及直式 MP4 合成。長字幕的時間分配及封面時長由已確認的 recipe 或設定決定。
 
-草稿在 share_states/blueprint_drafts。builds 下保留 resolution、案例、Studio WorkflowIR、工具簽章、workflow.zip、驗收及安裝收據。候選 zip 包含正式 manifest、wheel、IR、文件及來源指紋。wheel 內保留原藍圖作為資料、宿主步驟與受限程式。主機綁定、工作進度、核准紀錄、內容定址素材和角色設定分別保存在 share_states。無 SQLite 遷移。首次安裝以隱藏暫存目錄完成整包後更名。若程序中斷，重送同一 build 與 hash 即可辨識已完成的安裝。已安裝版本的升級與回退仍使用既有更新收據。
+版本來源在受管狀態的 `workflow_sources`。builds 下保留 resolution、案例、Studio WorkflowIR、工具簽章、workflow.zip、驗收及安裝收據。候選 zip 包含正式 manifest、wheel、IR、文件及來源指紋。wheel 內保留原工作流來源作為資料、宿主步驟與受限程式。主機綁定、工作進度、核准紀錄、內容定址素材和角色設定分別保存在 share_states。升級前依桌面維護流程備份資料並驗證還原。首次安裝以隱藏暫存目錄完成整包後更名。若程序中斷，重送同一 build 與 hash 即可辨識已完成的安裝。已安裝版本的升級與回退仍使用既有更新收據。
 
 續做使用工作範圍內的候選套件。回復原工具及其授權時，從原工作 `next` 觸發重驗。已啟用的續做及原 Run 都保留供查核。正式套件更新中斷時用 `recover-workflow-update`，已完成的套件更新以 `rollback-workflow-update <update_id>` 使用原快照。套件和產物保留規則見隨包 `workflow-updates.md`。
 
 ### 本機候選的驗收與回復
 
 1. 以 `versions.json` 核對 ZIP 的版本、大小與 SHA-256，將整合版或個別套件解壓至新目錄。由該目錄的啟動器建立環境，再用底座 `--version`、`doctor` 及 `catalog` 核對 Runtime 和已登錄流程。
-2. 在隔離工作區選用測試藍圖，依序核對補強、資格、候選試做及安裝收據。確認實際執行的具名輸出。`pending_real_runs` 保存正式素材待驗收項目，合成案例結果仍可分開追溯。
+2. 在隔離工作區選用測試工作流來源，依序核對補強、資格、候選試做及安裝收據。確認實際執行的具名輸出。`pending_real_runs` 保存正式素材待驗收項目，合成案例結果仍可分開追溯。
 3. 升級底座前保留上一版 ZIP、Runtime wheel、設定與可驗證的 SQLite 備份。綁定工作資料庫此次從 v7 升到 v8。需回復時，先在新目錄用前版套件與前版備份驗證資料庫完整性、原 Run 和一次實際執行，再依工作區的授權處理正式回復。
 
 需要驗證舊版資料庫備份時，先核對 `share_states/state.sqlite3.before-v007.sqlite3` 與同名 `.sha256`。以 SQLite 唯讀開啟備份，再用 SQLite 備份功能寫入獨立測試工作區。新副本執行 `PRAGMA integrity_check` 確認為 `ok`，以 `PRAGMA user_version` 確認為 6，再查驗代表性流程與 Run 記錄。其他舊版使用對應的遷移備份及其原資料版本。正式切換前保留目前資料庫、工作區與底座版本。

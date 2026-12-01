@@ -18,7 +18,7 @@
 
 同一組勾稽或文字校閱步驟，可用具版本的 Pattern 帶進新的工作流。換一個宿主或工具時，先查看可用 Adapter 與試做證據，再確認採用。[Pack、Pattern 與跨環境綁定](docs/specs/domain-packs.md)
 
-## 為什麼做 RoutineKeel？
+## RoutineKeel 概覽
 
 一位老師把課程影片轉成字幕，可能已經整理好一整套方法：準備工具、抽取音訊、辨識語音、檢查時間軸，再交給人校對。真正難的往往是把這套方法交給別人重複使用。換一台電腦，安裝方式可能不同；處理到一半失敗，使用者不知道卡在哪一步；檔案產生了，也不確定是不是可以直接交付的版本。
 
@@ -28,7 +28,7 @@ RoutineKeel 想解決的是這段「從作者的方法到他人能穩定使用�
 
 名字中的 **Routine** 是日常反覆發生的任務，**Keel** 是讓船身穩定的龍骨。我們希望它像船底的支撐，讓每次執行都有清楚的步驟與可追查的紀錄。
 
-## 它目前能幫你做什麼？
+## 使用方式
 
 以「課程影片產生字幕」為例：選好影片後，流程會抽取音訊、辨識語音、整理字幕，提供能閱讀字幕及聽原音的確認頁。你不必自己串接每一步，但仍需要審閱疑義與校對內容；程式完成處理，不代表字幕已經定稿。
 
@@ -47,25 +47,27 @@ RoutineKeel 想解決的是這段「從作者的方法到他人能穩定使用�
 
 ## 第一次使用
 
-從 GitHub Releases 下載 `RoutineKeel-workspace-0.4.5.zip` 並解壓到新的資料夾。完整包內的 `README.md` 會帶你接好桌面對話與兩個參考流程。交付目錄內的 `SHA256SUMS` 可核對五份 ZIP。
+### 安裝前置條件（Prerequisites）
 
 完整候選包內有 Studio、底座與兩個待安裝的參考流程 ZIP。全包第一次解壓時，`workflows/` 為空。要使用範例時，從 `examples/workflows/` 選一個 ZIP，解壓到同一個 `RoutineKeel/`。接好本機工作區後，在桌面對話說明任務即可建立可續編的訪談。宿主可用專案、工作或執行編號接回上次進度。[對話操作說明](workflow_studio/docs/host-conversation.md)
 
-到 GitHub Releases 開啟最新發行，從 **Assets** 下載底座 ZIP 和你需要的流程 ZIP。例如字幕需要 `flow_base-*.zip` 與 `flow_subtitles-*.zip`。[前往 Releases](https://github.com/AllanYiin/RoutineKeel/releases)
+工作流的設計、改版與工具補強都使用應用程式隨附的交付技能。宿主先取得入口指引，再依目前階段讀取所需規則，無須另行安裝技能。[宿主載入方式](workflow_studio/docs/host-conversation.md#內建交付指引)
 
-建立名為 `RoutineKeel` 的資料夾，將兩包完整解壓到裡面。解壓後，底座位於 `flow_base/`，流程位於 `workflows/FLOW_課程影片產生字幕/`，不要移出 `workflows/`。這是私人儲存庫，GitHub 下載需要權限；分享給學員時，可直接把兩個 ZIP 交給他們。
+整合版使用 `RoutineKeel-workspace-*.zip`。從對應版本的 **Assets** 下載完整 ZIP，用 `SHA256SUMS` 核對後解壓，即可取得 `RoutineKeel/` 工作區。正式發行以 Releases 為準，整包內的 README 和啟動收據可核對安裝版本。[前往 Releases](https://github.com/AllanYiin/RoutineKeel/releases)
 
-1. 進入你要使用的流程，例如 **workflows/FLOW_課程影片產生字幕**。
-2. 依作業系統開啟下表的入口。
-3. 首次啟動等待環境與模型準備完成。這個階段需要網路，下載時間取決於網路與電腦。
-4. 依畫面提示指定影片，確認執行計畫，再開始工作。
-5. 完成後開啟程式指出的字幕確認頁，聽取疑義片段並校對。
+整包啟動器依包內的 `product-requirements.txt` 準備鎖定相依。首次下載需要連線，已有齊備快取的工作區可以離線準備。
+
+### 快速開始
+
+1. 在 `RoutineKeel/` 根目錄開啟下表入口，準備 Studio 與底座共用的 Python 環境。
+2. 在宿主對話建立工作流，或開啟已安裝的流程。流程所需的設定、工具及模型依該包指引準備。
+3. 以課程字幕為例，依提示指定影片、確認執行計畫，完成後開啟字幕確認頁校對。
 
 | 電腦 | 啟動方式 |
 | --- | --- |
-| Windows | 雙擊流程資料夾內的 `run_app.bat` |
-| macOS | 開啟 `run_app.command`；首次可能需要依系統提示允許執行 |
-| Linux | 在流程資料夾執行 `sh run_app.sh` |
+| Windows | 雙擊根目錄的 `run_app.bat` |
+| macOS | 開啟根目錄的 `run_app.command`，依系統提示允許執行 |
+| Linux | 在根目錄執行 `sh start.sh` |
 
 入口會在必要時準備 uv 與 Python，不需要先手動建立 `.venv`。macOS／Linux 在尚無 uv 時需要系統提供 curl 或 wget，以及 unzip；組織管理政策仍可能限制安裝。
 
@@ -73,7 +75,7 @@ RoutineKeel 想解決的是這段「從作者的方法到他人能穩定使用�
 
 也可以開啟 `flow_base` 內的入口，從共用入口選擇不同流程。自然語言入口支援已宣告的常用說法，不保證能理解任何自由描述；在 Codex 中使用時，Agent 應先讀取目標流程的 `AGENTS.md`，再透過底座執行。
 
-若要由 Codex 的本機 MCP 提交工作，先另外開啟 `flow_base/queue_worker.bat`（Windows）、`queue_worker.command`（macOS）或 `queue_worker.sh`（Linux），再依 [MCP 本機設定](flow_base/docs/mcp-local.md) 安裝選配入口。MCP 提交會立即回 `execution_id`；關閉 Codex 後仍可用同一 ID 查進度與成果。Worker 沒有啟動時工作會維持排隊，不會假裝已在處理。
+若要由 Codex 的本機 MCP 提交工作，先另外開啟 `flow_base/queue_worker.bat`（Windows）、`queue_worker.command`（macOS）或 `queue_worker.sh`（Linux），再依 [MCP 本機設定](flow_base/docs/mcp-local.md) 連線。MCP 提交會立即回 `execution_id`，關閉 Codex 後仍可用同一 ID 查進度與成果。Worker 啟動前，工作會維持排隊。
 
 若畫面停在等待輸入，可依序輸入：
 
@@ -88,7 +90,7 @@ RoutineKeel 想解決的是這段「從作者的方法到他人能穩定使用�
 
 ### 課程影片產生字幕
 
-**版本 0.5.0，預設 faster-whisper large-v3。**
+**版本 0.5.2，預設 faster-whisper large-v3。**
 
 流程先去噪、用 Demucs 分離人聲，再標準化音量。VAD 略過超過 3 秒的靜音，字幕保留原片時間碼，聽審頁播放原音。字幕超過 12 秒時，流程從段內最長的實測停頓處切開。找不到明顯停頓時會保留原段，列入真人聽審。預設辨識提示包含「繁體中文」，可補入課程主題與專有名詞。
 
@@ -107,16 +109,15 @@ RoutineKeel 想解決的是這段「從作者的方法到他人能穩定使用�
 
 ### 檔案複製範例
 
-**版本 0.2.3。** 用簡單的檔案工作示範「同一個底座支援另一個獨立流程」。適合先確認啟動與輸出機制，不需要先下載語音模型。
+**版本 0.2.4。** 用簡單的檔案工作示範「同一個底座支援另一個獨立流程」。適合先確認啟動與輸出機制，不需要先下載語音模型。
 
 ## 資料夾怎麼看？
 
-GitHub 原始碼、Release 解壓結果與本機使用採相同的目錄結構。想直接使用時，從 Releases 下載 `RoutineKeel-workspace-*.zip` 全包，或將需要的分包解壓至同一個 `RoutineKeel/`。
+原始碼中的底座與 Studio 在整合版保留相同的相對位置。先解壓 `RoutineKeel-workspace-*.zip` 建立工作區，再把選用的工作流包放進同一個 `RoutineKeel/`。
 
 | GitHub 路徑 | 放什麼 |
 | --- | --- |
 | `workflow_studio/` | 保存訪談、設計與校閱的底座設計模組 |
-| `blueprints/` | 舊版藍圖相容資料 |
 | `flow_base/` | 共用底座原始碼與安裝工具 |
 | `workflows/FLOW_課程影片產生字幕/` | 字幕流程原始碼、套件設定與測試 |
 | `workflows/FLOW_檔案複製範例/` | 獨立的複製流程範例 |
@@ -124,7 +125,7 @@ GitHub 原始碼、Release 解壓結果與本機使用採相同的目錄結構�
 | `assets/`、`docs/` | Logo 與專案文件 |
 | `.github/workflows/` | PR 驗證與發行自動化 |
 
-每個元件 ZIP 保留與原始碼一致的相對路徑；全包另包含最外層 `RoutineKeel/`。第一次啟動會在根層建立 `.venv/`，在底座內建立 `flow_base/share_states/`、`flow_base/share_logs/`；工作成果會放進各流程自己的 `outputs/`，其中 `docs/` 是該次工作的文件，`artifacts/` 是實際成果。
+完整產品 ZIP 的最外層為 `RoutineKeel/`。根目錄啟動器準備底座與 Studio 的共用環境，並保存狀態與啟動紀錄於 `flow_base/share_states/` 和 `flow_base/share_logs/`。工作成果放在各流程自己的 `outputs/`，其中 `docs/` 保存該次工作的文件，`artifacts/` 保存實際成果。
 
 ## 怎麼知道真的走了工作流？
 
@@ -142,16 +143,16 @@ GitHub 原始碼、Release 解壓結果與本機使用採相同的目錄結構�
 
 ## 更新、搬移與分享
 
-要交給別人使用時，請宿主「匯出分享」特定已定稿工作流。檢視分享內容與存放位置，確認後會得到 `workflow.zip`。接收端在自己的工作區匯入，重新核對當地工具和權限。手上已有舊版藍圖 ZIP 時，可使用既有安裝入口。 [分享操作](flow_base/docs/user-guide.md#分享工作流) · [舊版藍圖安裝](flow_base/docs/blueprint-install.md)
+要交給別人使用時，請宿主「匯出分享」特定已定稿工作流。檢視分享內容與存放位置，確認後會得到 `workflow.zip`。接收端在自己的工作區匯入，重新核對當地工具和權限。手上已有舊版工作流來源 ZIP 時，可透過同一工作流入口匯入及校閱。[分享操作](flow_base/docs/user-guide.md#分享工作流) · [工作流來源匯入](workflow_studio/docs/host-conversation.md#匯入已保存的工作流來源)
 
 遇到失敗時先記下畫面上的 `run_id` 或 `error_id`。在桌面對話可查看白話原因與匯出已遮罩診斷；維護者可透過同一個底座啟動入口執行 `doctor`、`diagnose <run_id>`、`explain-error <error_id>`。匯出診斷前會先顯示預覽，只有明確指定新檔案並確認後才寫入，不會自動上傳。詳細命令與退出碼見 [診斷說明](flow_base/docs/error-catalog.md)。
 
-- **更新底座**：先結束執行中的工作，再更換 `flow_base` 的程式檔案。保留狀態、日誌、流程及自己的成果。
+- **升級產品**：先停止舊工作區的執行、Worker 與編輯。將新整包解壓到新的工作區，再以根目錄啟動器預覽舊資料並依確認範圍套用。升級後以原工作 ID 續作。回復時使用升級收據查詢範圍。[升級與回復](flow_base/docs/user-guide.md#升級舊工作區)
 - **更新流程**：使用底座 0.2.13 起，可在宿主對話附上新版流程 ZIP 並說「請更新這個流程」。宿主會交給底座檢查、備份及更新，保留設定與 `outputs/`，不需自行刪檔或蓋檔；更新失敗可由底座復原。
-- **換電腦**：可攜帶底座與流程包，在新電腦重新建立環境；`.venv` 不應當成跨作業系統的可攜程式。大型資源可使用底座提供的資源匯出／匯入功能，設定與成果另行備份。
-- **分享給學員**：交付乾淨的啟動包或「一份底座＋需要的流程」。不要把自己的影片、逐字稿、Session 紀錄、API 金鑰或個人快取一起分享。
+- **換電腦**：在新電腦解壓完整產品並準備共用環境。以工作區備份接續原工作及成果。大型資源可透過底座的資源匯出／匯入功能移轉。
+- **分享給學員**：提供乾淨的完整產品 ZIP，附上需要的工作流 ZIP 或定稿分享包。私人素材、Session 紀錄、API 金鑰及個人快取另存。
 
-RoutineKeel 0.4.5 包含 **底座 0.4.5、Studio 0.4.5、字幕流程 0.5.2、檔案複製範例 0.2.4**。新增工作流效率檢核，可查核派送、用量、成本與回復證據。Cowork 的定稿與執行及原生 macOS 桌面操作留待實機驗收。 [效率檢核驗收](docs/specs/workflow-efficiency-audit/verification.md) · [工作流整併驗收](docs/specs/workflow-design-finalization/verification.md)
+整包包含底座和 Studio，並附字幕流程及檔案複製兩個參考 ZIP。可管理已安裝的工作流版本、依更新收據回退，以及在匯入分享包時重新綁定工具。設計初稿先確認 Mermaid 流程圖，再選擇工具。各版本的元件、候選通道及三平台檢查以對應版本的發行清單和驗收收據為準。[產品整合驗收](docs/specs/workflow-product-consolidation/verification.md) · [工作流定稿驗收](docs/specs/workflow-design-finalization/verification.md)
 
 ## 想維護或增加流程？
 
@@ -159,6 +160,6 @@ RoutineKeel 0.4.5 包含 **底座 0.4.5、Studio 0.4.5、字幕流程 0.5.2、�
 
 程式碼沿用原套件的 MIT 授權，見 [LICENSE](LICENSE)。Logo 保留使用者提供的原始 PNG，素材說明見 [assets/README.md](assets/README.md)。
 
-目錄、分包解壓與舊安裝回復方式見 [目錄遷移說明](docs/layout-migration.md)。
+完整產品目錄、工作流包放置方式與舊工作區回復見[目錄遷移說明](docs/layout-migration.md)。
 
 Workflow Studio 以宿主對話逐層引導為主，入口為 `workflow_studio/AGENTS.md`；不發行 Tk 桌面版。

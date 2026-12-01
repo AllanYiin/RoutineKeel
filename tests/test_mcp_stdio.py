@@ -86,7 +86,7 @@ def test_real_stdio_interview_resumes_and_keeps_host_answers_unconfirmed(tmp_pat
         async with client_for(tmp_path) as client:
             state = (await call(client,'studio_create_project',name='週報',task='整理週報'))['result']
             guidance = (await call(client, "studio_next_questions", project_id=state["project_id"]))["result"]
-            assert guidance["questions"] == [] and guidance["next_actions"][0] == "prepare_blueprint"
+            assert guidance["questions"] == [] and guidance["next_actions"][0] == "prepare_workflow_draft"
             question = (await call(client,'studio_next_question',project_id=state['project_id'],domain='goal'))['result']
             assert question['text'] and question['free_text']
             params = {'project_id': state['project_id'],'expected_revision': state['revision'],
@@ -140,52 +140,50 @@ def test_real_stdio_interview_resumes_and_keeps_host_answers_unconfirmed(tmp_pat
 
 def test_stdio_requires_two_review_turns_and_returns_both_diagrams(tmp_path, workflow_design_review):
     from test_graph_builder import data_graph
+    from test_workflow_design import _approval, _shown
+
+    async def change(client, state, operation, **payload):
+        return await call(client, "workflow_design", operation=operation, work_id=state["work_id"], payload={
+            "expected_revision": state["revision"], "request_id": operation, **payload,
+        })
 
     async def exercise():
         graph = data_graph()
         graph["quality_contract"]["success_criteria"] = ["交付原文及大寫"]
         async with client_for(tmp_path) as client:
-            created = await call(
-                client, "studio_create_project", name="文字流程", task=graph["workflow"]["goal"],
-            )
-            project = created["result"]
-            drafted = await call(
-                client, "studio_preview_blueprint", project_id=project["project_id"],
-                expected_revision=project["revision"], request_id="draft", graph=graph,
-                design={"rules": "保留原文"},
-            )
-            draft = drafted["result"]
-            assert "底座" not in draft["draft_design"]["diagram"]
-            params = {
-                "project_id": project["project_id"], "expected_revision": draft["revision"],
-                "request_id": "finalize", "draft_id": draft["proposal_id"],
-                "review": workflow_design_review(draft),
-                "shown_sections": {key: item["sha256"] for key, item in draft["review_sections"].items()},
-            }
-            blocked = await call(client, "studio_finalize_workflow_design", **params)
-            assert blocked["error"]["code"] == "BLUEPRINT_BLOCKED"
-            assert "初稿" in blocked["error"]["message"]
+            created = (await call(client, "workflow_design", operation="start", payload={
+                "name": "文字流程", "task": graph["workflow"]["goal"], "request_id": "stdio-draft",
+            }))["result"]
+            draft = (await change(client, created, "prepare", graph=graph, design={"rules": "保留原文"}))["result"]
+            proposal = draft["proposal"]
+            assert "底座" not in proposal["mermaid_markdown"]
+            blocked = await change(client, draft, "review", review=workflow_design_review(proposal))
+            assert blocked["ok"] is False
         async with client_for(tmp_path) as client:
-            finalized = await call(
-                client, "studio_finalize_workflow_design", **params, draft_reply="初稿可進入定稿",
-            )
-            final = finalized["result"]
-            diagram = final["design_review"]["final_diagram"]
+            confirmed = (await change(
+                client, draft, "confirm_draft", proposal_id=proposal["proposal_id"],
+                shown_diagram_sha256=proposal["draft_diagram_sha256"],
+                shown_sections=_shown(proposal), user_text="確認這一版流程",
+            ))["result"]
+            reviewed = (await change(client, confirmed, "review", review=workflow_design_review(proposal)))["result"]
+            final = reviewed["proposal"]
+            guidance = (await call(client, "studio_next_questions", project_id=reviewed["project_id"]))["result"]
+            assert guidance["design_progress"]["stage"] == "workflow_review_required"
+            assert guidance["next_actions"][0] == "submit_for_finalization"
+            diagram = final["mermaid_markdown"]
             assert "底座 · 檢核輸入" in diagram
             assert "底座 · 檢核輸出" in diagram
             assert "底座 · 整理交付結果" in diagram
             assert "base.delivery.prepare" in final["review_sections"]["process"]["display_text"]
             assert "工作流 · copy" in diagram
-            approval = {
-                "project_id": project["project_id"], "expected_revision": final["revision"],
-                "request_id": "export", "proposal_id": final["proposal_id"],
-                "review_hash": final["review_hash"], "decision": "approve",
-                "shown_sections": {key: item["sha256"] for key, item in final["review_sections"].items()},
-            }
-            wrong = await call(client, "studio_export_blueprint", **approval, user_text="初稿可進入定稿")
-            assert wrong["error"]["code"] == "BLUEPRINT_BLOCKED"
-            exported = await call(client, "studio_export_blueprint", **approval, user_text="確認定稿並匯出")
-            assert exported["result"]["status"] == "exported"
+            approval = _approval(reviewed)
+            wrong = await change(client, reviewed, "submit_for_finalization", **{
+                **approval, "user_text": "初稿可進入定稿",
+            })
+            assert wrong["ok"] is False
+            accepted = (await change(client, reviewed, "submit_for_finalization", **approval))["result"]
+            assert accepted["work_id"] == draft["work_id"]
+            assert accepted["status"] == "finalizing"
 
     asyncio.run(exercise())
 
@@ -196,33 +194,70 @@ async def call(client, tool_name, **arguments):
     return json.loads(response.content[0].text)
 
 
-def test_blueprint_completion_cli_to_mcp_reconnect(tmp_path):
+def test_product_upgrade_blocks_direct_cli_and_connected_mcp(tmp_path):
+    (tmp_path / "workflows").mkdir()
+    atomic_json(tmp_path / "routinekeel-product.json", {})
+    pending = tmp_path / "flow_base/share_states/product/pending-upgrade.json"
+
+    async def exercise():
+        async with client_for(tmp_path) as client:
+            assert (await call(client, "list_workflows"))["result"] == []
+            atomic_json(pending, {"upgrade_id": "upgrade_fixture"})
+            assert cli(tmp_path, "catalog", ok=False)["error"]["code"] == "PRODUCT_UPGRADE_PENDING"
+            response = await call(client, "workflow_design", operation="status", work_id="design_fixture")
+            assert response["error"]["code"] == "PRODUCT_UPGRADE_PENDING"
+            assert not (pending.parent.parent / "state.sqlite3").exists()
+            pending.unlink()
+            assert (await call(client, "list_workflows"))["result"] == []
+
+    asyncio.run(exercise())
+
+
+def test_stdio_discloses_bundled_skill_before_starting_work(tmp_path):
+    async def exercise():
+        async with client_for(tmp_path) as client:
+            assert 'begin with host_contract' in client.instructions
+            assert '工具綁定補強操作表' not in client.instructions
+            response = await call(client, 'workflow_design', operation='host_contract')
+            index = response['result']['host_skill']
+            assert index['first_section'] == 'design'
+            assert '工具綁定補強操作表' not in index['entry']
+            for first in ('design', 'delivery'):
+                section = await call(client, 'workflow_design', operation='skill_section', payload={'section': first})
+                assert section['result']['section'] == first
+                assert bool('工具綁定補強操作表' in section['result']['content']) == (first == 'delivery')
+    asyncio.run(exercise())
+
+
+def test_imported_workflow_cli_to_mcp_reconnect(tmp_path):
     from test_blueprint_completion import gap_archive
 
     archive = gap_archive(tmp_path / "design.zip")
     request = tmp_path / "completion.json"
-    atomic_json(request, {"request_id": "cli-completion"})
-    initial = cli(tmp_path, "blueprint-completion", "start", "--archive", archive, "--payload", request)["result"]
+    payload = {"request_id": "cli-completion", "archive": str(archive)}
+    atomic_json(request, payload)
+    initial = cli(tmp_path, "workflow-design", "import_workflow", "--payload", request)["result"]
     work_id = initial["work_id"]
-    atomic_json(request, {"intent": "build"})
-    found = cli(tmp_path, "blueprint-completion", "find", "--draft-id", initial["draft_id"], "--payload", request)["result"]
+    atomic_json(request, {"workflow_id": initial["workflow_id"]})
+    found = cli(tmp_path, "workflow-design", "find", "--payload", request)["result"]
     assert [item["work_id"] for item in found["works"]] == [work_id]
+    retired = cli(tmp_path, "blueprint-completion", "status", "--work-id", work_id, ok=False)
+    assert retired["error"]["next_action"] == "workflow-design host_contract"
 
     async def exercise():
         async with client_for(tmp_path) as client:
-            lookup = await call(client, "blueprint_completion", operation="find",
-                                payload={"draft_id": initial["draft_id"], "intent": "build"})
+            lookup = await call(client, "workflow_design", operation="find",
+                                payload={"workflow_id": initial["workflow_id"]})
             assert lookup["result"] == found
-            state = (await call(client, "blueprint_completion", operation="status", work_id=work_id))["result"]
+            state = (await call(client, "workflow_design", operation="status", work_id=work_id))["result"]
             assert state == initial
-            args = {"expected_revision": state["revision"], "request_id": "mcp-recheck"}
-            refreshed = (await call(client, "blueprint_completion", operation="recheck", work_id=work_id,
-                                    payload=args))["result"]
-            assert refreshed["gaps"] == initial["gaps"]
+            preview = (await call(client, "workflow_design", operation="preview_import_bindings", work_id=work_id))["result"]
+            assert preview["work_id"] == work_id and preview["scope_hash"]
         async with client_for(tmp_path) as client:
-            replay = (await call(client, "blueprint_completion", operation="recheck", work_id=work_id,
-                                 payload=args))["result"]
-            assert replay == refreshed
+            replay = (await call(client, "workflow_design", operation="import_workflow", payload=payload))["result"]
+            assert replay == initial
+            reopened = (await call(client, "workflow_design", operation="preview_import_bindings", work_id=work_id))["result"]
+            assert reopened == preview
 
     asyncio.run(exercise())
 
@@ -240,14 +275,14 @@ def test_stdio_negotiation_queue_tool_set_and_path_boundary(workspace):
                              'submit_workflow', 'get_workflow_status',
                              'get_workflow_result', 'cancel_workflow', 'preview_workflow_update',
                              'update_workflow', 'rollback_workflow_update', 'recover_workflow_update',
-                             'install_workflow', 'blueprint_task', 'blueprint_completion', 'workflow_design',
+                             'install_workflow', 'workflow_task', 'workflow_design',
                              'efficiency_inspect', 'efficiency_pending_dispatches',
                              'studio_create_project', 'studio_list_projects', 'studio_get_project',
                              'studio_load_skills', 'studio_attach_skill', 'studio_search_document',
                              'studio_update_project', 'studio_archive_project', 'studio_restore_project',
                              'studio_next_question', 'studio_submit_answer', 'studio_pause_interview',
                              'studio_resume_interview', 'studio_preview_source', 'studio_start_interview',
-                             'studio_record_reply', 'studio_preview_blueprint', 'studio_export_blueprint',
+                             'studio_record_reply',
                              'studio_finalize_workflow_design', 'studio_research_parameter_source',
                              'studio_next_questions', 'studio_record_replies',
                              'studio_extract_pattern', 'studio_get_pattern_extraction',
@@ -259,7 +294,7 @@ def test_stdio_negotiation_queue_tool_set_and_path_boundary(workspace):
                              'studio_compose_pattern',
                              'studio_propose_pattern_improvement', 'studio_get_pattern_improvement',
                              'studio_compare_pattern_improvement',
-                             'resolve_blueprint_capabilities','workflow_quality','workflow_evolution','agent_workflow'}
+                             'workflow_quality','workflow_evolution','agent_workflow'}
             forbidden = await call(client, 'submit_workflow', workflow_id='ai_flow02',
                                    source=str(outside))
             assert forbidden['error']['code'] == 'PERMISSION_DENIED'
@@ -394,7 +429,8 @@ def test_submit_before_worker_exists_stays_queued_across_client_restart(workspac
 
     execution_id = asyncio.run(submit())
     assert WorkflowService(workspace).get_workflow_status(execution_id)['status'] == 'queued'
-    completed = cli(workspace, 'queue-worker', '--once', '--poll-interval', '0.1')['result']
+    # The worker waits for the cold workflow environment and the terminal Run.
+    completed = cli(workspace, 'queue-worker', '--once', '--poll-interval', '0.1', timeout=120)['result']
     assert completed['processed'] == 1
 
     async def reconnect():

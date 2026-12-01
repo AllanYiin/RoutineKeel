@@ -72,6 +72,8 @@ def test_archive_inventory_excludes_even_tracked_private_state(
         "assets/routinekeel-logo.png": "original logo fixture",
         "flow_base/pyproject.toml": '[project]\nversion="0.2.12"\n',
         "flow_base/src/flow_base/__init__.py": "# runtime source",
+        "skills/routinekeel-internal/SKILL.md": "# internal skill fixture",
+        "skills/routinekeel-internal/skill_lifecycle.yaml": "status: validated",
         "flow_base/components/workflow_contracts/pyproject.toml": '[project]\nversion="1.0.0"\n',
         "flow_base/components/workflow_contracts/src/routinekeel_contracts/__init__.py": "# shared validator",
         "workflow_studio/pyproject.toml": '[project]\nversion="0.1.0"\n',
@@ -118,6 +120,12 @@ def test_archive_inventory_excludes_even_tracked_private_state(
                 module, name = "routinekeel_contracts", "routinekeel_contracts-1.0.0"
             with zipfile.ZipFile(wheels / (name + "-py3-none-any.whl"), "w") as wheel:
                 wheel.write(kwargs["cwd"] / "src" / module / "__init__.py", module + "/__init__.py")
+                if kwargs["cwd"] == base:
+                    for asset in ("SKILL.md", "skill_lifecycle.yaml"):
+                        wheel.write(
+                            root / "skills/routinekeel-internal" / asset,
+                            "flow_base/_skills/routinekeel-internal/" + asset,
+                        )
         else:
             Path(command[-1]).write_text("fixture lock", encoding="utf-8")
 
@@ -149,8 +157,16 @@ def test_archive_inventory_excludes_even_tracked_private_state(
             assert b"PRIVATE_SENTINEL" not in archive.read(name)
             assert b"E:/private-machine" not in archive.read(name)
         assert b"https://example.invalid/guide" in archive.read("workflow_studio/docs/example.md")
+        assert (
+            archive.read("workflow_studio/skills/routinekeel-internal/SKILL.md")
+            == b"# internal skill fixture"
+        )
         with zipfile.ZipFile(io.BytesIO(archive.read("workflow_studio/source.zip"))) as source:
             assert "workflow_studio/src/workflow_studio/__init__.py" in source.namelist()
+            assert (
+                source.read("skills/routinekeel-internal/skill_lifecycle.yaml")
+                == b"status: validated"
+            )
             for name in source.namelist():
                 assert b"PRIVATE_SENTINEL" not in source.read(name), name
                 assert b"E:/private-machine" not in source.read(name)
