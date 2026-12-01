@@ -397,7 +397,8 @@ def _run_workflow(runtime, task, workflow, source, output, *, run_id, offline=Fa
     work = runtime.home / 'jobs' / task.flow_id / job
     logs = runtime.logs / task.flow_id / run_id
     with runtime.lock('output:' + str(output), timeout=1):
-        recover_transactions(output, RunStore(runtime))
+        store = RunStore(runtime)
+        recover_transactions(output, store)
         transactions = delivery_root(output) / 'transactions'
         if transactions.is_dir() and any(transactions.iterdir()):
             raise FlowError('DELIVERY_RECOVERY_REQUIRED', '交付交易尚未完成恢復，請先處理診斷紀錄')
@@ -410,7 +411,7 @@ def _run_workflow(runtime, task, workflow, source, output, *, run_id, offline=Fa
         logs.mkdir(parents=True, exist_ok=True)
         if hasattr(adapter, 'check_output'):
             adapter.check_output(runtime, workflow, artifact_directory(output, layout))
-        stage = prepare_staging(output, run_id)
+        stage = prepare_staging(output, run_id, store=store)
         report_path = stage / 'report.json'
         history = []
         atomic_json(report_path, {'job_id': job, 'status': 'preparing', 'runtime': __version__, 'output_layout': layout})
@@ -431,7 +432,6 @@ def _run_workflow(runtime, task, workflow, source, output, *, run_id, offline=Fa
             atomic_json(work / 'snapshot.json', snapshot)
             ctx = Context(runtime, workflow, source, work, job, prepared, offline, logs, task.flow_id, run_id)
             runtime.update_run(run_id, 'running', job_id=job)
-            store = RunStore(runtime)
             store.transition(run_id, 'preparing', 'running')
             recorder.record('run.started')
             artifacts = {}

@@ -36,9 +36,27 @@ def test_interruption_has_no_partial_workflow_and_retry_is_idempotent(
         with pytest.raises(OSError):
             apply(service, draft, built)
     assert bool(service.workspace.discover(read_only=True)) == (point == "after_switch")
-    assert apply(service, draft, built)["status"] == (
+    build_path = Path(built["archive"]).parent
+    intent_path = build_path / 'installation-intent.json'
+    original_intent = intent_path.read_bytes()
+    intent = json.loads(original_intent)
+    assert intent['status'] == 'intent' and intent['target_preexisted'] is False
+    resumed = apply(service, draft, built)
+    assert resumed["status"] == (
         "already_installed" if point == "after_switch" else "installed"
     )
+    receipt_path = build_path / 'installation.json'
+    original_receipt = receipt_path.read_bytes()
+    receipt = json.loads(original_receipt)
+    assert receipt['status'] == 'installed'
+    assert receipt['handoff_receipt']['status'] == 'committed'
+    assert receipt['handoff_receipt']['parent_receipt_ids'] == [intent['receipt_id']]
+    assert receipt['handoff_receipt']['input_sha256'] == intent['input_sha256']
+    assert apply(service, draft, built)['handoff_receipt'] == receipt['handoff_receipt']
+    assert intent_path.read_bytes() == original_intent and receipt_path.read_bytes() == original_receipt
+    with pytest.raises(FlowError) as changed:
+        service.install_workflow(draft_id=draft, build_id=built['build_id'], install_hash='0' * 64)
+    assert changed.value.code == 'IDEMPOTENCY_CONFLICT'
 
 
 def test_approved_profile_reuse_requires_original_inputs_and_version(tmp_path):

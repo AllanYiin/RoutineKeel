@@ -395,6 +395,17 @@ def test_superseded_preparation_cannot_change_newer_attempt(tmp_path, monkeypatc
     studio, p, _, _, _, policy, approval, root, pending, _ = failed_publish(tmp_path, monkeypatch)
     releases = Releases(studio)
     write = module.atomic_bytes
+    recovery = ReleaseRecovery(studio)
+    observed = recovery.inspect(p.project_id, pending["release_id"])
+    assert observed["outcome"] == "not_applied"
+    retired = recovery.reconcile(
+        p.project_id,
+        pending["release_id"],
+        observed["observation_hash"],
+        actor="operator",
+        reason="end superseded preparation",
+    )
+    assert retired["status"] == "abandoned"
 
     def fail(path, data):
         if path.name == "flow.json" and path.parent.name == "copy-example":
@@ -411,15 +422,15 @@ def test_superseded_preparation_cannot_change_newer_attempt(tmp_path, monkeypatc
             newer = json.loads((root / ".studio_releases/copy-example/journal.json").read_text())
     assert newer["release_id"] != pending["release_id"]
     before = {str(f.relative_to(root)): f.read_bytes() for f in root.rglob("*") if f.is_file()}
-    recovery = ReleaseRecovery(studio)
-    observed = recovery.inspect(p.project_id, pending["release_id"])
-    assert observed["outcome"] == "not_applied"
-    recovery.reconcile(
-        p.project_id,
-        pending["release_id"],
-        observed["observation_hash"],
-        actor="operator",
-        reason="end superseded preparation",
+    assert (
+        recovery.reconcile(
+            p.project_id,
+            pending["release_id"],
+            observed["observation_hash"],
+            actor="operator",
+            reason="end superseded preparation",
+        )
+        == retired
     )
     assert recovery.row(p.project_id, newer["release_id"])["status"] == (
         "published" if newer_applied else "prepared"
@@ -427,6 +438,26 @@ def test_superseded_preparation_cannot_change_newer_attempt(tmp_path, monkeypatc
     for name, data in before.items():
         assert (root / name).read_bytes() == data
     studio.close()
+
+
+def test_unfinished_publication_reuses_original_release_and_receipt(tmp_path, monkeypatch):
+    studio, p, _, _, _, policy, approval, root, pending, _ = failed_publish(tmp_path, monkeypatch)
+    try:
+        releases = Releases(studio)
+        result = releases.publish(p.project_id, approval["approval_id"], root, policy)
+        assert result["release_id"] == pending["release_id"]
+        assert releases.publish(p.project_id, approval["approval_id"], root, policy) == result
+        rows = {
+            row["status"]: row
+            for row in studio.repository.connection.execute(
+                "SELECT * FROM studio_release_handoff_receipts WHERE release_id=?",
+                (pending["release_id"],),
+            )
+        }
+        assert set(rows) == {"intent", "committed"}
+        assert rows["committed"]["parent_receipt_id"] == rows["intent"]["receipt_id"]
+    finally:
+        studio.close()
 
 
 def test_missing_target_is_not_assumed_unapplied(tmp_path, monkeypatch):

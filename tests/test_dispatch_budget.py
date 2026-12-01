@@ -131,7 +131,7 @@ def test_v009_backup_can_be_restored_in_an_independent_database(tmp_path, monkey
         assert copy.execute("PRAGMA user_version").fetchone()[0] == 8
         assert copy.execute("SELECT task_id FROM flows").fetchone()[0] == "fixture"
     with closing(runtime.connect()) as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 9
+        assert db.execute("PRAGMA user_version").fetchone()[0] == migrations.MIGRATIONS[-1].VERSION
         assert db.execute("SELECT COUNT(*) FROM dispatch_reconciliation").fetchone()[0] == 0
 
 

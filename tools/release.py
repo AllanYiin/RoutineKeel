@@ -27,6 +27,7 @@ PRODUCT = ROOT
 BASE = PRODUCT / 'flow_base'
 STUDIO = PRODUCT / 'workflow_studio'
 RELEASE_CHANNELS = {'candidate': '開發候選', 'release': '正式發行資產'}
+PROVENANCE_FILES = {'provenance.json', 'provenance-trusted-root.jsonl'}
 
 
 def sha(path):
@@ -365,7 +366,7 @@ def check_wheel_metadata(data, filename, name, version):
             raise ValueError(f'Wheel name or version does not match pyproject.toml: {filename}')
 
 
-def verify_release_manifest(directory, *, expected_channel=None):
+def verify_release_manifest(directory, *, expected_channel=None, allow_provenance=False):
     """Validate public assets against their source projects and their actual archive bytes."""
     version = project_info(BASE)[1]
     if project_info(STUDIO)[1] != version:
@@ -383,8 +384,15 @@ def verify_release_manifest(directory, *, expected_channel=None):
     by_name = {row['file']: row for row in rows}
     sums = [tuple(line.split(maxsplit=1)) for line in (directory / 'SHA256SUMS').read_text(encoding='utf-8').splitlines()]
     expected = {(row['sha256'], filename) for filename, row in by_name.items()}
+    contents = {path.name for path in directory.iterdir()}
+    if allow_provenance:
+        for filename in PROVENANCE_FILES & contents:
+            path = directory / filename
+            if not path.is_file() or path.is_symlink():
+                raise ValueError(f'Invalid provenance file: {filename}')
+        contents -= PROVENANCE_FILES
     if (len(rows) != len(by_name) or set(by_name) != set(sources) or len(sums) != len(sources)
-            or set(sums) != expected or {p.name for p in directory.iterdir()} != {*sources, 'versions.json', 'SHA256SUMS'}):
+            or set(sums) != expected or contents != {*sources, 'versions.json', 'SHA256SUMS'}):
         raise ValueError('Public assets, versions.json and SHA256SUMS must list the same unique files')
     for filename, (folder, expected_version) in sources.items():
         row = by_name[filename]

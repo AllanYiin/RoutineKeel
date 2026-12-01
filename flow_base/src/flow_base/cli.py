@@ -151,6 +151,14 @@ def parser():
     c = commands.add_parser('rollback-workflow-update', help='透過更新備份回復流程套件')
     c.add_argument('update_id')
     commands.add_parser('recover-workflow-update', help='復原中斷的流程包更新；保留使用者資料')
+    c = commands.add_parser('workflow-timeline', help='唯讀查詢工作、執行或 Run 的時間軸')
+    selection = c.add_mutually_exclusive_group(required=True)
+    selection.add_argument('--work-id')
+    selection.add_argument('--execution-id')
+    selection.add_argument('--run-id')
+    c.add_argument('--version-reference', help='與 --work-id 搭配，縮小到 workflow_id@version')
+    c.add_argument('--cursor')
+    c.add_argument('--limit', type=int, default=50)
     for name, help_text in (
         ('doctor', '唯讀檢查本機環境與狀態'),
         ('diagnose', '依 run_id 查執行、診斷與最後事件'),
@@ -342,16 +350,27 @@ def emit_error(runtime, exc, code=None, *, human=False):
 def diagnostic_command(workspace, args):
     from .observability.commands import (
         diagnose,
-        doctor,
         explain_error_id,
         export_preview,
         human_text,
         logs,
     )
     runtime = workspace.runtime
+
+    def doctor_error(exc, code):
+        from .observability.errors import explain_exception
+
+        explanation = explain_exception(exc)
+        if args.format == 'json':
+            emit({'ok': False, 'error': {'code': code, 'message': explanation['user_message'],
+                                        'diagnostic': {'error_id': 'unavailable'}}})
+        else:
+            print(explanation['user_message'], file=sys.stderr)
+            print('錯誤編號：unavailable', file=sys.stderr)
+
     try:
         if args.command == 'doctor':
-            result = doctor(workspace)
+            result = WorkflowService(workspace).doctor()
         elif args.command == 'diagnose':
             result = diagnose(runtime, args.run_id)
         elif args.command == 'logs':
@@ -368,6 +387,9 @@ def diagnostic_command(workspace, args):
         return 1 if (args.command == 'doctor' and result.get('status') == 'needs_attention') or (
             args.command == 'diagnose' and result.get('execution_status') in {'failed','interrupted','cancelled'}) else 0
     except FlowError as exc:
+        if args.command == 'doctor':
+            doctor_error(exc, exc.code)
+            return 2
         if args.format == 'json':
             emit_error(runtime, exc)
         else:
@@ -386,6 +408,9 @@ def diagnostic_command(workspace, args):
             print('錯誤編號：' + error_id, file=sys.stderr)
         return 2
     except Exception as exc:  # noqa: BLE001 -- the command boundary emits a diagnostic and a failure exit code
+        if args.command == 'doctor':
+            doctor_error(exc, 'UNEXPECTED_ERROR')
+            return 3
         if args.format == 'json':
             emit_error(runtime, exc, 'UNEXPECTED_ERROR')
         else:
@@ -432,7 +457,7 @@ def main(argv=None):
     workspace = Workspace(args.workspace)
     runtime = workspace.runtime
     command = args.command or ('chat' if sys.stdin.isatty() else 'list')
-    if command != 'mcp-stdio' and (error := product_upgrade_error(workspace.root)):
+    if command not in {'doctor', 'workflow-timeline', 'mcp-stdio'} and (error := product_upgrade_error(workspace.root)):
         emit({'ok': False, 'error': error})
         return 2
     service = WorkflowService(workspace, authorized_external_paths=[
@@ -469,6 +494,17 @@ def main(argv=None):
         if command == 'tokens':
             from .codex_tokens import query
             result = query(args)
+        elif command == 'workflow-timeline':
+            try:
+                result = service.workflow_timeline(work_id=args.work_id, execution_id=args.execution_id,
+                                                   run_id=args.run_id, version_reference=args.version_reference,
+                                                   cursor=args.cursor, limit=args.limit)
+            except FlowError as exc:
+                emit({'ok': False, 'error': {'code': exc.code, 'message': str(exc)}})
+                return 2
+            except Exception:  # noqa: BLE001 -- read-only query errors must not write diagnostics
+                emit({'ok': False, 'error': {'code': 'UNEXPECTED_ERROR', 'message': '無法完成唯讀時間軸查詢。'}})
+                return 3
         elif command == 'efficiency':
             try:
                 if args.operation == 'pending-dispatches':

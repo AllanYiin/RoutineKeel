@@ -14,6 +14,8 @@ from ..contracts import StudioError
 
 PROJECT = re.compile(r"project_[0-9a-f]{32}")
 PROJECT_TABLES = (
+    "studio_handoff_receipts",
+    "studio_release_handoff_receipts",
     "studio_release_reconciliations",
     "studio_releases",
     "studio_approvals",

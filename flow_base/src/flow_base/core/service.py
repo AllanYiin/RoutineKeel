@@ -51,6 +51,18 @@ class WorkflowService:
         return {'contract_version': self.contract_version, 'project_path': str(self.workspace.root),
                 'exists': self.workspace.root.is_dir(), 'workflow_count': len(tasks)}
 
+    def doctor(self):
+        from ..observability.commands import doctor
+
+        return doctor(self.workspace)
+
+    def workflow_timeline(self, *, work_id=None, execution_id=None, run_id=None, version_reference=None,
+                          cursor=None, limit=50):
+        from ..observability.timeline import workflow_timeline
+
+        return workflow_timeline(self.workspace, work_id=work_id, execution_id=execution_id,
+                                 run_id=run_id, version_reference=version_reference, cursor=cursor, limit=limit)
+
     def list_workflows(self):
         from .agent import describe
         tasks=self.workspace.discover()
@@ -62,7 +74,7 @@ class WorkflowService:
         return conversation(self,**identifiers)
 
     def install_workflow(self, *, archive=None, draft_id=None, resolution=None, cases=None,
-                         build_id=None, install_hash=None, member=None, offset=0):
+                         build_id=None, install_hash=None, member=None, offset=0, _approval=None):
         from ..blueprints import installer
         from ..blueprints.source import require
         if archive is not None:
@@ -77,7 +89,7 @@ class WorkflowService:
             return installer.verify(self.workspace, draft_id, resolution, cases)
         if build_id is not None or install_hash is not None:
             require(build_id and install_hash and cases is None, '正式安裝需要建置編號與驗證指紋')
-            return installer.install(self.workspace, draft_id, build_id, install_hash)
+            return installer.install(self.workspace, draft_id, build_id, install_hash, approval=_approval)
         require(cases is None, '試做需要 resolution 與 cases')
         folder = installer.draft_dir(self.workspace, draft_id)
         require((folder / 'blueprint.json').is_file(), '找不到草稿')
@@ -423,7 +435,7 @@ class WorkflowService:
             if os.environ.get("ROUTINEKEEL_HOST_CATALOG") or os.environ.get("ROUTINEKEEL_HOST_SOURCES"):
                 from ..graph.capabilities import plan_probe_catalog
                 env.update(plan_probe_catalog(self.workspace,request.task,folder/"public-tool-descriptors.json"))
-            process = subprocess.run([sys.executable, '-m', 'flow_base.core.plan_probe',
+            process = subprocess.run([sys.executable, '-B', '-m', 'flow_base.core.plan_probe',
                                       '--request', str(input_path), '--response', str(output_path)],
                                      cwd=folder, env=env, capture_output=True, timeout=40, check=False)
             if not output_path.is_file():
@@ -495,7 +507,7 @@ class WorkflowService:
             workflow_id=request.task, flow_id=planned.plan['flow_id'], source=source,
             output=output, overrides=request.overrides, offline=request.offline,
             spec_hash=planned.execution_spec_hash, idempotency_key=request.idempotency_key)
-        return SubmitResult(execution_id=row['execution_id'], status=row['status'],
+        return SubmitResult(execution_id=row['execution_id'], receipt_id=row['receipt_id'], status=row['status'],
                             run_id=row['run_id'], submitted_at=row['submitted_at'],
                             execution_spec_hash=row['execution_spec_hash'],
                             poll_after_ms=None if row['status'] in {'succeeded','failed','interrupted','cancelled'} else 1000)
@@ -585,35 +597,36 @@ class WorkflowService:
         workflow = task.configuration(self.workspace.runtime, request.overrides)
         return run_workflow(self.workspace.runtime, task, workflow, source, output, offline=request.offline)
 
-    def _known_run(self, run_id):
+    def _read_run(self, run_id, query):
         if not RUN_ID.fullmatch(run_id):
             raise FlowError('RUN_UNKNOWN', '請提供有效的 Run ID')
-        database = self.workspace.runtime.home / 'state.sqlite3'
-        if not database.is_file():
+        observation = self.workspace.runtime.read_state(lambda db: query(db, run_id))
+        if observation.code == 'DB_NOT_INITIALIZED':
             raise FlowError('RUN_UNKNOWN', '找不到指定 Run', run_id=run_id)
-        import sqlite3
-        try:
-            with closing(sqlite3.connect(database.as_uri() + '?mode=ro&immutable=1', uri=True)) as db:
-                row = db.execute('SELECT flow_id FROM runs WHERE run_id=?', (run_id,)).fetchone()
-                if row:
-                    return row[0]
-            wal = database.with_name(database.name + '-wal')
-            if wal.is_file() and wal.stat().st_size > 0:
-                with closing(sqlite3.connect(database.as_uri() + '?mode=ro', uri=True, timeout=1)) as db:
-                    row = db.execute('SELECT flow_id FROM runs WHERE run_id=?', (run_id,)).fetchone()
-                    if row:
-                        return row[0]
-        except sqlite3.Error as exc:
-            raise FlowError('SCHEMA_MISMATCH', '無法讀取現有 Run 資料') from exc
-        raise FlowError('RUN_UNKNOWN', '找不到指定 Run', run_id=run_id)
+        if observation.code:
+            raise FlowError(observation.code, '無法唯讀確認 Run 資料', source=observation.source())
+        if observation.value is None:
+            raise FlowError('RUN_UNKNOWN', '找不到指定 Run', run_id=run_id)
+        return observation
+
+    def _known_run(self, run_id):
+        return self._read_run(run_id, lambda db, identity: db.execute(
+            'SELECT flow_id FROM runs WHERE run_id=?', (identity,)).fetchone()).value[0]
 
     def get_run_status(self, run_id):
-        from .lifecycle import RunStore
-        self._known_run(run_id)
-        self.workspace.runtime.initialize()
-        execution = RunStore(self.workspace.runtime).get(run_id)
-        with closing(self.workspace.runtime.connect()) as db:
-            legacy = db.execute('SELECT * FROM runs WHERE run_id=?', (run_id,)).fetchone()
+        def read_status(db, identity):
+            legacy = db.execute('SELECT status FROM runs WHERE run_id=?', (identity,)).fetchone()
+            if legacy is None:
+                return None
+            has_executions = db.execute("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='run_executions'").fetchone()
+            execution = None
+            if has_executions:
+                execution = db.execute('SELECT execution_status,execution_spec_hash,result_status,delivery_status,'
+                                       'state_version,error_id FROM run_executions WHERE run_id=?', (identity,)).fetchone()
+            return legacy['status'], execution
+
+        observation = self._read_run(run_id, read_status)
+        legacy_status, execution = observation.value
         return {'contract_version': self.contract_version, 'run_id': run_id,
                 'execution_status': execution['execution_status'] if execution else 'legacy_unknown',
                 'execution_spec_hash': execution['execution_spec_hash'] if execution else None,
@@ -621,13 +634,18 @@ class WorkflowService:
                 'delivery_status': execution['delivery_status'] if execution else None,
                 'state_version': execution['state_version'] if execution else None,
                 'error_id': execution['error_id'] if execution else None,
-                'legacy_status': legacy['status'] if legacy else None}
+                'legacy_status': legacy_status, 'run_id_source': observation.source()}
 
     def list_run_events(self, run_id, cursor=None, limit=100):
         if not 1 <= limit <= 1000:
             raise FlowError('INVALID_CONFIGURATION', '事件頁數必須介於 1 與 1000')
-        self._known_run(run_id)
-        return self.workspace.runtime.events(run_id, cursor=cursor, limit=limit)
+        from ..observability.events import EventRecorder
+
+        observation = self._read_run(run_id, lambda db, identity: db.execute(
+            'SELECT flow_id FROM runs WHERE run_id=?', (identity,)).fetchone())
+        runtime = self.workspace.runtime
+        recorder = EventRecorder(None, run_id, runtime.logs / observation.value['flow_id'] / run_id)
+        return {**recorder.read(cursor=cursor, limit=limit), 'run_id_source': observation.source()}
 
     def inspect_efficiency(self, run_id=None, *, work_id=None, attempt_id=None, node_path=None, model_routing=None):
         from ..efficiency.waivers import annotate

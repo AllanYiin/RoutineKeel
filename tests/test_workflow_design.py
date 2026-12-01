@@ -4,7 +4,9 @@ import asyncio
 import copy
 import hashlib
 import json
+import sqlite3
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from time import monotonic, sleep
 
 import pytest
@@ -367,6 +369,21 @@ def test_design_submission_delivers_runnable_version(tmp_path, workflow_design_r
     run = service.run_workflow_sync({"task": finished["finalized"]["reference"], "source": source})
     assert run["blueprint"]["outputs"] == {"original": "reply", "upper": "REPLY"}
     assert service.get_run_status(run["run_id"])["execution_status"] == "succeeded"
+    work_timeline = service.workflow_timeline(work_id=work_id, limit=200)
+    assert run["run_id"] in work_timeline["scope"]["run_ids"]
+    assert {"studio.handoff", "runtime.handoff", "runtime.events", "runtime.artifacts"}.issubset(
+        {event["source"] for event in work_timeline["events"]}
+    )
+    assert any(event["kind"] == "blueprint.build" and event["parent_refs"] for event in work_timeline["events"])
+    by_run = service.workflow_timeline(run_id=run["run_id"], limit=200)
+    assert work_id in by_run["scope"]["work_ids"]
+    assert by_run["summary"]["runs"][0]["execution_status"] == "succeeded"
+    assert by_run["summary"]["runs"][0]["delivery_status"] == "published"
+    selected = service.workflow_timeline(work_id=work_id, version_reference="graph_copy@1.0.0", limit=200)
+    assert selected["scope"]["version_references"] == ["graph_copy@1.0.0"]
+    assert run["run_id"] in selected["scope"]["run_ids"]
+    absent = service.workflow_timeline(work_id=work_id, version_reference="graph_copy@9.0.0", limit=200)
+    assert absent["status"] == "unknown" and not absent["events"]
     assert service.workflow_design("submit_for_finalization", work_id, _approval(state)) == finished
 
     if intent == "build":
@@ -841,6 +858,7 @@ def test_confirmation_resumes_when_client_exits_before_worker_start(tmp_path, wo
 
 def test_confirmed_studio_archive_replays_after_the_internal_handoff_stops(tmp_path, workflow_design_review, monkeypatch):
     from flow_base.blueprints import installer
+    from flow_base.runtime import digest
 
     service = WorkflowService(tmp_path)
     state = _draft(service, workflow_design_review, "build")
@@ -855,12 +873,30 @@ def test_confirmed_studio_archive_replays_after_the_internal_handoff_stops(tmp_p
         with pytest.raises(RuntimeError, match="Studio committed"):
             service.workflow_design("submit_for_finalization", work_id, approval)
 
+    operation_key = digest([work_id, approval["request_id"]])
+    studio_path = tmp_path / "share_states" / "workflow_studio" / "studio.sqlite3"
+    with closing(sqlite3.connect(studio_path)) as db:
+        studio_receipt, intent = db.execute(
+            "SELECT receipt_id,parent_receipt_id FROM studio_handoff_receipts WHERE operation_key=?", (operation_key,),
+        ).fetchone()
+    with closing(service.workspace.runtime.connect()) as db:
+        assert db.execute("SELECT status,receipt_id FROM handoff_receipts WHERE operation_key=?",
+                          (operation_key,)).fetchone()[:] == ("intent", intent)
+
     reopened = WorkflowService(tmp_path)
     assert reopened.workflow_design("status", work_id)["revision"] == state["revision"]
     reopened.workflow_design("submit_for_finalization", work_id, approval)
     finished = _wait(reopened, work_id)
     assert finished["finalized"]["reference"] == "graph_copy@1.0.0"
     assert not (tmp_path / "blueprints").exists()
+    assert reopened.workflow_design("submit_for_finalization", work_id, approval)["finalized"] == finished["finalized"]
+    with closing(service.workspace.runtime.connect()) as db:
+        committed, = db.execute("SELECT parent_receipt_ids_json FROM handoff_receipts WHERE operation_key=? "
+                                "AND status='committed'", (operation_key,)).fetchone()
+        assert json.loads(committed) == [intent, studio_receipt]
+    with closing(sqlite3.connect(studio_path)) as db:
+        assert db.execute("SELECT receipt_id FROM studio_handoff_receipts WHERE operation_key=?",
+                          (operation_key,)).fetchall() == [(studio_receipt,)]
 
 
 def test_two_hosts_cannot_write_the_same_design_revision(tmp_path, workflow_design_review):
@@ -1089,3 +1125,18 @@ def test_finalized_workflow_can_install_later_with_current_scope(tmp_path, workf
     assert installed["finalization"]["installation"]["status"] == "installed"
     assert _change(reopened, finalized, "install", **approval) == installed
     assert len(service.list_workflows()) == 1
+    handoff = installed["finalization"]["installation"]["handoff_receipt"]
+    assert handoff["work_id"] == work_id
+    intent_path, = service.workspace.runtime.home.glob(f"workflow_sources/*/builds/{handoff['build_id']}/installation-intent.json")
+    intent = json.loads(intent_path.read_text(encoding="utf-8"))
+    assert handoff["parent_receipt_ids"] == [intent["receipt_id"]]
+    with closing(service.workspace.runtime.connect()) as db:
+        row = db.execute("SELECT receipt_id,evidence_json FROM handoff_receipts WHERE work_id=? "
+                         "AND stage='design.installation_approval' AND status='committed'", (work_id,)).fetchone()
+    assert intent["parent_receipt_ids"][0] == row["receipt_id"]
+    with closing(service.workspace.runtime.connect()) as db:
+        build = db.execute("SELECT receipt_id,evidence_json FROM handoff_receipts WHERE stage='blueprint.build' "
+                           "AND operation_key=? AND status='committed'", (handoff["build_id"],)).fetchone()
+    assert intent["parent_receipt_ids"][1:] == [build["receipt_id"]]
+    assert json.loads(build["evidence_json"])["package_sha256"] == handoff["package_sha256"]
+    assert json.loads(row["evidence_json"])["scope_hash"] == approval["scope_hash"]

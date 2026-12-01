@@ -14,6 +14,7 @@ from ..project.service import now
 from ..verifier.static import verify_static
 from .approvals import Approvals
 from .layout import workflow_folder
+from .release_receipts import lookup_attempt, record_intent, record_outcome
 from .reviews import ReviewStore
 
 
@@ -129,13 +130,15 @@ class Releases:
                 # Identical bytes do not prove a new approval was committed.
                 applied = False
             if applied:
-                atomic_bytes(pointer, canonical_json(pending).encode())
+                if prior_pointer != pending:
+                    atomic_bytes(pointer, canonical_json(pending).encode())
                 with self.studio.repository.transaction() as db:
                     db.execute(
                         "UPDATE studio_releases SET status=? WHERE release_id=?",
                         (pending.get("state", "published"), pending["release_id"]),
                     )
                     if pending.get("state", "published") == "published":
+                        record_outcome(db, pending, "committed")
                         db.execute(
                             "UPDATE studio_revisions SET status='published' WHERE revision_id=(SELECT revision_id FROM studio_builds WHERE build_id=?) AND status<>'published'",
                             (pending["build_id"],),
@@ -204,6 +207,19 @@ class Releases:
                 if source.version != evidence["source_version"] or source.status != "active":
                     raise StudioError("REVISION_CONFLICT", "來源已修改或移除，請重新分析與核准。")
         root = Path(target_workspace).expanduser().resolve()
+        fingerprint = digest(
+            canonical_json(
+                {
+                    "project_id": project_id,
+                    "approval_id": approval_id,
+                    "build_id": build["build_id"],
+                    "package_hash": build["package_hash"],
+                    "root": str(root),
+                    "previous_release_id": expected_current,
+                    "historical": historical,
+                }
+            ).encode()
+        )
         root.mkdir(parents=True, exist_ok=True)
         records = safe_target(root, ".studio_releases/" + workflow_id)
         records.mkdir(parents=True, exist_ok=True)
@@ -213,6 +229,16 @@ class Releases:
             current = self._current(root, workflow_id)
             if current and current["project_id"] != project_id:
                 raise StudioError("PUBLISH_FAILED", "此工作流識別碼已由另一個專案管理，未覆寫。")
+            prior = lookup_attempt(self.studio.repository.connection, project_id, fingerprint)
+            if (
+                prior
+                and prior["status"] == "published"
+                and (
+                    not current
+                    or json.loads(prior["payload_json"])["release_id"] != current["release_id"]
+                )
+            ):
+                return json.loads(prior["payload_json"])
             if (
                 current
                 and current["build_id"] == build["build_id"]
@@ -267,38 +293,47 @@ class Releases:
 
                     if not only_abandoned_files(self.studio, project_id, root, workflow_id):
                         raise StudioError("PUBLISH_FAILED", "目標目錄已有其他資料，未覆寫。")
-            release_id = "release_" + uuid4().hex
-            snapshot = records / release_id
-            snapshot.mkdir()
+            if prior:
+                result = json.loads(prior["payload_json"])
+                release_id = result["release_id"]
+            else:
+                release_id = "release_" + uuid4().hex
+                result = {
+                    "release_id": release_id,
+                    "project_id": project_id,
+                    "build_id": build["build_id"],
+                    "approval_id": approval_id,
+                    "workflow_id": workflow_id,
+                    "manifest_hash": digest(files["flow.json"]),
+                    "package_hash": build["package_hash"],
+                    "previous_release_id": expected_current,
+                    "builder_receipt": builder_receipt,
+                    "created_at": now(),
+                    "state": "published",
+                }
+                with self.studio.repository.transaction() as db:
+                    db.execute(
+                        "INSERT INTO studio_releases VALUES (?,?,?,?,?,?,?,?)",
+                        (
+                            release_id,
+                            project_id,
+                            build["build_id"],
+                            approval_id,
+                            str(root),
+                            "prepared",
+                            canonical_json(result),
+                            now(),
+                        ),
+                    )
+                    record_intent(db, result, fingerprint)
+            snapshot = safe_target(root, f".studio_releases/{workflow_id}/{release_id}")
+            snapshot.mkdir(exist_ok=True)
             for name, content in files.items():
-                atomic_bytes(snapshot / name, content)
-            result = {
-                "release_id": release_id,
-                "project_id": project_id,
-                "build_id": build["build_id"],
-                "approval_id": approval_id,
-                "workflow_id": workflow_id,
-                "manifest_hash": digest(files["flow.json"]),
-                "package_hash": build["package_hash"],
-                "previous_release_id": expected_current,
-                "builder_receipt": builder_receipt,
-                "created_at": now(),
-                "state": "published",
-            }
-            with self.studio.repository.transaction() as db:
-                db.execute(
-                    "INSERT INTO studio_releases VALUES (?,?,?,?,?,?,?,?)",
-                    (
-                        release_id,
-                        project_id,
-                        build["build_id"],
-                        approval_id,
-                        str(root),
-                        "prepared",
-                        canonical_json(result),
-                        now(),
-                    ),
-                )
+                stored = safe_target(root, f".studio_releases/{workflow_id}/{release_id}/{name}")
+                if not stored.exists():
+                    atomic_bytes(stored, content)
+                elif not stored.is_file() or stored.read_bytes() != content:
+                    raise StudioError("PUBLISH_FAILED", "準備中的發布快照與原建置不符。")
             atomic_bytes(records / "journal.json", canonical_json(result).encode())
             active.mkdir(exist_ok=True)
             wheel_path = safe_target(
@@ -306,7 +341,8 @@ class Releases:
             )
             if wheel_path.exists() and digest(wheel_path.read_bytes()) != manifest["sha256"]:
                 raise StudioError("PUBLISH_FAILED", "同名 wheel 內容不同，未覆寫。")
-            atomic_bytes(wheel_path, files[manifest["package"]])
+            if not wheel_path.exists():
+                atomic_bytes(wheel_path, files[manifest["package"]])
             # Outputs and previous wheels remain intact. Switch executable metadata last.
             with self.studio.repository.transaction():
                 ReviewStore(self.studio.repository).assert_open(

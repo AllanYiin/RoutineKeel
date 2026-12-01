@@ -12,6 +12,7 @@ import subprocess
 import sys
 import zipfile
 from contextlib import ExitStack, closing, contextmanager, nullcontext
+from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from queue import Empty, Queue
 from threading import Thread
@@ -47,6 +48,14 @@ class UpgradeScopeMismatch(ValueError):
 def digest(value):
     canonical = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def upgrade_receipt(plan, stage, status, *, input_sha256=None, parent=None):
+    return {"schema_version": 1, "receipt_id": "receipt_" + uuid4().hex,
+            "issuer": "product", "stage": stage, "status": status, "operation_key": plan["upgrade_id"],
+            "input_sha256": input_sha256 or plan["scope_hash"], "created_at": datetime.now(UTC).isoformat(),
+            "parent_receipt_ids": [parent["receipt_id"]] if parent else [],
+            "upgrade_id": plan["upgrade_id"], "package_sha256": plan["product_sha256"]}
 
 
 def safe_path(root, relative):
@@ -367,7 +376,9 @@ def prepare_data(root, plan, *, import_definitions=None):
         if saved["status"] != "staging":
             return saved
     else:
-        write_json(journal, {"status": "staging", "plan": plan})
+        saved = {"status": "staging", "plan": plan,
+                 "apply_intent": upgrade_receipt(plan, "product_upgrade.apply", "intent")}
+        write_json(journal, saved)
 
     # A resumed, incomplete copy uses a separate shadow. Keep any previous
     # partial copy for diagnostics without touching current user data.
@@ -420,7 +431,7 @@ def prepare_data(root, plan, *, import_definitions=None):
     if source == root and safe_path(source, "blueprints").is_dir():
         retirements["blueprints"] = plan["legacy_root"]
     completed = {
-        "plan": plan, "status": "staged", "shadow": shadow.name,
+        **saved, "status": "staged", "shadow": shadow.name,
         "publications": [{**entry, "after": inspect_path(shadow, name)}
                          for name, entry in sorted(publications.items())],
         "retirements": dict(sorted(retirements.items())), "definitions": definitions,
@@ -646,6 +657,8 @@ def apply_upgrade(root, source, bundle_digest, scope_hash, prepare_product):
     pending_record = read_optional(pending)
     if pending_record and pending_record.get("upgrade_id") != upgrade_id:
         raise ValueError("Another upgrade is pending")
+    if pending_record and pending_record.get("operation") == "rollback":
+        raise ValueError("Resume the approved rollback before applying an upgrade")
     record = read_optional(journal)
     plan = record["plan"] if record else preview(root, source, bundle_digest)
     if (plan["scope_hash"] != scope_hash or plan["product_sha256"] != bundle_digest
@@ -660,8 +673,9 @@ def apply_upgrade(root, source, bundle_digest, scope_hash, prepare_product):
         raise ValueError("A rolled back upgrade requires a new preview")
     folder.mkdir(parents=True, exist_ok=True)
     if record is None:
-        write_json(journal, {"status": "staging", "plan": plan})
-    write_json(pending, {"upgrade_id": upgrade_id})
+        write_json(journal, {"status": "staging", "plan": plan,
+                             "apply_intent": upgrade_receipt(plan, "product_upgrade.apply", "intent")})
+    write_json(pending, {"upgrade_id": upgrade_id, "operation": "apply"})
     environment_path = folder / "environment.json"
     environment = read_optional(environment_path)
     if environment is None:
@@ -677,10 +691,14 @@ def apply_upgrade(root, source, bundle_digest, scope_hash, prepare_product):
                               import_definition(python, shadow, archive, row))
         published = publish_data(root, staged)
         verification = verify_workspace(python, root)
-        write_json(safe_path(root, ACTIVE_PRODUCT), environment["ready"])
+        active = safe_path(root, ACTIVE_PRODUCT)
+        if read_optional(active) != environment["ready"]:
+            write_json(active, environment["ready"])
         applied = {
             **published, "status": "applied", "environment": environment["ready"],
             "verification": verification,
+            "applied_receipt": upgrade_receipt(plan, "product_upgrade.apply", "committed",
+                                               parent=published.get("apply_intent")),
         }
         write_json(journal, applied)
         pending.unlink(missing_ok=True)
@@ -723,15 +741,29 @@ def rollback_upgrade(root, upgrade_id, scope_hash):
             raise UpgradeScopeMismatch("Review current upgrade status and confirm the rollback scope", "upgrade status")
         if current.get("rollback_blockers"):
             raise ValueError("Stop the active workspace runs before rolling back")
-        write_json(pending, {"upgrade_id": upgrade_id})
+        if record.get("rollback_receipt") and record["status"] == "rolled_back":
+            pending.unlink(missing_ok=True)
+            return record
+        write_json(pending, {"upgrade_id": upgrade_id, "operation": "rollback"})
         record = {**record, "approved_rollback_scope": approved}
+        if "rollback_intent" not in record:
+            record["rollback_intent"] = upgrade_receipt(
+                record["plan"], "product_upgrade.rollback", "intent", input_sha256=approved,
+                parent=record.get("applied_receipt") or record.get("apply_intent"),
+            )
         write_json(journal, record)
         result = rollback_data(root, record)
         active = safe_path(root, ACTIVE_PRODUCT)
         if environment.get("before") is not None:
-            write_json(active, environment["before"])
+            if read_optional(active) != environment["before"]:
+                write_json(active, environment["before"])
         elif environment and active.exists():
             move(active, folder / "after-product.json")
+        result = {**result, "rollback_receipt": upgrade_receipt(
+            record["plan"], "product_upgrade.rollback", "committed", input_sha256=approved,
+            parent=record["rollback_intent"],
+        )}
+        write_json(journal, result)
         pending.unlink(missing_ok=True)
         return result
 
