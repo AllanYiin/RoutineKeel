@@ -336,6 +336,78 @@ def test_imported_workflow_cli_to_mcp_reconnect(tmp_path):
     asyncio.run(exercise())
 
 
+def test_n8n_redacted_preview_and_original_draft_survive_cli_mcp_reconnect(tmp_path):
+    fixture = Path(__file__).parent / "fixtures/n8n/single-item-if.json"
+    source = tmp_path / "source.json"
+    shutil.copyfile(fixture, source)
+    payload_file = tmp_path / "request.json"
+    payload = {"format": "n8n", "path": source.name, "request_id": "preview-first"}
+    atomic_json(payload_file, payload)
+    first = cli(tmp_path, "workflow-design", "preview_import_source", "--payload", payload_file)["result"]
+    assert first["status"] == "review_required" and first["executable"] is False
+    assert first["redacted_preview"]["diagram"].startswith("flowchart TD")
+    assert "source.json" not in json.dumps(first)
+    request = {"import_id": first["import_id"], "expected_revision": first["revision"],
+               "report_sha256": first["report_sha256"], "request_id": "apply-first"}
+
+    async def exercise():
+        async with client_for(tmp_path) as client:
+            replay = await call(client, "workflow_design", operation="preview_import_source", payload=payload)
+            assert replay["result"] == first
+            source.write_bytes(b"{}")
+            stale = await call(client, "workflow_design", operation="apply_import_source", payload=request)
+            assert stale["error"]["code"] == "IMPORT_SOURCE_CHANGED"
+            shutil.copyfile(fixture, source)
+            opened = (await call(client, "workflow_design", operation="apply_import_source", payload=request))["result"]
+            assert opened["executable"] is False and opened["design_revision"] == 1
+        source.unlink()
+        async with client_for(tmp_path) as client:
+            work_id = opened["work_id"]
+            reopened = await call(client, "workflow_design", operation="status", work_id=work_id)
+            assert reopened["result"]["source_import"]["import_id"] == first["import_id"]
+            assert reopened["result"]["status"] == "drafting" and not reopened["result"].get("proposal")
+            assert (await call(client, "workflow_design", operation="apply_import_source", payload=request))["result"] == opened
+        atomic_json(payload_file, {"import_id": first["import_id"]})
+        status = cli(tmp_path, "workflow-design", "import_source_status", "--payload", payload_file)["result"]
+        assert opened == status
+
+    asyncio.run(exercise())
+
+
+def test_blocked_n8n_draft_is_inert_and_import_switch_preserves_reports(tmp_path, monkeypatch):
+    source = json.loads((Path(__file__).parent / "fixtures/n8n/single-item-if.json").read_bytes())
+    source["nodes"][1].update(type="n8n-nodes-base.httpRequest", parameters={"url": "https://unused.invalid/secret"})
+    atomic_json(tmp_path / "source.json", source)
+    service = WorkflowService(tmp_path)
+    payload = {"format": "n8n", "path": "source.json", "request_id": "blocked"}
+    preview = service.workflow_design("preview_import_source", payload=payload)
+    assert preview["status"] == "blocked" and "unused.invalid" not in json.dumps(preview)
+
+    def review(preview, request):
+        return {"import_id": preview["import_id"], "expected_revision": 1, "report_sha256": preview["report_sha256"],
+                "request_id": request}
+
+    opened = service.workflow_design("apply_import_source", payload=review(preview, "open"))
+    assert opened["status"] == "blocked" and not opened["executable"]
+    assert service.workspace.discover(read_only=True) == {}
+    replacement = service.workflow_design("preview_import_source", payload={
+        **payload, "request_id": "replacement", "previous_import_id": preview["import_id"],
+    })
+    assert replacement["report_sha256"] == preview["report_sha256"]
+    monkeypatch.setenv("ROUTINEKEEL_N8N_IMPORT_DISABLED", "1")
+    from flow_base.runtime import FlowError
+
+    with pytest.raises(FlowError) as disabled:
+        service.workflow_design("apply_import_source", payload=review(replacement, "disabled"))
+    assert disabled.value.code == "IMPORT_DISABLED"
+    cancel_request = review(replacement, "cancel")
+    cancelled = service.workflow_design("cancel_import_source", payload=cancel_request)
+    assert cancelled["status"] == "cancelled" and cancelled["revision"] == 2
+    assert service.workflow_design("cancel_import_source", payload=cancel_request) == cancelled
+    existing = service.workflow_design("import_source_status", payload={"import_id": preview["import_id"]})
+    assert existing == opened
+
+
 def test_stdio_negotiation_queue_tool_set_and_path_boundary(workspace):
     source = workspace / 'input.txt'
     source.write_text('mcp input', encoding='utf-8')

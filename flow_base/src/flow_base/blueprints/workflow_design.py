@@ -31,6 +31,8 @@ from .workflow_draft_review import (
     saved_projection,
 )
 from .workflow_questions import collect_answers, confirmed_choices, reviewed_questions
+from .workflow_source_import import OPERATIONS as SOURCE_IMPORT_OPERATIONS
+from .workflow_source_import import source_import
 
 WORK_ID = re.compile(r"design_[a-f0-9]{32}")
 RECOVERY_ID = re.compile(r"completion_[a-f0-9]{32}")
@@ -100,6 +102,10 @@ def _host_contract(workspace):
             "export_share": "work_id, work revision, preview scope_hash, approved_skills, and actual user_text",
             "import_share": "archive inside the receiving workspace, intent, and request_id",
             "import_workflow": "older workflow design ZIP inside the workspace, intent, and request_id",
+            "preview_import_source": "Read a redacted n8n JSON from a workspace-relative path with a request_id.",
+            "apply_import_source": "Open an editable design with import_id, expected_revision, report_sha256 and request_id.",
+            "import_source_status": "Read the saved redacted review and linked work by import_id.",
+            "cancel_import_source": "Cancel an unopened review by import_id, expected_revision, report_sha256 and request_id.",
             "preview_import_bindings": "show the receiving workspace's bindings, gaps and questions for the imported work",
             "confirm_import_bindings": "expected_revision, request_id, preview scope_hash, actual user_text and local answers",
             "preview_purge": "workflow_id or design work_id and optional extra_files for the deletion scope",
@@ -821,7 +827,10 @@ def workflow_design(service, operation, work_id=None, payload=None):
         return manage_purge(service, operation, work_id, body)
     if (runtime.home / "workflow_purge_pending.json").is_file():
         require(operation in {"history", "questions", "review_section", "review_diagram", "preview_share", "preview_install",
-                              "preview_import_bindings"}, "請先接續尚未完成的工作流清除。")
+                              "preview_import_bindings", "import_source_status"}, "請先接續尚未完成的工作流清除。")
+    if operation in SOURCE_IMPORT_OPERATIONS:
+        require(work_id is None, "請用來源匯入識別碼查詢。")
+        return source_import(service, store, operation, body)
     if operation in {"preview_rollback", "rollback"}:
         from .workflow_rollback import manage_rollback
 

@@ -1,0 +1,16 @@
+{
+  "name": "Single item branch",
+  "nodes": [
+    {"id": "a53a2034-f010-4aa2-b4b4-e81ee8e4f6f4", "name": "Manual", "type": "n8n-nodes-base.manualTrigger", "typeVersion": 1, "position": [0, 0], "parameters": {}},
+    {"id": "7815ee35-0c58-42bc-a7d4-e5f520df2251", "name": "Assign", "type": "n8n-nodes-base.set", "typeVersion": 3.5, "position": [220, 0], "parameters": {"assignments": {"assignments": [{"name": "choice", "type": "string", "value": "yes"}, {"name": "count", "type": "number", "value": 7}]}, "options": {}}},
+    {"id": "4f7b156b-aa0b-4257-9510-b2282323d653", "name": "If", "type": "n8n-nodes-base.if", "typeVersion": 2.4, "position": [440, 0], "parameters": {"conditions": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict", "version": 4}, "combinator": "and", "conditions": [{"leftValue": "={{ $json.choice }}", "rightValue": "yes", "operator": {"type": "string", "operation": "equals"}}]}, "options": {}}},
+    {"id": "94efe682-5732-4b7b-8bc7-1abc3514d796", "name": "Accept", "type": "n8n-nodes-base.set", "typeVersion": 3.5, "position": [660, -100], "parameters": {"assignments": {"assignments": [{"name": "score", "type": "number", "value": "={{ $json.count }}"}]}, "options": {}}},
+    {"id": "da193d04-7cd0-4fa5-87ad-a098a8cde6ce", "name": "Reject", "type": "n8n-nodes-base.set", "typeVersion": 3.5, "position": [660, 100], "parameters": {"assignments": {"assignments": [{"name": "score", "type": "number", "value": 0}]}, "options": {}}}
+  ],
+  "connections": {
+    "Manual": {"main": [[{"node": "Assign", "type": "main", "index": 0}]]},
+    "Assign": {"main": [[{"node": "If", "type": "main", "index": 0}]]},
+    "If": {"main": [[{"node": "Accept", "type": "main", "index": 0}], [{"node": "Reject", "type": "main", "index": 0}]]}
+  },
+  "settings": {"executionOrder": "v1"}
+}

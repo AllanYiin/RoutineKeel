@@ -342,6 +342,10 @@ def _dispatch(studio, workspace, action, p, *, runtime_python=None):
         return [asdict(project) for project in studio.projects.list(**p)]
     if action == "preview":
         return preview(workspace, **p)
+    if action == "preview_n8n_source":
+        from ..imports.n8n import preview_source
+
+        return preview_source(workspace, **p)
     if action == "verify_pattern_admission":
         from routinekeel_contracts.pattern_composition import PatternComposition
 

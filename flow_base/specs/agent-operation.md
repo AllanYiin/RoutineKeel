@@ -90,7 +90,7 @@ Agent 額外產生的交付說明或腳本也應放在該工作 docs/ 或 script
 
 ## 進度顯示與對話關聯
 
-- 舊式宿主可直接讀取 `live_status.md` 或用 `get_workflow_status` 顯示 `display_text`、`step_progress` 與 `feedback_events`。支援獨立 UI 的宿主由 UI 顯示事件，避免逐步請 LLM 轉述。聊天只能靠模型顯示時，僅在有實際里程碑、卡點或結果時更新。開始事件尚未出現時顯示排隊或啟動中。
+- 舊式宿主可直接讀取 `live_status.md` 或用 `get_workflow_status` 顯示 `display_text`、`step_progress` 與 `feedback_events`。Graph 宿主重連後可改用 `workflow_task operation=progress`，帶原 `session_id`、上一頁的 `next_cursor` 與選用的 `limit`。游標超出當前續作工作時回傳 `reset_required` 及最新計數，以新游標繼續。支援獨立 UI 的宿主由 UI 顯示事件，避免逐步請 LLM 轉述。聊天只能靠模型顯示時，僅在有實際里程碑、卡點或結果時更新。開始事件尚未出現時顯示排隊或啟動中。
 - 特殊 action 也有完整生命週期；執行結束不等同領域驗收完成，result.decision／status 必須如實保留。
 - stdout result.presentation 提供 console.log、live_status.md 與事件路徑；不要為查看進度重新啟動同一工作。結束摘要中的多行交付連結要完整呈現。
 - 若宿主已提供 CODEX_THREAD_ID，讓啟動器正常繼承，不改寫為其他視窗的 ID。若沒有，僅在已確認目前 Session 檔案或 Thread ID 時傳入 FLOW_BASE_CODEX_SESSION_FILE／FLOW_BASE_CODEX_THREAD_ID；不要用 --latest 推定本次身分，不讀取其他對話內容。
