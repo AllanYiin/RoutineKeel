@@ -186,12 +186,12 @@ def execute_local(binding, node, inputs, parameters, *, workspace=None, checkpoi
 
 
 def _adapter_cases(node, raw_cases):
-    rule = node.capability_requirement
+    rule = getattr(node, "capability_requirement", None)
     inputless_local = (
-        not node.inputs
+        rule is not None
+        and not node.inputs
         and node.side_effect == "none"
         and not node.permissions
-        and rule is not None
         and rule.execution_loci == ["local_runtime"]
         and rule.constraints.offline_only
     )

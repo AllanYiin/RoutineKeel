@@ -138,9 +138,7 @@ def graph_progress(state):
     }
 
 
-def pure_builtin_outputs(tool, values, outputs, parameters=None):
-    if tool == RECORD_CAPABILITY:
-        return assign(values, parameters)
+def pure_builtin_outputs(tool, values, outputs):
     value = next(iter(values.values()))
     if tool == "text.upper":
         value = value.upper()
@@ -688,7 +686,8 @@ class GraphSession(Session):
             evidence = {"kind": "local_cache", "source": reusable["source"]} if hit else {"kind": "local_execution"}
             self.complete_node(state, node, reusable["outputs"], evidence)
             return
-        outputs = pure_builtin_outputs(tool, values, node["outputs"], node.get("parameters"))
+        outputs = (assign(values, node["parameters"]) if tool == RECORD_CAPABILITY
+                   else pure_builtin_outputs(tool, values, node["outputs"]))
         if cache_key is not None:
             record["cache_key"]=cache_key
         self.complete_node(state, node, outputs, {"kind": "local_execution"})
