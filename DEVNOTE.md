@@ -2,60 +2,165 @@
 
 ## SNAPSHOT — 當前狀態
 
-最後更新：2026-11-29T19:03+08:00
+最後更新：2026-12-02T07:29+08:00
 交接狀態：verified
 
 ### 目標與授權範圍
 
-依 devloop 完成效率檢核 Stage 0–6 的本機候選、比較及回復。依使用者指示，保留並暫置未通過的驗收。
+依 devloop 完成 RK01–RK17 及 Stage 12 本機交付候選。最新候選的原生 CI 與正式發布各依實際授權。 目前另外依 devloop 實作純對話正式交付規格。正式原稿外送與扣點另依實際授權。
 
 ### 目前進度
 
-本機候選已完成封裝與隔離驗證。Stage 4D 工具、Graph 及分項費用證據已整理。Stage 5 核對 16 組附件案例並修正迴圈進展欄位的公開 Schema。Stage 6 提供 Windows 與 WSL 實測、操作指引、五份 ZIP 及 SHA-256。 已依候選時間順序保存 19 筆主題提交（77c7795 至 658ce80）。依推送請求整合遠端 main 的四筆提交，保留兩側歷史及 0.4.0 版本。
+純對話正式交付 Stage 0–2 本機完成，Stage 3 的事故回放、Windows 候選及正式入口通過。原短影音工作已確認 Studio 第 9 版、送交第 11 版；設計第 12 版、補強第 29 版，六項本機 Adapter 通過，五項供應商宿主綁定待補。R4 隔離重播及技能來源已驗。R5 升級回退保留原案與 11 檔。R6 重驗原案 6 個本機 Adapter、13 案通過。原環境仍使用既有安裝。0.4.6 交付候選 bc2fdf3b… 已過 Windows／WSL 整包、各 55 個中斷及 0.4.5 遷移回退。Windows 整庫底座 1,256、Studio 597 通過。乾淨 WSL 來源底座 1,257 通過，跨宿主案例再通過；Studio 首輪 591 通過，六個影片測例補跑皆通過。原 17 個模型選用案已在封存來源樹透過隔離 CPU Ollama 全過；Windows／WSL 與本機模型收據逐案去重，底座 1,305、Studio 597 個案例均有本機通過紀錄。
 
 ### 下一步
 
-本機候選交付已完成。後續重啟暫置案例時，使用 4C／4D 的原輸入、品質門檻及可回查收據，再評估採用。
+依實際授權選定正式升級目標、重新預覽 R6，再沿原工作 design_8304d6ba5984dafb859b72e64dd6c9f0 補可信 Akool／ElevenLabs 宿主清冊、具名埠與資格回執。核對供應商工具版本與來源後，依實際範圍取得素材外送及扣點授權，再驗收真實成片。可靠性任務：等候對最新已審查來源 Git tree 66272f5e（對應交付候選 bc2fdf3b…）開立公開草稿並執行原生 Linux／macOS 候選 CI 的實際授權。正式發布需另行授權。
 
 ### DECISIONS
 
-- 工具報告區分實際派送、同一領取內的純結果重用與供應商請求。純工具重用須由綁定啟用並保留各 ID、回覆與原邏輯額度。
-- 原生集合介面核對實際 HTTP 請求、項目數、順序及完整輸出。100 筆從 100 次往返降至 1 次，單筆兩路都送出 1 次。
-- 正式費用、估算與本機運算分項。具有真實外部副作用的工作沿原確認與待對帳流程。
-- 同步 Repeat.progress 的靜態 Schema，藍圖執行模型與舊版相容範圍由回歸驗證。
-- 推送前以正常合併整合遠端 main。字幕觀測保留可配置本機端點、逐項收據與非同步模型清冊讀取。
+- 0.4.5 公開完整包與 0.4.6 main e7115e4 重建的完整包作效能基準，使用同一個檔案複製工作流測資。
+- Windows 在 C 槽隔離路徑量測，WSL 在 Linux 原生暫存檔案系統；依序測，以降低相互資源干擾。
+- 佇列首筆進度讀取實際持久化步驟事件，另計入列回執時間。空快取離線路徑也比較缺少依賴的拒絕結果。
+- 既有 A12 可重算，19.308% 例外僅綁定原核准 SHA 與 Windows 宿主的文字冷啟動。
+- 活庫先在隔離程序唯讀取得一致的主檔與 WAL，使用暫存 SQLite 查詢；無法確認時回 unavailable。Plan 子程序以 -B 避免產品環境新增 bytecode。
+- 入列與 Run 關聯以底座 SQLite v010 同交易追加 intent 與 committed；底座安裝使用既有建置目錄的 JSON 收據和正式目錄指紋對帳。
+- 相同安裝重送回原收據，公開舊狀態保持 already_installed；已安裝檔案與綁定須可對帳。
+- Studio v20 保存交接結果索引，v21 保存權威發行收據。原核准證據先提交才交接，已提交操作重送沿原收據。
+- Stage 5 同一查詢游標釘住來源高水位；已釘住的來源暫不可用時回部分證據並保留原游標。
+- 三份鎖檔固定 FileLock 4.3.2，與維護者公告及官方 wheel SHA 交叉核對。正式來源證明使用獨立發行提交及固定 packages.yml 簽發者。
+- Stage 2–6 公開草稿以 Stage 1 已合併的 main 為基底。候選包使用候選管道，GitHub Actions 的正式發行需另行授權。
+- RK11 使用有界資料讀取與現有宿主清冊，不更新清冊或載入 Adapter。收據綁套件與環境，有效時段最長 15 分鐘。
+- RK12 匯出以分享預覽綁定實際內容及目的地。預設最小 JSON。接收端將獨立內容指紋、成果指紋及本機可信根驗證分開。
+- WorkflowService 保留 facade 與原鎖位置。SDK 1.0.0 從共享契約套件 1.1.0 提供，SDK 版本欄為選用，舊 Adapter 保留原序列化、資格與執行。
+- 版本化案例集鎖定原版、候選、保留案例與邊界素材。比較只重放隔離合成案例，採用仍綁定同一次比較及實際答覆。歷史重驗另存收據並保留原正式決策。
+- Stage 11 的字幕三個隔離 Profile 與三份產品鎖同定 FileLock 4.3.2。字幕 Provider 發行提升 0.5.3，Adapter 協議版仍 0.5.2。
+- PR #21 的 Stage 2–6 公開草稿授權已執行，19 個候選工作成功；新整合候選的原生 CI 各自對應來源、候選 SHA 和授權。
+- 純對話正式案預設由受管宿主的原生使用者事件開啟，明示試剪另建案件；已刪除兩次事故原片按使用者確認採原始收據與隔離重現。
+- 對話正式下載以同案件的隊列收據、實際品質判定和版本化清單為準。已核准的審看續作可以原執行識別查到新正式 Run。
+- 第 9 版確認與第 11 版送交均保存實際答覆和同版指紋。五項供應商選擇沿用相同範圍。
+- 正式工作流供應商版本與可信宿主綁定須相符。暫定版號在候選建置與新派送前被拒絕。
 
 ### LANDMINES
 
-- 保留 Gemma 視覺 0／5、字幕兩種配置各 4／5、真正模型固定轉送等值與例外代碼格式的負例。
-- 五組小型跨迭代共用耗時都增加，暫置效能採用。兩平台同輪工具比較都省一個模型回合，延遲差方向不同。
-- 原生 macOS、正式長片、正式外部服務實收與正式採用待對應環境及授權。已知 CUDA 證據限短樣本及舊檢查點。
+- Windows 原始索引 16 的 0.4.5 佇列樣本記錄 step.started 後失敗，原因未確認。空快取離線準備 A/A p95 噪音超標。補測不移除原失敗。
+- 真實宿主、正式長片、外部服務與 CUDA 擴大仍待對應證據，保留原品質負例。
+- Stage 6 仍缺正式 GitHub 簽發及公開資產核驗；Windows／WSL 舊候選與 CI 的三平台新候選有各自的 SHA 和收據。
+- 正式通道 Windows 首次提供的離線快取缺 annotated-types，乾淨目錄依鎖檔下載後已完成驗收。
+- 前輪 E 槽逾時與底座首輪五個失敗留存，交付 ZIP 的 Windows C 槽整庫無失敗。底座 49 項跳過與首輪相同。正式效能數值仍綁定 76be5e82… 受測候選。
+- 桌面唯讀程序可讀目前聊天中繼資料，但無法取得擁有該聊天的工具清冊。目標原生正式回覆和下載仍待測。
 
 ### 證據索引
 
-- docs/specs/workflow-efficiency-audit/verification.md
-- docs/specs/workflow-efficiency-audit/stage4c.md
-- docs/specs/workflow-efficiency-audit/stage4d.md
-- docs/specs/workflow-efficiency-audit/stage6.md
-- dist/candidate-workflow-efficiency-audit-stage6/release/SHA256SUMS
-- dist/workflow-efficiency-audit/stage4d/workflow-efficiency-audit-stage6-audit.json
-- dist/workflow-efficiency-audit/stage4d/stage6-windows.xml
-- dist/workflow-efficiency-audit/stage4d/stage6-wsl.xml
-- dist/workflow-efficiency-audit/push-merge-runtime.xml
-- dist/workflow-efficiency-audit/push-merge-studio.xml
-- dist/workflow-efficiency-audit/push-merge-package.xml
+- docs/specs/reliability-and-release/implementation-plan.md
+- https://github.com/AllanYiin/RoutineKeel/rules/28448960
+- dist/rk-reliability/stage2/verification.md
+- dist/rk-reliability/stage3/verification.md
+- dist/rk-reliability/stage4/verification.md
+- dist/rk-reliability/stage5/verification.md
+- dist/rk-reliability/stage6/verification.md
+- https://github.com/AllanYiin/RoutineKeel/pull/21
+- https://github.com/AllanYiin/RoutineKeel/actions/runs/46614395521
+- dist/rk-reliability/stage7/verification.md
+- dist/rk-reliability/stage8/verification.md
+- dist/rk-reliability/stage9/verification.md
+- dist/rk-reliability/stage10/verification.md
+- dist/rk-reliability/stage11/verification.md
+- dist/rk-reliability/stage11/installed-wsl-aligned/acceptance.json
+- dist/rk-reliability/stage11/continuation.json
+- dist/rk-reliability/stage11/installed-windows-aligned/acceptance.json
+- dist/rk-reliability/stage12/issue-drafts.md
+- dist/rk-reliability/stage11/installed-matrix-reconciled.json
+- dist/rk-reliability/stage12/packaged-guide-qa.json
+- dist/rk-reliability/stage11/formal-performance-evidence.json
+- dist/rk-reliability/stage11/adoption-windows-wsl.json
+- dist/rk-reliability/stage12/runtime-ocr-dev-dependency-qa.json
+- dist/rk-reliability/stage12/delivery-final-build.json
+- dist/rk-reliability/stage12/delivery-native-reconciled.json
+- dist/rk-reliability/stage12/packaged-subtitle-checkpoint.json
+- docs/specs/reliability-and-release/implementation-verification.md
+- dist/rk-reliability/stage11/windows-source-regression-reconciled.json
+- dist/rk-reliability/stage12/delivery-reviewed-source.json
+- dist/rk-reliability/stage12/delivery-matrix-reconciled.json
+- dist/rk-reliability/stage12/delivery-migration-reconciled.json
+- dist/rk-reliability/stage12/delivery-windows-wheels-reconciled.json
+- dist/rk-reliability/stage12/delivery-blackbox-reconciled.json
+- dist/rk-reliability/stage12/delivery-negative-release-gates.json
+- dist/rk-reliability/stage12/delivery-windows-regressions-reconciled.json
+- dist/rk-reliability/stage12/candidate-ci-review/scope.json
+- dist/rk-reliability/stage12/candidate-ci-review/source-equivalence.json
+- dist/rk-reliability/stage12/candidate-ci-rehearsal-wsl.json
+- dist/rk-reliability/stage12/candidate-ci-rehearsal-installation.json
+- dist/rk-reliability/stage12/delivery-remote-state.json
+- dist/rk-reliability/stage12/delivery-windows-skips-supplement.json
+- dist/rk-reliability/stage12/delivery-source-suites-cross-environment.json
+- dist/rk-reliability/stage12/wsl-full-suites/receipt.json
+- docs/specs/formal-host-delivery/technical.md
+- dist/formal-host-delivery/stage0-verification.json
+- dist/formal-host-delivery/stage0-replay.json
+- dist/formal-host-delivery/stage1-post-refinement.xml
+- dist/formal-host-delivery/stage1-parity.xml
+- dist/formal-host-delivery/stage1-verification.json
+- dist/formal-host-delivery/stage3-candidate-progress.json
+- dist/formal-host-delivery/stage3-incident-replay.json
+- dist/formal-host-delivery/product-r2-online-receipt.json
+- dist/formal-host-delivery/product-r2-packaged-managed-case.json
+- dist/formal-host-delivery/studio-revised-draft-receipt.json
+- dist/formal-host-delivery/studio-draft-r9-review.md
+- dist/rk-reliability/stage12/delivery-local-evidence-final.json
+- dist/rk-reliability/stage12/earlier-windows-e-studio-reconciled.json
+- dist/formal-host-delivery/studio-r9-confirmation-receipt.json
+- dist/formal-host-delivery/studio-r11-finalization-receipt.json
+- dist/formal-host-delivery/studio-r11-media-qualification-receipt.json
+- dist/formal-host-delivery/studio-r11-app-server-provider-inventory.json
+- dist/formal-host-delivery/stage3-provider-binding-gate.xml
+- dist/rknative/formal-r4/receipt.json
+- dist/formal-host-delivery/stage3-r4-incident-replay.json
+- docs/specs/formal-host-delivery/verification.md
 
 ### VALIDATION
 
-- Stage 4D 工具回歸 — PASS：tool-dispatch-regression.xml 134 項通過，15 項原生模型測具略過、6 項未選。
-- 最終 Windows 候選 — PASS：stage6-windows.xml 258 項、stage5-windows-schema.xml 35 項、stage6-subtitle-quality.xml 68 項全過，零跳過。
-- 最終 WSL 已安裝 wheel — PASS：stage6-wsl.xml 132 項全過，零跳過。包含已安裝 CLI／MCP、試做、採用／回復、原生集合查詢與 SQLite 備份。
-- 最終封裝及文件索引 — PASS：APSM strict、5 ZIP SHA-256/CRC、20 份 wheel 來源、5 份共用合約 wheel/RECORD、2 份 MCP 指引相符。比對原附件 117 個規則 ID、16 個案例及 71 個本機連結與錨點。
-- 正式環境覆蓋 — NOT_RUN：正式長片、原生 macOS、外部供應商實收與正式發布不屬於本機候選實測範圍。已完成及暫置項目見 verification.md。
-- 合併後 Runtime 專項 — PASS：push-merge-runtime.xml，134 項通過、0 項跳過。
-- 合併後 Studio 專項 — PASS：push-merge-studio.xml，58 項通過、0 項跳過。
-- 合併後 0.4.0 隔離封裝 — PASS：push-merge-package.xml，41 項通過、0 項跳過。
-- 合併變更 lint — PASS：衝突修正與路由回執的變更檔通過 Ruff；Repo 全庫仍有 43 項 lint 檢查未通過。
+- Stage 0 基線 — PASS：8 ZIP、0.4.5 產物、兩庫還原及 68 項回歸。
+- Stage 1 本機、合併及 CI — PASS：Windows／WSL 同包驗收，PR #20 七項 CI，全套合併來源重新建置並校驗。
+- Stage 1 main 必要檢查 — PASS：GitHub API 回讀規則集 28448960 active，refs/heads/main，Repository quality，GitHub Actions App 15368；main protected。
+- Stage 2 判定及 Windows／WSL 試跑 — PASS：41 項定向測試，兩平台七項試跑等值。歷史 A12 核准例外已實際重算。
+- Stage 2 雙平台正式配對 — PASS：41 至 42 組有效 Windows A/B；WSL 各 40 組。所有 A/A 各 40 組；保留原樣本與補測索引、摘要及重算。
+- Stage 2 效能採用門檻 — FAIL：adoption-full.json 的 adopt_default=false。Windows 佇列兩組保留基準版失敗，離線準備因噪音不可判定；WSL 七組通過。
+- Stage 3 Doctor 與正式身分 — PASS：81 項 Windows 關聯回歸無跳過。相同 ZIP 的 Windows／WSL 已安裝候選皆驗證活 WAL、缺旁檔、寫入限制、讀取拒絕、DB_BUSY、產品錯配及檔案摘要。
+- Stage 4 兩庫基線 — PASS：底座 14、Studio 10 項備份還原基線；既有 Studio 發行復原 23 與底座安裝／交付／更新 89 項通過。
+- Stage 4 佇列與 Run 連結 — PASS：同一候選 Windows／WSL 各 4 個實際終止點，原 ID／收據、單次效果與 v9 還原已驗。
+- Stage 4 底座安裝收據 — PASS：開發環境 before／after rename 回復與保存原收據成功；44 項關聯回歸綠燈。
+- Stage 4 完整已安裝中斷矩陣與回歸 — PASS：同一候選 SHA 824ff82b…，Windows/WSL 各 55 終止案例。底座 253 與 Studio 50 項開發回歸零失敗、零跳過。
+- Stage 5 時間軸 — PASS：Windows／WSL 同一候選各核對 78 筆、三類識別、高水位、暫缺來源與資料夾摘要；底座 51、Studio 10 項回歸通過。
+- Stage 6 FileLock 與本機驗收 — PASS：52 筆公告版本範圍；三份鎖 4.3.2。Windows 3.11／3.12／3.13 wheel 與 Windows／WSL 整包同 SHA 通過。
+- Stage 6 原生候選 CI — PASS：PR #21，Actions 46614395521；九格 wheel 實裝 FileLock 4.3.2。三平台整包共用 SHA-256 4798290468f58882ed764eb095cb80e9ef375e0b3b7a26f767cf6c454371e79e。
+- Stage 6 正式 GitHub 發行查驗 — NOT_RUN：正式簽發、建立標籤及公開發行的授權與執行待補。
+- Stage 6 本機正式通道預演及 Windows 安裝 — PASS：三個 ZIP、兩份 manifest 已校驗；缺簽發證明及修改位元各有拒絕收據。Windows 同一份 ZIP 通過離線重啟、55 個 MCP 工具、Studio、升級與回復。
+- Stage 7 套件預檢與升級相容性 — PASS：169 項底座與 3 項 Studio 回歸零跳過。Windows 已安裝候選的 CLI/MCP 結果相同，工作區摘要不變，變更包拒絕原收據，過新 schema 在升級前拒絕。
+- Stage 8 可攜證據 — PASS：111 項回歸與 6 項專項零跳過。已安裝 Windows 以實際 Run 匯出完整 JSON 與縮減 ZIP，另一工作區離線查驗，來源資料及成果完好。
+- Stage 8 正式簽發資料 — NOT_RUN：本機 gh 離線拒絕未簽發測資，正向政策用替身核對。真實 0.4.6 正式資產仍需 Stage 6 發布授權。
+- Stage 9 重構前公開契約基線 — PASS：已保存 47 個 WorkflowService 公開簽章。設計、更新、底座服務及 CLI/MCP 整合 133 項通過，零跳過。
+- Stage 9 服務分責與 Adapter SDK — PASS：47 個簽章相同；4 片與底座 220 項、Studio 19 項回歸皆通過。固定 uv 已離線核對三份鎖。Windows 新舊 wheel 都使用正式入口資格、安裝與執行，Studio 串流通過。
+- Stage 10 版本化演進案例與回退 — PASS：底座 121、Studio 12、專項 9 項零跳過。Windows 已安裝整包實跑等值比較、拒絕偽等值與過期素材、採用中斷復原、回退及 1.3.0 歷史案例重驗。
+- Stage 11 發行摘要、六鎖、Ruff 及 WSL 同包 — PASS：整包 76be5e82…、字幕 0.5.3；13 項封裝邊界及六鎖通過。Windows／WSL 同候選整包和黑箱通過，WSL 有 55 中斷及活 WAL；Windows Python 3.11 wheel 通過。
+- Stage 11 Windows／WSL 整合探針 — PASS：同一 ZIP 通過整包、黑箱、Doctor 權限、活 WAL、時間軸及 FileLock。Windows 三格 wheel 實裝通過，3.11 與 3.13 重建雜湊等於交付 wheel，3.12 直接測安裝環境。
+- Stage 11 Windows 與 WSL 正式效能配對 — FAIL：四份完整 40 對有效配對重算相符。Windows 入列與首筆進度、WSL 首筆進度的 p50 超標；14 組的 p95 均在上限，預設不採用。
+- Stage 11 Windows 底座與 Studio 整庫 — PASS：交付候選底座 1,256 例通過、49 個既有跳過；Studio 597 例通過。首輪五個失敗均在交付版完整重驗通過。
+- Stage 12 本機文件預檢 — PASS：已交付的本機候選校驗三個 ZIP、34 個來源指南連結及 53 個封裝內部連結。17 項實作驗證已寫入規格目錄，九個議題保持本機草稿。
+- Stage 11 Windows 與 WSL 同候選中斷矩陣 — PASS：兩平台逐一比對 55 組名稱和候選摘要。Windows 兩次 E 槽失敗保留；C 槽獨立安裝的 10 個發行和產品升級／回退案例皆通過。
+- Stage 12 交付候選 Windows／WSL 產品驗收 — PASS：單一 bc2fdf3b… ZIP 在兩平台離線重啟、CLI／MCP、升級、回退及 TEST_FAILED 公開診斷成功。校驗 1,061 個未變封裝項目及 21 個經審核的差異。
+- Stage 12 交付候選雙平台中斷、真實舊版遷移與黑箱 — PASS：同一 ZIP 在 Windows 與 WSL 各 55 個中斷案例、實際公開 0.4.5 遷移及回退、離線收件均通過。Windows 三個 Python 版本共 21 項 wheel 安裝檢查通過。
+- Stage 12 交付來源的 CI 本機預演 — PASS：本機 patch 對遠端基線 e7115e42 重播得到 66272f5e。959 個實際來源檔核對，同位元 842 個、僅換行格式異同 117 個。乾淨 WSL 原生暫存環境通過三份鎖、Ruff、打包和離線安裝回退。原生 GitHub Linux／macOS CI 仍待授權。
+- Stage 12 Windows 原跳過項的 WSL 補驗 — PASS：已審查來源 66272f5e：底座 1,257 通過、48 跳過，跨宿主一案過；Studio 591 通過，六項 FFmpeg 補跑全過。合併 Windows／WSL 收據並去除重複後，底座 1,288、Studio 597 不重複案例通過，17 個模型選用案另用既有 Gemma 在隔離 CPU Ollama 補跑，全過。
+- 正式交付 Stage 0 — PASS：69 項正常回歸與兩個隔離重現。已核對原始收據與渲染來源指紋，兩份原片維持已刪除。
+- 正式交付 Stage 1 本機 — PASS：53 項最新範圍通過。較早的 62 項含服務測試也全過。CLI／MCP 受管案件、阻擋缺件和原生事件形狀已核對。
+- 正式交付 Stage 2 — PASS：126 項關聯與 25 項最新定向測試，含受信審看後的新 Run、替換來源與竄改清單拒絕。
+- 正式交付 Stage 3 本機 — PASS：兩次回放零正式連結、R2 Windows 整包啟動與回退、已安裝受管案件測試通過。
+- Stage 12 本機最終測例對帳 — PASS：Windows／WSL 與隔離 Ollama 0.40.19 的收據逐案對帳，底座 1,305、Studio 597。早輪 E 槽 37 個失敗留存，同 ID 在兩次 C 槽驗收均通過。原生 CI 與正式簽發仍待授權。
+- Studio 第 9 版確認與第 11 版送交 — PASS：實際答覆已提交，回讀設計第 12 版及同一來源指紋。
+- 短影音本機六項資格 — PASS：原工作補強第 29 版以合成案例及已安裝本機工具重驗，六項均通過。
+- 真實供應商與成片 — BLOCKED：五項缺可核驗的宿主清冊、工具版本與對應回執，素材外送與扣點未授權。
+- R4 至 R6 隔離驗收 — PASS：R4 事故重播與技能來源，R5 19 項升級回歸及原案搬移回退，R6 53 項回歸及原案六個 Adapter 的 13 個案例通過。
 
 # HISTORY
 
@@ -1590,3 +1695,24 @@ Windows／WSL 的四份正式配對已核對並重算，三個佇列 p50 超標�
 <!-- devnote-review:f02166427dbf2e1f7e991bba -->
 
 bc2fdf3b… 的 Windows／WSL 各 40 對 A/A 與 A/B 已驗摘要及重算。WSL 首筆佇列進度超過 p50 上限；Windows 三對基準佇列失敗。保留不穩的試跑與後續五次重播，採用預設維持停用。
+
+
+## [2026-12-02T06:46+08:00] 兩次原生歷史事件重播與 R4 技能源驗收
+
+<!-- devnote-review:b904e294c51544c76fda4ca9 -->
+
+補齊兩次事故的桌面原生使用者訊息收據，獨立候選逐案隔離重播。技能來源已用 R4 再驗。原工作仍待供應商清冊和目標原生正式交付正例。
+
+
+## [2026-12-02T07:16+08:00] R5 原案隔離升級與回退
+
+<!-- devnote-review:726593b870b0a375318044d6 -->
+
+R4 原工作區預覽找出舊 Adapter 目錄不受支援。R5 正常入口保存這批檔案並完成隔離套用、讀回及回退。原工作區與原工單仍維持原狀。
+
+
+## [2026-12-02T07:29+08:00] R6 原案本機資格重驗
+
+<!-- devnote-review:ee09d0322783c9809128cb62 -->
+
+R5 對原案無輸入分支的既有案例要求兩組不同輸入。R6 已修訂為只讓離線、無副作用、無權限的無輸入 Adapter 用確切輸出重驗。隔離候選用同一 wheel 和原案全部六組案例重跑通過。

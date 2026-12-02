@@ -1,10 +1,10 @@
 # 原短影音案的供應商接線條件
 
-此紀錄對應 Studio 第 12 版、補強第 29 版及 `script_character_short_video@1.0.0`。五項供應商步驟均以已送交的原案封存為準。五項版號仍為 `pending-qualification`，原案維持受阻。
+此紀錄對應 `design_8304d6ba5984dafb859b72e64dd6c9f0`、Studio 第 12 版、補強第 29 版及 `script_character_short_video@1.0.0`。五項供應商步驟均以已送交的原案封存為準，來源 ZIP 的 SHA-256 為 `5923f364613ce1099c8f645bdd597d214b5cb8ac4635bba9463bfa099348b871`。五項版號仍為 `pending-qualification`，原案維持受阻。 [送交收據](../../../dist/formal-host-delivery/studio-r11-finalization-receipt.json) · [封存規格核對](../../../dist/formal-host-delivery/studio-provider-binding-readiness.json)
 
 ## 兩段連線各自查驗
 
-本 Codex 對話中的兩個 Akool 連結及 ElevenLabs 已各自完成唯讀能力查詢，聊天紀錄留有三個原生工具事件。獨立工作區以沒有憑證的請求向兩家官方 MCP 端點執行 `initialize`，兩邊均回傳 HTTP 401 並要求驗證。Akool 官方的直接連線要求專用憑證，ElevenLabs 的遠端 MCP 使用 OAuth。RoutineKeel 目標環境目前未取得可核驗的連線版本及授權清冊。 [Akool 官方 MCP](https://docs.akool.com/mcp-server) · [ElevenLabs 官方 MCP](https://elevenlabs.io/docs/eleven-api/resources/mcp-server)
+本 Codex 對話中的兩個 Akool 連結及 ElevenLabs 已各自完成唯讀能力查詢，聊天紀錄留有三個原生工具事件。獨立工作區以沒有憑證的請求向兩家官方 MCP 端點執行 `initialize`，兩邊均回傳 HTTP 401 並要求驗證。Akool 官方的直接連線要求專用憑證，ElevenLabs 的遠端 MCP 使用 OAuth。RoutineKeel 目標環境目前未取得可核驗的連線版本及授權清冊。 [聊天能力收據](../../../dist/formal-host-delivery/studio-provider-chat-metadata.json) · [獨立連線檢查](../../../dist/formal-host-delivery/studio-provider-http-initialize.json) · [Akool 官方 MCP](https://docs.akool.com/mcp-server) · [ElevenLabs 官方 MCP](https://elevenlabs.io/docs/eleven-api/resources/mcp-server)
 
 正式執行採用持有已登入連線的宿主。它須向底座提供帳戶範圍、經觀測的服務版本、工具輸入輸出契約，以及具實際用量回執的執行入口。先用 `tools/list` 做與素材無關的觀測，再依原案的具名埠驗證。一般 `host-dispatch` 的 MCP stdio 路徑會拒絕計費工具，付費工作必須走具實際用量回執的宿主執行器。 [底座宿主清冊契約](../../../flow_base/docs/blueprint-install.md) · [派送實作](../../../flow_base/src/flow_base/adapters/host_dispatch.py)
 
