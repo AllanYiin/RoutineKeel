@@ -25,7 +25,10 @@ from .workflow_draft_review import (
     confirmed_draft,
     diagram_hash,
     draft_scope,
+    projection_page,
+    projection_summary,
     require_draft_confirmation,
+    saved_projection,
 )
 from .workflow_questions import collect_answers, confirmed_choices, reviewed_questions
 
@@ -83,6 +86,7 @@ def _host_contract(workspace):
             "plan_tools": "Preview tool bindings and configured sources after draft approval.",
             "review": "Prepare final Mermaid with bindings, glossary, base steps, error handling and acceptance.",
             "review_section": "read by work_id, section, offset and optional pinned revision before showing its hash",
+            "review_diagram": "Read a pinned semantic diagram page or request format=mermaid for its full source.",
             "answer": "question_id, scope_hash, value, and actual user_text",
             "submit_for_finalization": "Use submit_for_finalization_example with current review values and the actual reply.",
             "status": "work_id for the current decisions, unresolved work and evidence",
@@ -188,6 +192,8 @@ def _save(store, current, changes, request_id, request_hash, *, handoff=None, re
 
 def _save_approval(store, state, approval, request_id, request_hash, *, field):
     evidence = {"scope_hash": approval["scope_hash"], "user_reply_sha256": digest(approval["user_text"])}
+    if "projection_sha256" in approval:
+        evidence["projection_sha256"] = approval["projection_sha256"]
     if proof := approval.get("host_approval"):
         evidence["host_approval"] = proof
     if field == "installation_approval":
@@ -262,6 +268,13 @@ def _public(state):
         diagram = proposal["design_review"]["final_diagram"] if is_final_review else proposal["draft_design"]["diagram"]
         diagram_fields = {f"{kind}_diagram_sha256": diagram_hash(diagram),
                           "mermaid_markdown": f"```mermaid\n{diagram}\n```"}
+        projection = saved_projection(proposal, kind)
+        if projection is not None:
+            diagram_fields["diagram_projection"] = projection_summary(projection)
+        paged = (state.get("presentation") == "conversation"
+                 and diagram_fields.get("diagram_projection", {}).get("paged_review", False))
+        if paged:
+            diagram_fields.pop("mermaid_markdown")
         public["design_stage"] = (
             ("final_review_required" if is_final_review else "tool_selection")
             if state.get("draft_confirmation") else "draft_review_required"
@@ -292,9 +305,12 @@ def _public(state):
             public["proposal"].update(diagram_fields)
             public["proposal"]["review_sections"] = sections
             if is_final_review:
-                public["proposal"]["final_diagram"] = diagram
+                if not paged:
+                    public["proposal"]["final_diagram"] = diagram
             else:
-                fields = ("diagram", "steps")
+                fields = () if paged else ("diagram",)
+                if not paged or state.get("draft_confirmation"):
+                    fields += ("steps",)
                 if state.get("draft_confirmation"):
                     fields += ("variables", "tools", "research_requests", "next_questions")
                 public["proposal"]["draft_design"] = {
@@ -803,7 +819,7 @@ def workflow_design(service, operation, work_id=None, payload=None):
 
         return manage_purge(service, operation, work_id, body)
     if (runtime.home / "workflow_purge_pending.json").is_file():
-        require(operation in {"history", "questions", "review_section", "preview_share", "preview_install",
+        require(operation in {"history", "questions", "review_section", "review_diagram", "preview_share", "preview_install",
                               "preview_import_bindings"}, "請先接續尚未完成的工作流清除。")
     if operation in {"preview_rollback", "rollback"}:
         from .workflow_rollback import manage_rollback
@@ -814,7 +830,7 @@ def workflow_design(service, operation, work_id=None, payload=None):
         return _resume_existing_work(service, store, operation, work_id, body)
     request_id = body.pop("request_id", None)
     expected = body.pop("expected_revision", None)
-    observing = operation in {"status", "questions", "history", "review_section", "preview_share", "preview_install",
+    observing = operation in {"status", "questions", "history", "review_section", "review_diagram", "preview_share", "preview_install",
                              "preview_import_bindings", "plan_tools"}
     require(observing or (
         isinstance(request_id, str) and request_id.strip() and len(request_id) <= 96
@@ -835,6 +851,13 @@ def workflow_design(service, operation, work_id=None, payload=None):
         state = store.observe(work_id)
         require(state is not None, "找不到這項工作流設計。")
         return _read_history(store, state, body)
+    if operation == "review_diagram":
+        require(set(body) <= {"view", "revision", "cursor", "limit", "format"}, "流程圖校閱查詢參數不符。")
+        state = store.observe(work_id)
+        require(state is not None, "找不到這項工作流設計。")
+        if "revision" in body:
+            state = _observed_revision(store, state, body["revision"])
+        return projection_page(state, body)
 
     with runtime.state_lock("workflow-design:" + work_id, timeout=10):
         state = store.observe(work_id)

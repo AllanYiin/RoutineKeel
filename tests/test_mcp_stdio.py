@@ -204,7 +204,7 @@ def test_stdio_requires_two_review_turns_and_returns_both_diagrams(tmp_path, wor
             assert guidance["next_actions"][0] == "submit_for_finalization"
             diagram = final["mermaid_markdown"]
             assert diagram.startswith("```mermaid\nflowchart TD\n")
-            assert 'rk_input["底座 · 檢核輸入"]:::baseStep' in diagram
+            assert '(["底座 · 檢核輸入"]):::baseStep' in diagram
             assert any('["工作流 · copy' in line and line.endswith(":::workflowStep")
                        for line in diagram.splitlines())
             assert "stroke-dasharray" in diagram and "#dbeafe" in diagram and "#fef3c7" in diagram

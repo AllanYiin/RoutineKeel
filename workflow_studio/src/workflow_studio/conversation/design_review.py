@@ -7,20 +7,18 @@ from urllib.parse import urlsplit
 
 from pydantic import Field, JsonValue, ValidationError
 from routinekeel_contracts.base_steps import (
-    BOUNDARIES,
     DESIGN_KEY,
     DOCUMENT_INDEXES,
-    TASKS,
     VERSION,
     catalog,
     design_steps,
 )
 from routinekeel_contracts.execution_review import ExecutionReview, reviewed_graph_hash, step_paths
-from routinekeel_contracts.graph_validator import port_for, validate_blueprint, validate_structure
+from routinekeel_contracts.graph_validator import port_for, validate_blueprint
 from routinekeel_contracts.models import Contract
-from routinekeel_contracts.references import parse_reference
 
 from ..contracts import StudioError
+from .diagram_projection import project_diagram, render_mermaid
 from .interviews import digest
 from .research import verify_source
 
@@ -32,6 +30,14 @@ _THRESHOLD = re.compile(
 )
 _LOCI = {"local_runtime", "host_mediated", "external_service", "deferred"}
 PRESENTATION_VERSION = 2
+_STEP_CONTROL = {
+    "switch": ("選擇符合條件的路徑", {"分支": "routes", "判定錯誤": "on_error"}),
+    "join": ("依已宣告策略匯合", {"匯合策略": "policy"}),
+    "foreach": ("逐項處理並彙整結果", {"數量上限": "max_items", "資源上限": "limits", "單項失敗": "on_item_failure"}),
+    "repeat_until": ("重複更新，達標後輸出", {
+        "輪數上限": "max_iterations", "資源上限": "limits", "超限處理": "on_limit", "無進展": "progress",
+    }),
+}
 
 
 class ResearchSource(Contract):
@@ -55,142 +61,6 @@ class StepDecision(Contract):
 
 def fail(message):
     raise StudioError("BLUEPRINT_BLOCKED", message)
-
-
-def _predicate_label(condition):
-    source = condition.source + ("." + condition.field if condition.field else "")
-    comparison = {"equals": "等於", "less_than": "小於", "greater_than": "大於"}[condition.op]
-    value = json.dumps(condition.value, ensure_ascii=False)
-    # Mermaid entity codes keep arbitrary string values inside a quoted label.
-    value = re.sub(r'[#;"<>&`]', lambda match: f"#{ord(match[0])};", value)
-    return f"{source} {comparison} {value}"
-
-
-def _diagram(model, *, final):
-    lines = [
-        "flowchart TD",
-        "  classDef workflowStep fill:#dbeafe,stroke:#1d4ed8,stroke-width:2px,color:#102a52",
-    ]
-    if final:
-        lines.append("  classDef baseStep fill:#fef3c7,stroke:#92400e,stroke-width:2px,stroke-dasharray:5 3,color:#492b00")
-        for graph_id, capability in (
-            ("rk_input", "base.input.check"),
-            ("rk_documa", "base.document.index"),
-            ("rk_output", "base.output.check"),
-            ("rk_delivery", "base.delivery.prepare"),
-        ):
-            lines.append(f'  {graph_id}["底座 · {BOUNDARIES[capability][0]}"]:::baseStep')
-        lines.extend(
-            [
-                "  rk_input -->|含文件| rk_documa",
-                "  rk_output -->|符合交付條件| rk_delivery",
-                '  rk_output -. 交付未通過 .-> rk_preview["底座 · 保留可用預覽與評估"]:::baseStep',
-            ]
-        )
-    steps = list(step_paths(model))
-    labels = {path: "step_" + str(index) for index, (path, _) in enumerate(steps, 1)}
-    completed = {
-        path: labels[path] + "_exit" if node.kind in {"foreach", "repeat_until"} else labels[path]
-        for path, node in steps
-    }
-    route_labels = {"true": "成立", "false": "不成立", "default": "不成立（預設）", "error": "無法判定"}
-    strict = model.quality_contract.get("execution_review", {}).get("mode") == "stop_on_error"
-    checks = model.quality_contract.get("execution_review", {}).get("critical_steps", {})
-    if final and checks:
-        lines.append('  rk_stop["底座 · 停止並保存檢核證據"]:::baseStep')
-
-    def render(graph, prefix="", *, enter="", iteration_end=None):
-        dependencies = {}
-        validate_structure(graph, max_nodes=401, dependencies=dependencies, extended=True)
-        routes = {}
-        for node in graph.nodes:
-            if node.kind == "switch":
-                for route, targets in node.routes.items():
-                    for target in targets:
-                        routes[node.id, target] = route
-        for node in graph.nodes:
-            path = prefix + node.id
-            step = labels[path]
-            marker = " · 人工等待" if node.kind == "human_review" else ""
-            review = checks.get(path, {}) if final else {}
-            if review.get("machine"):
-                marker += " · 機器檢核"
-            if review.get("human"):
-                marker += " · 須人工校閱"
-            capability = getattr(node, "capability", None)
-            if final and capability in TASKS:
-                label = f"底座 · {TASKS[capability][0]} · {path}{marker}"
-                style = "baseStep"
-            else:
-                label = "工作流 · " + path + marker if final else path + marker
-                style = "workflowStep"
-            if node.kind == "switch":
-                lines.append(f'  {step}{{"{label} · {_predicate_label(node.condition)}？"}}:::{style}')
-                if strict or node.on_error != "route":
-                    action = "等待人工判斷" if node.on_error == "review_required" else "停止此路徑"
-                    if strict:
-                        action = "依交付模式停止"
-                    lines.append(f'  {step} -->|"無法判定"| {step}_error["{action}"]:::{style}')
-            elif node.kind == "foreach":
-                lines.append(f'  {step}{{"{label} · {node.items} 還有下一項？最多 {node.max_items} 項"}}:::{style}')
-            elif node.kind == "repeat_until":
-                lines.append(f'  {step}{{"{label} · 可進入下一輪？最多 {node.max_iterations} 輪"}}:::{style}')
-            else:
-                lines.append(f'  {step}["{label}"]:::{style}')
-            if review.get("human") or any(
-                not rule.get("tolerate") for rule in review.get("machine", [])
-            ):
-                lines.append(f"  {completed[path]} -. 檢核未通過 .-> rk_stop")
-            if any(rule.get("tolerate") for rule in review.get("machine", [])):
-                lines.append(
-                    f'  {completed[path]} -. 容許偏差 .-> rk_note["底座 · 保存待修與校閱事項"]:::baseStep'
-                )
-            for parent in sorted(dependencies[node.id]):
-                route = routes.get((parent, node.id))
-                if strict and route == "error":
-                    continue
-                link = f'-->|"{route_labels[route]}"|' if route else "-->"
-                lines.append(f"  {completed[prefix + parent]} {link} {step}")
-            if prefix and not dependencies[node.id]:
-                lines.append(f'  {labels[prefix[:-1]]} -->|"{enter}"| {step}')
-            if final and not prefix and not dependencies[node.id]:
-                lines.extend(
-                    [f"  rk_input -->|無文件| {labels[path]}", f"  rk_documa --> {labels[path]}"]
-                )
-            if node.kind in {"foreach", "repeat_until"}:
-                exit_step = completed[path]
-                round_end = step + "_round"
-                each = node.kind == "foreach"
-                policy = node.on_item_failure if each else node.on_limit
-                collects_errors = policy == "collect_errors" and not strict
-                stop = "等待人工審核" if policy == "review_required" and not strict else "停止此路徑"
-                limits = f"{node.limits.timeout_seconds} 秒或資源上限"
-                if not each and node.progress:
-                    limits += f"或連續 {node.progress.max_no_new_rounds} 輪無新進展"
-                failure = "超限或不可收集的失敗" if collects_errors else "超限或子流程失敗"
-                lines.append(f'  {step} -. {failure} .-> {step}_limit["{limits} · {stop}"]:::{style}')
-                if each:
-                    summary = "彙整結果與可收集的失敗項目" if collects_errors else "彙整每項結果"
-                    lines.append(f'  {step} -->|"項目處理完畢"| {exit_step}["{summary}"]:::{style}')
-                    lines.append(f'  {round_end}["本項子流程結束"]:::{style} --> {step}')
-                else:
-                    lines.append(f'  {round_end}{{"{_predicate_label(node.condition)}？"}}:::{style}')
-                    lines.append(f'  {round_end} -->|"已達標"| {exit_step}["輸出已達標的值"]:::{style}')
-                    lines.append(f'  {round_end} -->|"未達標"| {step}')
-                    if node.condition.source == node.body.outputs.get("value"):
-                        lines.append(f'  {step} -->|"初始值已達標"| {exit_step}')
-                render(node.body, path + "/", enter="有下一項" if each else "執行本輪", iteration_end=round_end)
-        if iteration_end:
-            has_successor = {parent for parents in dependencies.values() for parent in parents}
-            for node in graph.nodes:
-                if node.id not in has_successor:
-                    lines.append(f"  {completed[prefix + node.id]} --> {iteration_end}")
-        if final and not prefix:
-            for value in graph.outputs.values():
-                lines.append(f"  {completed[parse_reference(value).owner]} --> rk_output")
-
-    render(model)
-    return "\n".join(dict.fromkeys(lines))
 
 
 def _put(result, key, value, category, default_kind, *, port=None):
@@ -341,9 +211,11 @@ def research_requests(variables):
 def draft_presentation(graph):
     model, _ = validate_blueprint(graph)
     steps, variables, tools = inventory(model)
+    projection = project_diagram(model, final=False)
     return {
         "presentation_version": PRESENTATION_VERSION,
-        "diagram": _diagram(model, final=False),
+        "diagram": render_mermaid(projection),
+        "projection": projection,
         "base_step_catalog": catalog(),
         "steps": steps,
         "variables": variables,
@@ -386,11 +258,21 @@ def step_contract_checklist(graph, steps):
                 references[f"備援 / {name}"] = source
             for name, source in references.items():
                 record(source, f"{path} / {name}")
+            decision = row.get("decision", {})
+            if node["kind"] == "human_review":
+                purpose, branches = row.get("prompt", "等待人工校閱"), {"人工確認": True}
+            else:
+                purpose, fields = _STEP_CONTROL.get(node["kind"], ("依本步具名資料完成任務", {}))
+                branches = {label: node[key] for label, key in fields.items() if key in node}
             checklist[path] = {
+                "目的": decision.get("purpose", purpose),
                 "輸入": row["inputs"],
                 "其他資料來源": references,
+                "順序前置": row.get("depends_on", []),
+                "分支及例外": branches,
                 "輸出": {},
-                **({"完成條件": row["decision"]["completion"]} if "decision" in row else {}),
+                "完成條件": decision.get("completion", "符合本步合約及其下游適用的驗收條件"),
+                "驗收證據": node.get("evidence", []),
             }
             if "body" in node:
                 visit(node["body"], path + "/")
@@ -705,9 +587,11 @@ def final_presentation(repository, proposal, review):
     if "lineage" in proposal:
         composed["provenance"]["lineage"] = proposal["lineage"]
     final, _ = validate_blueprint(composed)
+    projection = project_diagram(final, final=True)
     presentation = {
         "draft_diagram": proposal["draft_design"]["diagram"],
-        "final_diagram": _diagram(final, final=True),
+        "final_diagram": render_mermaid(projection),
+        "projection": projection,
         "base_steps": design_steps(final),
         "steps": steps,
         "variables": variables,

@@ -17,6 +17,28 @@ from test_mcp_stdio import call, client_for
 from test_workspace import cli
 
 
+def test_same_source_benchmark_rejects_noise_and_incomplete_pairs():
+    from tools.benchmark_workflow_finalization import _same_source_noise
+
+    fields = ("first_draft_seconds", "redraft_seconds", "qualification_and_install_seconds", "run_seconds")
+
+    def samples(increase=0):
+        return [{"sample": index, **dict.fromkeys(fields, 0.1 + (increase if index == 4 else 0))}
+                for index in range(5)]
+
+    rows = {"fixture/baseline_a": {"samples": samples()}, "fixture/baseline_b": {"samples": samples(0.03)}}
+    report = _same_source_noise(rows)["fixture"]
+    assert report["valid_pairs"] == 5
+    assert report["dimensions"]["first_draft_seconds"]["status"] == "FAIL"
+    rows["fixture/baseline_b"]["samples"][4] = {"sample": 4, "error": "timeout"}
+    assert _same_source_noise(rows)["fixture"]["dimensions"]["redraft_seconds"]["status"] == "NOT_RUN"
+    rows["fixture/baseline_b"]["samples"] = samples(0.001)
+    assert _same_source_noise(rows)["fixture"]["dimensions"]["run_seconds"]["status"] == "PASS"
+    rows["fixture/baseline_b"]["samples"][4]["sample"] = 6
+    with pytest.raises(ValueError, match="pairing index"):
+        _same_source_noise(rows)
+
+
 @pytest.mark.parametrize(("method", "first_section"), [
     ("workflow_design", "design"), ("blueprint_completion", "delivery"),
 ])
@@ -138,6 +160,49 @@ def test_design_history_rejects_invalid_cursors(tmp_path, body):
     })
     with pytest.raises(FlowError, match="查詢參數不符"):
         service.workflow_design("history", state["work_id"], body)
+
+
+def test_diagram_pages_bind_cursor_to_the_displayed_revision(tmp_path):
+    service = WorkflowService(tmp_path)
+    start = service.workflow_design("start", payload={
+        "name": "圖表校閱", "task": "回傳原文與大寫", "request_id": "start-diagram",
+        "presentation": "conversation",
+    })
+    draft = _change(service, start, "prepare", graph=data_graph(), design={"rules": "保留原文"})
+    work_id = draft["work_id"]
+    first = service.workflow_design("review_diagram", work_id, {"limit": 2})
+    assert first["projection_sha256"] == draft["proposal"]["diagram_projection"]["projection_sha256"]
+    assert len(first["items"]) == 2
+    cursor = first["next_cursor"]
+    second = service.workflow_design("review_diagram", work_id, {"limit": 2, "cursor": cursor})
+    assert second["offset"] == 2 and second["page_sha256"] != first["page_sha256"]
+
+    _change(service, draft, "prepare", "revise-diagram", graph=data_graph(), design={"rules": "原文與大寫依序交付"})
+    with pytest.raises(FlowError, match="游標不屬於"):
+        service.workflow_design("review_diagram", work_id, {"limit": 2, "cursor": cursor})
+    assert service.workflow_design("review_diagram", work_id, {
+        "revision": draft["revision"], "limit": 2, "cursor": cursor,
+    }) == second
+
+
+def test_large_conversation_diagram_returns_summary_and_pinned_full_source_on_request(tmp_path):
+    service = WorkflowService(tmp_path)
+    start = service.workflow_design("start", payload={
+        "name": "多步圖表", "task": "處理 200 個節點", "request_id": "large-diagram",
+        "presentation": "conversation",
+    })
+    graph = data_graph()
+    prototype = graph["nodes"][0]
+    graph["nodes"] += [{**prototype, "id": f"copy_{index}"} for index in range(198)]
+    draft = _change(service, start, "prepare", graph=graph, design={"rules": "保留原文"})
+    proposal = draft["proposal"]
+    assert proposal["diagram_projection"]["node_count"] == 202
+    assert proposal["diagram_projection"]["paged_review"] and "mermaid_markdown" not in proposal
+    projection = service.workflow_design("review_diagram", start["work_id"], {"revision": draft["revision"]})
+    assert len(projection["items"]) == 20 and projection["next_cursor"]
+    full = service.workflow_design("review_diagram", start["work_id"], {"revision": draft["revision"], "format": "mermaid"})
+    assert full["diagram_sha256"] == proposal["draft_diagram_sha256"]
+    assert full["mermaid_markdown"].startswith("```mermaid\nflowchart TD\n")
 
 
 def test_ready_tool_preview_keeps_bindings_without_preparing_options(tmp_path, monkeypatch):
