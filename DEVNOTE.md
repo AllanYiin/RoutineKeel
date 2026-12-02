@@ -2,16 +2,16 @@
 
 ## SNAPSHOT — 當前狀態
 
-最後更新：2026-12-02T07:29+08:00
+最後更新：2026-12-03T03:56+08:00
 交接狀態：verified
 
 ### 目標與授權範圍
 
-依 devloop 完成 RK01–RK17 及 Stage 12 本機交付候選。最新候選的原生 CI 與正式發布各依實際授權。 目前另外依 devloop 實作純對話正式交付規格。正式原稿外送與扣點另依實際授權。
+依 devloop 完成 RK01–RK17 及 Stage 12 本機交付候選。最新候選的原生 CI 與正式發布各依實際授權。目前另外依 devloop 實作純對話正式交付規格。正式原稿外送與扣點另依實際授權。
 
 ### 目前進度
 
-純對話正式交付 Stage 0–2 本機完成，Stage 3 的事故回放、Windows 候選及正式入口通過。原短影音工作已確認 Studio 第 9 版、送交第 11 版；設計第 12 版、補強第 29 版，六項本機 Adapter 通過，五項供應商宿主綁定待補。R4 隔離重播及技能來源已驗。R5 升級回退保留原案與 11 檔。R6 重驗原案 6 個本機 Adapter、13 案通過。原環境仍使用既有安裝。0.4.6 交付候選 bc2fdf3b… 已過 Windows／WSL 整包、各 55 個中斷及 0.4.5 遷移回退。Windows 整庫底座 1,256、Studio 597 通過。乾淨 WSL 來源底座 1,257 通過，跨宿主案例再通過；Studio 首輪 591 通過，六個影片測例補跑皆通過。原 17 個模型選用案已在封存來源樹透過隔離 CPU Ollama 全過；Windows／WSL 與本機模型收據逐案去重，底座 1,305、Studio 597 個案例均有本機通過紀錄。
+純對話正式交付 Stage 0–2 本機完成，Stage 3 的事故回放、Windows 候選及正式入口通過。原短影音工作已確認 Studio 第 9 版、送交第 11 版；設計第 12 版、補強第 29 版，六項本機 Adapter 通過，五項供應商宿主綁定待補。R4 隔離重播及技能來源已驗。R5 升級回退保留原案與 11 檔。R6 重驗原案 6 個本機 Adapter、13 案通過。原環境仍使用既有安裝。0.4.6 交付候選 bc2fdf3b… 已過 Windows／WSL 整包、各 55 個中斷及 0.4.5 遷移回退。Windows 整庫底座 1,256、Studio 597 通過。乾淨 WSL 來源底座 1,257 通過，跨宿主案例再通過；Studio 首輪 591 通過，六個影片測例補跑皆通過。原 17 個模型選用案已在封存來源樹透過隔離 CPU Ollama 全過；Windows／WSL 與本機模型收據逐案去重，底座 1,305、Studio 597 個案例均有本機通過紀錄。 R6 隔離 Studio 補強第 39 版恢復四項綁定，六項本機資格通過。bc2fdf3b… 正式效能重測維持 adopt_default=false，最新候選公開草稿已在本機備妥。
 
 ### 下一步
 
@@ -47,8 +47,9 @@
 - 真實宿主、正式長片、外部服務與 CUDA 擴大仍待對應證據，保留原品質負例。
 - Stage 6 仍缺正式 GitHub 簽發及公開資產核驗；Windows／WSL 舊候選與 CI 的三平台新候選有各自的 SHA 和收據。
 - 正式通道 Windows 首次提供的離線快取缺 annotated-types，乾淨目錄依鎖檔下載後已完成驗收。
-- 前輪 E 槽逾時與底座首輪五個失敗留存，交付 ZIP 的 Windows C 槽整庫無失敗。底座 49 項跳過與首輪相同。正式效能數值仍綁定 76be5e82… 受測候選。
+- 前輪 E 槽逾時與底座首輪五個失敗留存，交付 ZIP 的 Windows C 槽整庫無失敗。底座 49 項跳過與首輪相同。較早的正式效能數值保留對應 76be5e82… 受測候選。
 - 桌面唯讀程序可讀目前聊天中繼資料，但無法取得擁有該聊天的工具清冊。目標原生正式回覆和下載仍待測。
+- 最新交付包的 Windows A/A 基準有三對佇列失敗，24 次隔離重播皆未重現，原因未確認。
 
 ### 證據索引
 
@@ -80,31 +81,24 @@
 - dist/rk-reliability/stage12/packaged-subtitle-checkpoint.json
 - docs/specs/reliability-and-release/implementation-verification.md
 - dist/rk-reliability/stage11/windows-source-regression-reconciled.json
-- dist/rk-reliability/stage12/delivery-reviewed-source.json
 - dist/rk-reliability/stage12/delivery-matrix-reconciled.json
 - dist/rk-reliability/stage12/delivery-migration-reconciled.json
 - dist/rk-reliability/stage12/delivery-windows-wheels-reconciled.json
 - dist/rk-reliability/stage12/delivery-blackbox-reconciled.json
-- dist/rk-reliability/stage12/delivery-negative-release-gates.json
 - dist/rk-reliability/stage12/delivery-windows-regressions-reconciled.json
 - dist/rk-reliability/stage12/candidate-ci-review/scope.json
 - dist/rk-reliability/stage12/candidate-ci-review/source-equivalence.json
 - dist/rk-reliability/stage12/candidate-ci-rehearsal-wsl.json
 - dist/rk-reliability/stage12/candidate-ci-rehearsal-installation.json
 - dist/rk-reliability/stage12/delivery-remote-state.json
-- dist/rk-reliability/stage12/delivery-windows-skips-supplement.json
 - dist/rk-reliability/stage12/delivery-source-suites-cross-environment.json
 - dist/rk-reliability/stage12/wsl-full-suites/receipt.json
 - docs/specs/formal-host-delivery/technical.md
 - dist/formal-host-delivery/stage0-verification.json
 - dist/formal-host-delivery/stage0-replay.json
-- dist/formal-host-delivery/stage1-post-refinement.xml
-- dist/formal-host-delivery/stage1-parity.xml
 - dist/formal-host-delivery/stage1-verification.json
 - dist/formal-host-delivery/stage3-candidate-progress.json
 - dist/formal-host-delivery/stage3-incident-replay.json
-- dist/formal-host-delivery/product-r2-online-receipt.json
-- dist/formal-host-delivery/product-r2-packaged-managed-case.json
 - dist/formal-host-delivery/studio-revised-draft-receipt.json
 - dist/formal-host-delivery/studio-draft-r9-review.md
 - dist/rk-reliability/stage12/delivery-local-evidence-final.json
@@ -112,24 +106,22 @@
 - dist/formal-host-delivery/studio-r9-confirmation-receipt.json
 - dist/formal-host-delivery/studio-r11-finalization-receipt.json
 - dist/formal-host-delivery/studio-r11-media-qualification-receipt.json
-- dist/formal-host-delivery/studio-r11-app-server-provider-inventory.json
 - dist/formal-host-delivery/stage3-provider-binding-gate.xml
 - dist/rknative/formal-r4/receipt.json
 - dist/formal-host-delivery/stage3-r4-incident-replay.json
 - docs/specs/formal-host-delivery/verification.md
+- dist/rk-reliability/stage12/delivery-performance/delivery-adoption-summary.json
+- dist/rk-reliability/stage12/delivery-performance/windows-baseline-queue-diagnostics/receipt.json
+- dist/rk-reliability/stage12/candidate-ci-review/pr-body.md
+- dist/formal-host-delivery/studio-provider-binding-readiness.json
+- dist/formal-host-delivery/stage3-r6-studio-local-bindings-restored.json
 
 ### VALIDATION
 
-- Stage 0 基線 — PASS：8 ZIP、0.4.5 產物、兩庫還原及 68 項回歸。
-- Stage 1 本機、合併及 CI — PASS：Windows／WSL 同包驗收，PR #20 七項 CI，全套合併來源重新建置並校驗。
 - Stage 1 main 必要檢查 — PASS：GitHub API 回讀規則集 28448960 active，refs/heads/main，Repository quality，GitHub Actions App 15368；main protected。
-- Stage 2 判定及 Windows／WSL 試跑 — PASS：41 項定向測試，兩平台七項試跑等值。歷史 A12 核准例外已實際重算。
 - Stage 2 雙平台正式配對 — PASS：41 至 42 組有效 Windows A/B；WSL 各 40 組。所有 A/A 各 40 組；保留原樣本與補測索引、摘要及重算。
 - Stage 2 效能採用門檻 — FAIL：adoption-full.json 的 adopt_default=false。Windows 佇列兩組保留基準版失敗，離線準備因噪音不可判定；WSL 七組通過。
 - Stage 3 Doctor 與正式身分 — PASS：81 項 Windows 關聯回歸無跳過。相同 ZIP 的 Windows／WSL 已安裝候選皆驗證活 WAL、缺旁檔、寫入限制、讀取拒絕、DB_BUSY、產品錯配及檔案摘要。
-- Stage 4 兩庫基線 — PASS：底座 14、Studio 10 項備份還原基線；既有 Studio 發行復原 23 與底座安裝／交付／更新 89 項通過。
-- Stage 4 佇列與 Run 連結 — PASS：同一候選 Windows／WSL 各 4 個實際終止點，原 ID／收據、單次效果與 v9 還原已驗。
-- Stage 4 底座安裝收據 — PASS：開發環境 before／after rename 回復與保存原收據成功；44 項關聯回歸綠燈。
 - Stage 4 完整已安裝中斷矩陣與回歸 — PASS：同一候選 SHA 824ff82b…，Windows/WSL 各 55 終止案例。底座 253 與 Studio 50 項開發回歸零失敗、零跳過。
 - Stage 5 時間軸 — PASS：Windows／WSL 同一候選各核對 78 筆、三類識別、高水位、暫缺來源與資料夾摘要；底座 51、Studio 10 項回歸通過。
 - Stage 6 FileLock 與本機驗收 — PASS：52 筆公告版本範圍；三份鎖 4.3.2。Windows 3.11／3.12／3.13 wheel 與 Windows／WSL 整包同 SHA 通過。
@@ -139,7 +131,6 @@
 - Stage 7 套件預檢與升級相容性 — PASS：169 項底座與 3 項 Studio 回歸零跳過。Windows 已安裝候選的 CLI/MCP 結果相同，工作區摘要不變，變更包拒絕原收據，過新 schema 在升級前拒絕。
 - Stage 8 可攜證據 — PASS：111 項回歸與 6 項專項零跳過。已安裝 Windows 以實際 Run 匯出完整 JSON 與縮減 ZIP，另一工作區離線查驗，來源資料及成果完好。
 - Stage 8 正式簽發資料 — NOT_RUN：本機 gh 離線拒絕未簽發測資，正向政策用替身核對。真實 0.4.6 正式資產仍需 Stage 6 發布授權。
-- Stage 9 重構前公開契約基線 — PASS：已保存 47 個 WorkflowService 公開簽章。設計、更新、底座服務及 CLI/MCP 整合 133 項通過，零跳過。
 - Stage 9 服務分責與 Adapter SDK — PASS：47 個簽章相同；4 片與底座 220 項、Studio 19 項回歸皆通過。固定 uv 已離線核對三份鎖。Windows 新舊 wheel 都使用正式入口資格、安裝與執行，Studio 串流通過。
 - Stage 10 版本化演進案例與回退 — PASS：底座 121、Studio 12、專項 9 項零跳過。Windows 已安裝整包實跑等值比較、拒絕偽等值與過期素材、採用中斷復原、回退及 1.3.0 歷史案例重驗。
 - Stage 11 發行摘要、六鎖、Ruff 及 WSL 同包 — PASS：整包 76be5e82…、字幕 0.5.3；13 項封裝邊界及六鎖通過。Windows／WSL 同候選整包和黑箱通過，WSL 有 55 中斷及活 WAL；Windows Python 3.11 wheel 通過。
@@ -161,6 +152,8 @@
 - 短影音本機六項資格 — PASS：原工作補強第 29 版以合成案例及已安裝本機工具重驗，六項均通過。
 - 真實供應商與成片 — BLOCKED：五項缺可核驗的宿主清冊、工具版本與對應回執，素材外送與扣點未授權。
 - R4 至 R6 隔離驗收 — PASS：R4 事故重播與技能來源，R5 19 項升級回歸及原案搬移回退，R6 53 項回歸及原案六個 Adapter 的 13 個案例通過。
+- Stage 12 交付包正式效能採用門檻 — FAIL：bc2fdf3b… 的 Windows A/A 三對佇列失敗，兩個佇列指標無法判定。WSL 佇列首筆進度 p50 為 627.2 ms，高於 620.6 ms。另 24 次診斷重播未重現 Windows 失敗，採用仍停用。
+- R6 Studio 隔離綁定回讀 — PASS：隔離補強第 39 版以原案案例重綁四個 Adapter，六項本機資格通過。原案仍為補強第 29 版，待五項供應商綁定及目標原生桌面交付。
 
 # HISTORY
 
@@ -1716,3 +1709,10 @@ R4 原工作區預覽找出舊 Adapter 目錄不受支援。R5 正常入口保�
 <!-- devnote-review:ee09d0322783c9809128cb62 -->
 
 R5 對原案無輸入分支的既有案例要求兩組不同輸入。R6 已修訂為只讓離線、無副作用、無權限的無輸入 Adapter 用確切輸出重驗。隔離候選用同一 wheel 和原案全部六組案例重跑通過。
+
+
+## [2026-12-03T03:56+08:00] 核對交付包效能與 R6 Studio 資格收據
+
+<!-- devnote-review:da868bdd4759e351dfcbb8ce -->
+
+0.4.6 最新交付包保留效能不採用判定及本機 PR 草稿。R6 隔離副本回讀四項重新綁定及六項本機資格，原案仍缺五項可信供應商綁定。審查分支基準為已提交的 d164605。
