@@ -145,6 +145,8 @@ RoutineKeel 想解決的是這段「從作者的方法到他人能穩定使用�
 
 ## 更新、搬移與分享
 
+要從 n8n 移入流程，可在本機工作台點選「匯入 n8n」，或請宿主預覽工作區內的 n8n JSON。先看遮蔽的 TD 流程圖與診斷，再開啟同一筆 Studio 草案。已驗證的單筆對映沿原工作完成初稿、定稿、試做與安裝。[n8n 匯入步驟](workflow_studio/docs/host-conversation.md#匯入-n8n-json) · [圖義及驗收](docs/specs/workflow-efficiency-and-import/verification.md)
+
 要交給別人使用時，請宿主「匯出分享」特定已定稿工作流。檢視分享內容與存放位置，確認後會得到 `workflow.zip`。接收端在自己的工作區匯入，重新核對當地工具和權限。手上已有舊版工作流來源 ZIP 時，可透過同一工作流入口匯入及校閱。[分享操作](flow_base/docs/user-guide.md#分享工作流) · [工作流來源匯入](workflow_studio/docs/host-conversation.md#匯入已保存的工作流來源)
 
 遇到失敗時先記下畫面上的 `run_id` 或 `error_id`。在桌面對話可查看白話原因與匯出已遮罩診斷；維護者可透過同一個底座啟動入口執行 `doctor`、`diagnose <run_id>`、`explain-error <error_id>`。匯出診斷前會先顯示預覽，只有明確指定新檔案並確認後才寫入，不會自動上傳。詳細命令與退出碼見 [診斷說明](flow_base/docs/error-catalog.md)。

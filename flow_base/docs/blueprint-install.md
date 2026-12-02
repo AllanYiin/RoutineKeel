@@ -12,6 +12,8 @@ CLI 的 `install-workflow` 可帶上 `--preflight-sha256`，MCP 的 `install_wor
 
 ## 沿工作流接續
 
+n8n JSON 從本機工作台或 `workflow-design preview_import_source` 先做遮蔽校閱。`apply_import_source` 把原校閱連到可編輯的 `work_id`。受支援的單筆流程經 `prepare_imported_source` 產生初稿後，依同一工作完成初稿確認、定稿、候選驗收與安裝。來源受阻時，沿原草案修訂缺口。
+
 先用 `workflow_design host_contract` 取得內建交付指引，再用 `skill_section` 讀取 `delivery`。既有工作使用原 `work_id` 查 `status`。收到舊版工作流來源 ZIP 時，使用 `import_workflow` 建立工作，展示 `preview_import_bindings`，再以 `confirm_import_bindings` 保存實際確認。接收定稿工作流分享包時使用 `import_share`。
 
 ```powershell

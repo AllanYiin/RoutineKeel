@@ -37,6 +37,18 @@ python tools/verify_product_release.py --release dist/candidate-rk-next-0.4.6-rc
 
 既有工作區升級前，先停寫並備份底座的 `state.sqlite3`、Studio 的 `studio.sqlite3`、工作流來源、已安裝流程和成果。用整包根目錄啟動器取得升級預覽，依預覽的範圍雜湊套用。需要回復時用升級識別碼取得狀態和回復範圍雜湊。已安裝工作流自己的套件更新仍沿用該次更新收據。[命令與範例](../flow_base/docs/user-guide.md)
 
+## n8n 匯入與效率驗收
+
+匯入預覽與純資料對映可離線執行。重跑雙引擎案例時，使用隔離的 n8n 2.49.9、Node 24.13.0 與本庫的 Studio 開發環境。測具只會送入其內建的安全合成案例。以同一份原始資料比較每步順序、輸出、分支及效果。
+
+```sh
+python tools/verify_n8n_import.py --n8n /path/to/isolated/n8n --output dist/n8n-equivalence.json
+```
+
+`tools/compare_workflow_finalization.py compare --help` 列出冷、暖 A/B 的基線、候選和 A/A 收據參數。各追加樣本及效能判定按環境保存。整庫回歸使用具名候選時，先將 `ROUTINEKEEL_TEST_RELEASE_DIR` 設為該候選的 `release` 目錄。量測、門檻與採用結果見 [本機驗證紀錄](specs/workflow-efficiency-and-import/verification.md)。
+
+需要暫停新預覽與套用時，將 `ROUTINEKEEL_N8N_IMPORT_DISABLED` 設為 `1`，重啟宿主後可繼續查閱原校閱。只暫停第一版對映時，將 `ROUTINEKEEL_N8N_MAPPING_V1_DISABLED` 設為 `1`，保留靜態預覽、原草案及既有安裝。設定值回復後重新核對同一來源與版次，再進行下一次校閱。
+
 ## GitHub 發行
 
 手動啟動 `Build and release packages` 時，選擇 `product_only` 可單獨驗收整合產品。建置產出一份完整 ZIP，Windows、Linux 及 macOS 都使用這份 ZIP，並留下各自的日誌及收據。

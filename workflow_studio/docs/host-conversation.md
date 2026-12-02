@@ -70,6 +70,24 @@
 
 兩種匯入都會建立可續作的工作流。用原 `work_id` 開啟 `preview_import_bindings`，展示接收端的工具、資料對映及驗收選擇，取得實際確認後以 `confirm_import_bindings` 接續。建立、試跑、安裝和分享上均使用工作流的版次及實際收據。對外授權以本次操作的確認為準。
 
+### 匯入 n8n JSON
+
+將來源 JSON 放在目前工作區內。桌面工作台的「匯入 n8n」可選檔、顯示遮蔽後的 TD 流程圖與文字清單、開啟草案及重查同一匯入識別碼。大型來源可從節點與連線文字清單校閱。對話及 CLI 使用下列操作。
+
+1. 用 `preview_import_source` 傳入 `format="n8n"`、工作區相對 `path` 與 `request_id`。例如 CLI 執行 `flow_base --workspace . workflow-design preview_import_source --payload import-preview.json`，該參數檔可填 `{"format":"n8n","path":"imports/manual.json","request_id":"preview-manual"}`。展示遮蔽圖、分支出口及問題位置。
+2. 用 `apply_import_source` 傳入原 `import_id`、`expected_revision`、`report_sha256` 及新 `request_id`，取得原 `work_id` 與 `design_revision`。`import_source_status` 可查原校閱及其設計工作。來源已更換時以新請求重新預覽，可填 `previous_import_id` 保存關聯。
+3. 可對映的來源用 `prepare_imported_source` 傳入原 `work_id`，附當版 `expected_revision`、原 `report_sha256`、新 `request_id`。把使用者給的成功條件及試做預期分別帶入 `success_criteria` 和 `golden_cases`。展示當版初稿並取得實際確認，再走正常工具規劃、定稿送交及獨立安裝核准。
+4. `blocked` 可以沿原工作索引問題並手動修訂。`cancel_import_source` 接受同一 `import_id`、`expected_revision`、`report_sha256` 與新 `request_id`，用於取消尚未開啟的校閱。
+
+| 可轉換範圍 | 首版行為 |
+| --- | --- |
+| n8n 2.49.9 手動觸發 v1 | 單一入口，產出一筆空物件作起始資料 |
+| Edit Fields v3.5 | 單筆手動映射，最多 64 個已知型別的常值、直接 `$json.field` 引用或具名欄位更名 |
+| IF v2.4 | 最多一個嚴格等值條件，字串區分大小寫，真假各一路，保留原出口索引 |
+| Code、HTTP、憑證、動態表達式、多筆或迴圈 | 保存遮蔽後的原位置與受阻原因，可在同一草案重設相應步驟 |
+
+預覽及開啟草案的 `executable` 為 `false`。正式導入常值留在本機工作，預覽遮蔽憑證、路徑、設定常值及條件判斷值。原始 JSON 由擁有者保留，預覽後換檔須重新校閱。
+
 ### 工作流補強與接續
 
 在 `status` 讀取 `finalization` 下的 `binding_plan`。先核對工作區已有的本機實作、工具與技能，按工作目前缺口使用 `resolve` 的 `propose_bindings`、`select_bindings` 或 `refresh_environment`。各次操作帶上原工作識別碼、目前工作版次、補強版次及作用域指紋。保留接線、試做及品質驗收各自的收據。

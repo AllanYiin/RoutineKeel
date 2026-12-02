@@ -137,7 +137,7 @@ Stage 0 封存來源提交、候選、資料集、環境、快取狀態與模型
 | 多筆、迴圈、合流 | 預覽可診斷隱式逐筆和明示迴圈。後續開啟的 `foreach` 規則限批次大小 1、封閉子圖、固定次序、明確結束出口，且空陣列、重複及錯項均有原平台對照 | 任意回跳、多輸入資料配對、複雜 Merge、Switch 和未證明的逐筆行為不得猜測 |
 | Code、HTTP、自訂節點及外部憑證 | 預覽顯示遮蔽後的來源位置及為什麼受阻 | 程式不執行、憑證不搬運，外部能力由原工作依底座契約補接和重驗 |
 
-**輸入與結果。** 僅解析使用者選取的本機 JSON。上限 8 MiB、1,000 來源節點、4,000 邊及深度 64；候選另依 Graph 更低上限。拒絕重複 JSON 鍵、路徑穿越、外部引用、表達式執行。遮蔽憑證、標頭、敏感字串、絕對路徑與二進位附件；不載入外來套件、不連網、不執行節點。
+**輸入與結果。** 僅解析使用者選取的本機 JSON。上限 8 MiB、1,000 來源節點、4,000 邊及深度 64。第一版可轉換候選上限為 199 個來源節點、單一手動入口、每出口一路、最多一個具有兩個出口的 IF，以及每節點 64 個純量欄位。拒絕重複 JSON 鍵、路徑穿越、外部引用、表達式執行。遮蔽憑證、標頭、來源常值、判斷值、絕對路徑與二進位附件；不載入外來套件、不連網、不執行節點。
 
 結果依 `source_sha256 + source_profile + mapping_version + normalizer_version` 判定重用。每筆轉換狀態為 `exact`、`review_required` 或 `blocked`，含 `source_pointer, source_node_id, reason_code, severity, affected_behavior, next_action` 和對應目標節點。缺口可以存供修訂的非可執行草案。確認等價、收件欄位、資格及實際答覆後才經正常路徑產生候選。已存在的來源 ZIP 匯入保留原入口。
 
@@ -158,6 +158,8 @@ Stage 0 封存來源提交、候選、資料集、環境、快取狀態與模型
 | --- | --- | --- |
 | `workflow_design preview_import_source` | `format="n8n", path, request_id` → `import_id, revision, status, issues, redacted_preview` | 選檔後遮蔽預覽 |
 | `apply_import_source` | `import_id, expected_revision, report_sha256, request_id` → `work_id, design_revision`。阻擋時只提供編輯草案能力 | 開啟原草案及問題摘要 |
+| `prepare_imported_source` | `work_id, expected_revision, report_sha256, request_id`。選用 `workflow_id, design, success_criteria, golden_cases` → 正常 Studio 初稿與新版確認範圍 | 對映到原工作，沿既有初稿、定稿與候選驗收程序 |
+| `import_source_status`／`cancel_import_source` | 讀取同一 `import_id` 的校閱。取消需要 `expected_revision, report_sha256, request_id`，適用於未開啟的校閱 | 重開原校閱，或取消這次採用 |
 | `review_diagram` | `work_id, revision, view, cursor?, limit?` → 固定版圖、分支表、展示指紋及續頁 | 圖面、分頁與文字替代 |
 | `confirm_draft`／`submit_for_finalization` | 展示範圍、實際答覆和預期版次 → 原有收據 | 當版確認及送交 |
 | `status`／既有事件入口 | `work_id` 或 `run_id`、`after_seq, limit` → 快照、新事件、游標與等待理由 | 進度列、回復與正式成果 |
