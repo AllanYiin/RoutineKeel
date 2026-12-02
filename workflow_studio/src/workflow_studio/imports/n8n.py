@@ -23,6 +23,7 @@ SET = "n8n-nodes-base.set"
 IF = "n8n-nodes-base.if"
 _NODES = {MANUAL: (1, "手動啟動"), SET: (3.5, "設定欄位"), IF: (2.4, "單筆條件")}
 _FIELD = re.compile(r"^[A-Za-z_][A-Za-z_0-9]{0,63}$")
+PREDICATE_FIELD = re.compile(r"[a-z][a-z0-9_]{0,63}")
 _EXPRESSION = re.compile(r"^=\{\{\s*\$json\.([A-Za-z_][A-Za-z_0-9]{0,63})\s*\}\}$")
 _UNSAFE_FIELDS = {"__proto__", "constructor", "prototype"}
 _TYPES = {"string": str, "number": (int, float), "boolean": bool}
@@ -85,7 +86,10 @@ def _scalar(value, kind):
         return False
     if kind == "number":
         return type(value) in (int, float) and -(2**53 - 1) <= value <= 2**53 - 1
-    return type(value) is _TYPES[kind] and (kind != "string" or not value.startswith("="))
+    if type(value) is not _TYPES[kind]:
+        return False
+    return kind != "string" or (len(value) <= 65536 and not value.startswith(("=", "asset:"))
+                                 and not any(0xD800 <= ord(char) <= 0xDFFF for char in value))
 
 
 def _supported_set(parameters):
@@ -98,7 +102,7 @@ def _supported_set(parameters):
     if not isinstance(assignments, dict) or assignments.keys() != {"assignments"}:
         return False
     fields = assignments["assignments"]
-    if not isinstance(fields, list) or not fields:
+    if not isinstance(fields, list) or not 1 <= len(fields) <= 64:
         return False
     seen = set()
     for field in fields:
@@ -134,8 +138,9 @@ def _supported_if(parameters):
     if not isinstance(operator, dict) or operator.keys() != {"type", "operation"} or not isinstance(left, str):
         return False
     kind = operator["type"]
-    return (isinstance(kind, str) and operator["operation"] == "equals"
-            and _EXPRESSION.fullmatch(left) is not None and _scalar(rule.get("rightValue"), kind))
+    expression = _EXPRESSION.fullmatch(left)
+    return (isinstance(kind, str) and operator["operation"] == "equals" and expression is not None
+            and PREDICATE_FIELD.fullmatch(expression[1]) is not None and _scalar(rule.get("rightValue"), kind))
 
 
 def _typed_output(kind, parameters, incoming_fields):

@@ -114,6 +114,25 @@ class LocalUIModel:
     def workflows(self):
         return self.service.list_workflows()
 
+    def preview_n8n(self, filename, request_id):
+        absolute = Path(filename).absolute()
+        try:
+            relative = absolute.relative_to(self.project_path).as_posix()
+        except ValueError as error:
+            raise FlowError('IMPORT_SOURCE_INVALID', '請選取目前工作區內的 n8n JSON 檔。') from error
+        return self.service.workflow_design('preview_import_source', payload={
+            'format': 'n8n', 'path': relative, 'request_id': request_id,
+        })
+
+    def source_import(self, import_id):
+        return self.service.workflow_design('import_source_status', payload={'import_id': import_id})
+
+    def open_n8n_draft(self, report, request_id):
+        return self.service.workflow_design('apply_import_source', payload={
+            'import_id': report['import_id'], 'expected_revision': report['revision'],
+            'report_sha256': report['report_sha256'], 'request_id': request_id,
+        })
+
     def history(self, task=None):
         return self.service.history(task)
 

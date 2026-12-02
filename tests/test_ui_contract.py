@@ -182,3 +182,48 @@ def test_tk_window_renders_real_preview_and_does_not_connect_network(workspace, 
         assert app.artifacts_list.size() > 0
     finally:
         root.destroy()
+
+
+@pytest.mark.skipif(tk is None, reason='Tk is not installed')
+def test_tk_import_previews_real_td_graph_and_reopens_original_draft(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    from flow_base.ui.app import DesktopApp
+
+    try:
+        root = tk.Tk()
+    except tk.TclError as exc:
+        pytest.skip(f'Tk display unavailable: {exc}')
+    root.withdraw()
+    try:
+        fixture = Path(__file__).parent / 'fixtures/n8n/single-item-if.json'
+        source = tmp_path / 'source.json'
+        source.write_bytes(fixture.read_bytes())
+        dialog = DesktopApp(tmp_path, root=root)._open_n8n_import()
+        monkeypatch.setattr('flow_base.ui.import_preview.filedialog.askopenfilename', lambda **_kwargs: str(source))
+
+        def wait_for_report():
+            deadline = time.monotonic() + 12
+            while time.monotonic() < deadline:
+                root.update()
+                if not dialog.choose.instate(['disabled']):
+                    return dialog.report
+                time.sleep(0.03)
+            pytest.fail('Desktop did not return its source import report')
+
+        dialog.choose.invoke()
+        preview = wait_for_report()
+        assert preview['status'] == 'review_required' and preview['executable'] is False
+        canvas = dialog.canvas
+        trigger = next(item for item in canvas.find_all() if canvas.type(item) == 'oval')
+        decision = next(item for item in canvas.find_all() if canvas.type(item) == 'polygon')
+        assert canvas.coords(trigger)[1] < min(canvas.coords(decision)[1::2])
+        assert '出口 0 符合' in dialog.detail.get('1.0', 'end')
+        dialog.action.invoke()
+        opened = wait_for_report()
+        assert opened['work_id'] and opened['executable'] is False
+        dialog.reopen.invoke()
+        assert wait_for_report() == opened
+        assert dialog.action.instate(['disabled'])
+    finally:
+        root.destroy()

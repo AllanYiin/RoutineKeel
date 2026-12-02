@@ -16,6 +16,7 @@ COLORS = {'background': '#F7F9FC', 'card': '#FFFFFF', 'text': '#172337',
           'muted': '#516074', 'accent': '#2864DC', 'success': '#167A53',
           'warning': '#A96900', 'error': '#BD3B43'}
 TERMINAL = {'succeeded', 'failed', 'cancelled', 'interrupted'}
+PROGRESS_POLL_MS = 300
 
 
 class DesktopApp:
@@ -35,7 +36,7 @@ class DesktopApp:
         self._refresh_workflows()
         self._refresh_history()
         self.root.after(100, self._drain_messages)
-        self.root.after(1000, self._poll_run)
+        self.root.after(PROGRESS_POLL_MS, self._poll_run)
 
     def _build(self):
         top = ttk.Frame(self.root, padding=10)
@@ -44,6 +45,7 @@ class DesktopApp:
         ttk.Button(top, text='開啟專案', command=self._choose_project).pack(side='right')
         self.project_label = ttk.Label(top, text=str(self.model.project_path), foreground=COLORS['muted'])
         self.project_label.pack(side='right', padx=12)
+        ttk.Button(top, text='匯入 n8n', command=self._open_n8n_import).pack(side='left', padx=14)
 
         panes = ttk.Panedwindow(self.root, orient='horizontal')
         panes.pack(fill='both', expand=True, padx=10, pady=(0, 10))
@@ -168,6 +170,11 @@ class DesktopApp:
             self._write(self.error_text, '')
             self._write(self.plan_text, '')
             self.progress_label.configure(text='已開啟專案；請選擇工作流與輸入。')
+
+    def _open_n8n_import(self):
+        from .import_preview import ImportPreview
+
+        return ImportPreview(self.root, LocalUIModel(self.model.project_path))
 
     @contextmanager
     def _handle_callback_errors(self):
@@ -334,7 +341,7 @@ class DesktopApp:
                         self.cancel_button.configure(state='disabled')
                         self._show_run_details(run_id)
                         self._refresh_history()
-        self.root.after(1000, self._poll_run)
+        self.root.after(PROGRESS_POLL_MS, self._poll_run)
 
     def _refresh_history(self):
         self.history_list.delete(0, 'end')

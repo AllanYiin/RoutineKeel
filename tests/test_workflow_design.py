@@ -426,6 +426,79 @@ def _change(service, state, operation, request_id=None, **payload):
     })
 
 
+def test_n8n_original_design_reaches_reviewed_install_and_run(tmp_path, workflow_design_review):
+    from pathlib import Path
+
+    source = tmp_path / "n8n.json"
+    source.write_bytes((Path(__file__).parent / "fixtures/n8n/single-item-if.json").read_bytes())
+    service = WorkflowService(tmp_path)
+    preview = service.workflow_design("preview_import_source", payload={
+        "format": "n8n", "path": source.name, "request_id": "import-preview",
+    })
+    opened = service.workflow_design("apply_import_source", payload={
+        "import_id": preview["import_id"], "report_sha256": preview["report_sha256"],
+        "expected_revision": preview["revision"], "request_id": "import-open",
+    })
+    work_id = opened["work_id"]
+    state = service.workflow_design("prepare_imported_source", work_id, {
+        "expected_revision": opened["design_revision"], "request_id": "n8n-prepare", "report_sha256": preview["report_sha256"],
+        "workflow_id": "n8n_reviewed", "design": {"rules": "保留原來源單筆條件與兩條出口"},
+        "success_criteria": ["輸出符合條件的具名 score"],
+        "golden_cases": [{"inputs": {}, "expected": {"result": {"score": 7}}}],
+    })
+    assert state["source_import"]["mapping_status"] == "exact" and state["source_import"]["mapped_graph_sha256"]
+    approved_draft = _confirm_draft(service, state)
+    tools = service.workflow_design("plan_tools", work_id)
+    assert tools["build_preflight"]["status"] == "ready"
+    review = workflow_design_review(approved_draft["proposal"])
+    critical, = review["policy"]["critical_steps"]
+    del review["variables"][f"check/{critical}/format/min"]
+    accepted = preview["redacted_preview"]["nodes"][3]["target_node_id"]
+    review["step_decisions"][critical]["critical"] = False
+    review["step_decisions"][accepted]["critical"] = True
+    review["policy"]["critical_steps"] = {accepted: {"machine": [
+        {"id": "fixture", "output": "item", "evaluator": "equals", "expected": {"score": 7}},
+    ]}}
+    final = _change(service, approved_draft, "review", review=review)
+    assert "classDef baseStep" in final["proposal"]["final_diagram"]
+    assert service.list_workflows() == []
+    service.workflow_design("submit_for_finalization", work_id, _approval(final))
+    built = _wait(service, work_id)
+    assert built["status"] == "finalized", built
+    scope = service.workflow_design("preview_install", work_id)
+    installed = _change(service, built, "install", scope_hash=scope["scope_hash"], user_text="是")
+    assert installed["finalization"]["installation"]["status"] == "installed"
+    request = tmp_path / "input.json"
+    request.write_text('{"inputs": {}}', encoding="utf-8")
+    run = service.run_workflow_sync({"task": "n8n_reviewed", "source": request})
+    assert run["blueprint"]["outputs"] == {"result": {"score": 7}}
+
+
+def test_import_source_two_hosts_open_one_original_draft(tmp_path):
+    from pathlib import Path
+
+    fixture = Path(__file__).parent / "fixtures/n8n/single-item-if.json"
+    (tmp_path / "source.json").write_bytes(fixture.read_bytes())
+    service = WorkflowService(tmp_path)
+    preview = service.workflow_design("preview_import_source", payload={
+        "format": "n8n", "path": "source.json", "request_id": "shared-preview",
+    })
+    payload = {"import_id": preview["import_id"], "expected_revision": preview["revision"],
+               "report_sha256": preview["report_sha256"], "request_id": "open-once"}
+
+    def apply():
+        return WorkflowService(tmp_path).workflow_design("apply_import_source", payload=payload)
+
+    with ThreadPoolExecutor(max_workers=2) as hosts:
+        first, second = (hosts.submit(apply) for _ in range(2))
+        assert first.result() == second.result()
+    original = first.result()
+    with pytest.raises(FlowError) as other:
+        service.workflow_design("apply_import_source", payload={**payload, "request_id": "separate-open"})
+    assert other.value.code == "REVISION_CONFLICT" and other.value.details["work_id"] == original["work_id"]
+    assert original["design_revision"] == 1 and original["executable"] is False
+
+
 def test_draft_mermaid_gates_tool_lookup_and_reopens_after_process_change(tmp_path, monkeypatch):
     from flow_base.graph import builder, capabilities
 

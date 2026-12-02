@@ -619,6 +619,14 @@ def _studio_write(service, store, state, operation, body, request_id, request_ha
     }
     if operation == "prepare":
         updates["workflow_id"] = outcome["graph"]["workflow"]["id"]
+        if source := state.get("source_import"):
+            if studio_operation == "prepare_n8n_draft":
+                updates["source_import"] = {
+                    **source, "mapping_status": "exact", "mapped_graph_sha256": digest(outcome["graph"]),
+                }
+            else:
+                updates["source_import"] = {key: value for key, value in source.items() if key != "mapped_graph_sha256"}
+                updates["source_import"]["mapping_status"] = "edited"
         confirmation = state.get("draft_confirmation")
         updates["draft_confirmation"] = (
             confirmation
