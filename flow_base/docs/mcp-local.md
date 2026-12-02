@@ -7,7 +7,7 @@ RoutineKeel 的 MCP 入口只處理短時間的提交、查詢和取消。任務
 ## 啟動順序
 
 1. 在完整產品根目錄準備共用環境。Windows 用 `& .\start.ps1 --prepare-only`，macOS／Linux 用 `sh ./start.sh --prepare-only`。啟用收據同時驗證底座、Studio 與 MCP。
-2. 以就緒收據的 `result.python` 作為 MCP 的 `command`，參數為 `-X utf8 -I -m flow_base --workspace <工作區根目錄> mcp-stdio`。讓 `stdout` 專供 MCP 協定訊息，診斷由 stderr 或本機檔案提供。
+2. 以就緒收據的 `result.python` 作為 MCP 的 `command`，參數為 `-X utf8 -I -B -m flow_base --workspace <工作區根目錄> mcp-stdio`。讓 `stdout` 專供 MCP 協定訊息，診斷由 stderr 或本機檔案提供。
 3. 使用佇列時，另從 `flow_base/` 開啟 `queue_worker.bat`（Windows）、`queue_worker.command`（macOS）或 `queue_worker.sh`（Linux）。保留該程序以領取工作，可用 Ctrl+C 停止。
 4. 先 `plan_workflow`，再 `submit_workflow` 並記下 `execution_id`。同一 `idempotency_key` 和相同規格重送會回原 ID。`get_workflow_status` 提供執行進度、`run_id` 與輪詢間隔，`get_workflow_result` 提供已驗證成果與審閱狀態。以 `cancel_workflow` 取消工作，正在執行的 Run 以終態確認是否停止。
 
@@ -19,6 +19,8 @@ uv run --locked --project flow_base --extra mcp flow_base --workspace <工作區
 ```
 
 MCP 工具：`list_workflows`、`describe_workflow`、`plan_workflow`、`submit_workflow`、`get_workflow_status`、`get_workflow_result`、`cancel_workflow`。CLI 也有 `submit`、`execution-status`、`execution-result`、`execution-cancel`、`queue-worker`，共用相同 Service。CLI 原有 `run` 仍可同步執行，不受佇列模式影響。
+
+`doctor` 提供與 CLI `doctor --format=json` 相同的唯讀診斷。`checks` 保留原有環境檢查，`observations` 提供 `queue`、`worker`、`versions` 和 `product`。個別項目含觀測時間、問題代碼和查詢入口。資料庫忙碌時回傳 `DB_BUSY`，仍提供可獨立讀取的環境與套件觀測。[工作區診斷](user-guide.md#檢查本機工作區)
 
 0.2.13 新增 `preview_workflow_update`、`update_workflow`、`rollback_workflow_update`、`recover_workflow_update`。使用者要求以附件更新既有流程時，宿主先將指定 ZIP 放入工作區，再預覽並以回傳的 plan_hash 套用；不需手動解壓或覆蓋。更新工具只處理套件檔，不執行附件程式，也不啟動模型。設定、成果、歷史與快取保留；執行中／排隊工作會阻擋更新。CLI／復原及限制見 [流程更新](workflow-updates.md)。
 

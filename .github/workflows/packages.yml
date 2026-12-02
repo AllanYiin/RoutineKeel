@@ -42,6 +42,12 @@ jobs:
       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && !inputs.product_only)
     uses: ./.github/workflows/studio-acceptance.yml
 
+  wheel-acceptance:
+    if: >-
+      github.event_name == 'pull_request' ||
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && !inputs.product_only)
+    uses: ./.github/workflows/wheel-acceptance.yml
+
   build:
     if: >-
       github.event_name == 'pull_request' ||
@@ -75,7 +81,6 @@ jobs:
           RELEASE_CHANNEL: ${{ github.event_name == 'workflow_dispatch' && inputs.publish_release && !inputs.product_only && 'release' || 'candidate' }}
         run: python tools/verify_product_release.py --release dist/release --manifest-only --expect-channel "$RELEASE_CHANNEL"
       - name: Keep verified release assets
-        if: github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: release-packages
@@ -121,7 +126,6 @@ jobs:
 
   integrated-product:
     needs: build
-    if: github.event_name == 'workflow_dispatch'
     strategy:
       fail-fast: false
       matrix:
@@ -156,7 +160,7 @@ jobs:
           retention-days: 7
 
   publish:
-    needs: [quality, build, platform-acceptance, studio-acceptance, integrated-product]
+    needs: [quality, build, platform-acceptance, studio-acceptance, integrated-product, wheel-acceptance]
     if: >-
       github.event_name == 'workflow_dispatch' &&
       github.ref == 'refs/heads/main' &&
@@ -166,34 +170,70 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: write
+      attestations: write
+      id-token: write
     concurrency:
       group: release-${{ github.sha }}
       cancel-in-progress: false
     steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: release-packages
           path: packages
+      - name: Check exact release files before signing
+        run: python tools/verify_product_release.py --release packages --manifest-only --expect-channel release
+      - name: Attest the public ZIPs and their release manifests
+        id: attest
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: |
+            packages/*.zip
+            packages/SHA256SUMS
+            packages/versions.json
       - name: Publish verified packages to GitHub Releases
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          ATTESTATION_BUNDLE: ${{ steps.attest.outputs.bundle-path }}
         run: |
+          set -euo pipefail
+          test "$GH_REPO" = "AllanYiin/RoutineKeel"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           tag="build-$GITHUB_SHA"
-          if result=$(gh release view "$tag" --json isDraft,targetCommitish); then
-            jq -e --arg sha "$GITHUB_SHA" '.targetCommitish == $sha' <<< "$result" >/dev/null
-            if jq -e '.isDraft == false' <<< "$result" >/dev/null; then
-              echo "Release already published for $GITHUB_SHA."
-              exit 0
-            fi
-          else
-            gh release create "$tag" --draft --target "$GITHUB_SHA" \
-              --title "RoutineKeel ${GITHUB_SHA:0:12}" \
-              --notes "下載 RoutineKeel-workspace 完整安裝包。由根目錄啟動器準備 Studio 與底座的共用環境。參考流程 ZIP 位於 examples/workflows/，選定後解壓到 RoutineKeel 根目錄。SHA256SUMS 可校驗下載檔案。"
+          cp "$ATTESTATION_BUNDLE" packages/provenance.json
+          gh attestation trusted-root > packages/provenance-trusted-root.jsonl
+          python tools/verify_release_provenance.py --release packages --commit "$GITHUB_SHA" \
+            --offline --bundle packages/provenance.json --trusted-root packages/provenance-trusted-root.jsonl
+          ref="repos/$GH_REPO/git/ref/tags/$tag"
+          if ! gh api "$ref" >/dev/null 2>&1; then
+            gh api --method POST "repos/$GH_REPO/git/refs" -f "ref=refs/tags/$tag" -f "sha=$GITHUB_SHA" >/dev/null
           fi
-          (cd packages && sha256sum -c SHA256SUMS)
-          jq -e 'map(select(.folder == "RoutineKeel" and .channel == "release")) | length == 1' packages/versions.json >/dev/null
-          mapfile -t assets < <(jq -r '.[].file | "packages/" + .' packages/versions.json)
-          gh release upload "$tag" "${assets[@]}" packages/SHA256SUMS packages/versions.json --clobber
-          gh release edit "$tag" --draft=false
+          tag_commit=$(gh api "$ref" --jq 'select(.object.type == "commit") | .object.sha')
+          test "$tag_commit" = "$GITHUB_SHA"
+          if ! gh release view "$tag" --json isDraft >/dev/null 2>&1; then
+            gh release create "$tag" --verify-tag --draft \
+              --title "RoutineKeel ${GITHUB_SHA:0:12}" \
+              --notes "使用 SHA256SUMS 與 GitHub 建置證明核對下載資產。完整安裝包的根目錄啟動器可準備共用環境。"
+          fi
+          is_draft=$(gh release view "$tag" --json isDraft --jq '.isDraft')
+          if [ "$is_draft" = true ]; then
+            mapfile -t assets < <(jq -r '.[].file | "packages/" + .' packages/versions.json)
+            gh release upload "$tag" "${assets[@]}" packages/SHA256SUMS packages/versions.json \
+              packages/provenance.json packages/provenance-trusted-root.jsonl --clobber
+          fi
+          uploaded=$(mktemp -d)
+          trap 'rm -rf "$uploaded"' EXIT
+          gh release download "$tag" --dir "$uploaded" --pattern '*.zip' --pattern SHA256SUMS \
+            --pattern versions.json --pattern provenance.json --pattern provenance-trusted-root.jsonl
+          cmp packages/SHA256SUMS "$uploaded/SHA256SUMS"
+          cmp packages/versions.json "$uploaded/versions.json"
+          python tools/verify_release_provenance.py --release "$uploaded" --commit "$tag_commit" \
+            --offline --bundle "$uploaded/provenance.json" --trusted-root packages/provenance-trusted-root.jsonl
+          if [ "$is_draft" = true ]; then
+            gh release edit "$tag" --draft=false
+          fi

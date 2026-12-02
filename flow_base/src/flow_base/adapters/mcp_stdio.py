@@ -49,8 +49,8 @@ def create_server(workspace: Path | str):
                        ),
                        lifespan=lifespan)
 
-    def result(call):
-        if error := product_upgrade_error(service.workspace.root):
+    def result(call, *, allow_pending=False):
+        if not allow_pending and (error := product_upgrade_error(service.workspace.root)):
             return {'ok': False, 'error': {**error, 'error_id': None}}
         try:
             with studio.activate():
@@ -69,6 +69,20 @@ def create_server(workspace: Path | str):
             LOG.exception('MCP tool failed: %s', type(exc).__name__)
             return {'ok': False, 'error': {'code': 'UNEXPECTED_INTERNAL_ERROR',
                     'message': '本機工具發生未預期錯誤；請查看本機診斷紀錄。', 'error_id': None}}
+
+    @server.tool()
+    def doctor() -> dict:
+        """Inspect local runtime, Worker leases, queued age, SQLite visibility, and product integrity."""
+        return result(service.doctor, allow_pending=True)
+
+    @server.tool()
+    def workflow_timeline(work_id: str | None = None, execution_id: str | None = None, run_id: str | None = None,
+                          version_reference: str | None = None, cursor: str | None = None, limit: int = 50) -> dict:
+        """Read lifecycle evidence for exactly one work, execution, or Run ID."""
+        return result(lambda: service.workflow_timeline(work_id=work_id, execution_id=execution_id,
+                                                        run_id=run_id, version_reference=version_reference,
+                                                        cursor=cursor, limit=limit),
+                      allow_pending=True)
 
     @server.tool()
     def list_workflows() -> dict:

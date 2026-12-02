@@ -9,6 +9,7 @@ from dataclasses import dataclass
 
 from ..diagnostics import redact
 from ..runtime import FlowError, canonical, digest
+from ..storage.handoff_receipts import append_receipt, receipt
 
 
 @dataclass(frozen=True)
@@ -66,6 +67,11 @@ class BindingOperations:
         ).fetchone()
         return bool(state and state[0] in {"paused", "cancelled", "archived"})
 
+    def _receipt_scope(self, operation_id, generation, row):
+        evidence = {"operation_id": operation_id, "generation": generation, "scope_hash": row["scope_hash"]}
+        return {"issuer": "runtime", "stage": "binding." + row["kind"], "work_id": self.work_id,
+                "operation_key": digest([self.work_id, operation_id, generation]), "input_sha256": digest(evidence)}
+
     def work_stopped(self):
         with closing(self.runtime.connect()) as db:
             return self._work_stopped(db)
@@ -109,6 +115,15 @@ class BindingOperations:
             ).fetchone()):
                 return None
             generation = row["generation"] + 1
+            scope = self._receipt_scope(operation_id, generation, row)
+            approval = db.execute(
+                """SELECT json_extract(body,'$.origin.finalization_receipt_id')
+                   FROM blueprint_completion_revisions WHERE work_id=? ORDER BY revision DESC LIMIT 1""",
+                (self.work_id,),
+            ).fetchone()
+            append_receipt(db, **scope, status="intent",
+                           parent_receipt_ids=[approval[0]] if approval and approval[0] else (),
+                           evidence={"operation_id": operation_id, "generation": generation, "scope_hash": row["scope_hash"]})
             db.execute(
                 """UPDATE binding_operations SET status = 'claimed', generation = ?, lease_expires = ?, result = NULL
                    WHERE work_id = ? AND operation_id = ?""",
@@ -118,15 +133,23 @@ class BindingOperations:
 
     def finish(self, lease, *, succeeded, result):
         with closing(self.runtime.connect()) as db, db:
-            row = db.execute(
+            updated = db.execute(
                 """UPDATE binding_operations SET status = ?, result = ?, lease_expires = NULL
                    WHERE work_id = ? AND operation_id = ? AND generation = ?
                      AND status = 'claimed' AND lease_expires > ?""",
                 ("succeeded" if succeeded else "failed", canonical(result), self.work_id,
                  lease.operation_id, lease.generation, time.time()),
             )
-            if row.rowcount != 1:
+            if updated.rowcount != 1:
                 raise FlowError("REVISION_CONFLICT", "綁定子工作認領已過期或變更，結果未被採用。")
+            row = db.execute("SELECT kind,scope_hash FROM binding_operations WHERE work_id=? AND operation_id=?",
+                             (self.work_id, lease.operation_id)).fetchone()
+            scope = self._receipt_scope(lease.operation_id, lease.generation, row)
+            intent = receipt(db, status="intent", **{key: scope[key] for key in ("issuer", "stage", "operation_key")})
+            append_receipt(db, **scope, status="committed", parent_receipt_ids=[intent["receipt_id"]] if intent else (),
+                           evidence={"operation_id": lease.operation_id, "generation": lease.generation,
+                                     "scope_hash": row["scope_hash"], "result_sha256": digest(result),
+                                     "result_status": "succeeded" if succeeded else "failed"})
 
     def results(self):
         with closing(self.runtime.connect()) as db:

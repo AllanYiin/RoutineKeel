@@ -104,6 +104,10 @@ class SQLiteRepository:
                 required.add("studio_pattern_extractions")
             if SCHEMA_VERSION >= 18:
                 required |= {"studio_pattern_improvements", "studio_pattern_improvement_revisions"}
+            if SCHEMA_VERSION >= 20:
+                required.add("studio_handoff_receipts")
+            if SCHEMA_VERSION >= 21:
+                required.add("studio_release_handoff_receipts")
             actual = {
                 row[0]
                 for row in self.connection.execute(

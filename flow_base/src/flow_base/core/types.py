@@ -53,6 +53,7 @@ class SubmitRequest(StartRequest):
 class SubmitResult(Immutable):
     contract_version: Literal['1.0'] = '1.0'
     execution_id: str
+    receipt_id: str | None = None
     status: Literal['queued', 'dispatching', 'running', 'cancel_requested',
                     'succeeded', 'failed', 'interrupted', 'cancelled']
     run_id: str | None = None
@@ -73,7 +74,7 @@ class PlanResult(Immutable):
     contract_version: Literal['1.0'] = '1.0'
     plan: dict
     execution_spec_hash: str | None = None
-    flow_id_status: Literal['registered', 'provisional']
+    flow_id_status: Literal['registered', 'provisional', 'unavailable']
     estimates_status: Literal['declared', 'unknown']
 
     @model_validator(mode='after')

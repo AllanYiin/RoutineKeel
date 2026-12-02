@@ -3,15 +3,20 @@ import ast
 import json
 import os
 import re
+import sqlite3
 import subprocess
 import sys
 from argparse import Namespace
+from contextlib import closing
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
 from flow_base.cli import diagnostic_command, emit_error
 from flow_base.contracts import Step, Workflow
 from flow_base.core.lifecycle import RunStore
+from flow_base.core.queue import QueueStore
+from flow_base.core.service import WorkflowService
 from flow_base.engine import Adapter, run_workflow
 from flow_base.observability.commands import doctor
 from flow_base.observability.errors import (
@@ -25,7 +30,10 @@ from flow_base.presentation import Reporter
 from flow_base.runtime import FlowError, Runtime, require_space, run_process
 from flow_base.storage.artifacts import build_artifact_set
 from flow_base.storage.delivery import rollback_delivery, write_version_manifest
+from flow_base.storage.migrations import MIGRATIONS
+from flow_base.storage.readonly import StateObservation
 from flow_base.workspace import Workspace
+from test_readonly_state import file_evidence
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -35,6 +43,42 @@ def _cli(root, *arguments):
     env['PYTHONPATH'] = str(ROOT / 'flow_base/src')
     return subprocess.run([sys.executable, '-m', 'flow_base', '--workspace', str(root),
                            *map(str, arguments)], env=env, capture_output=True, text=True, timeout=30, check=False)
+
+
+def test_timeline_returns_runtime_evidence_when_studio_is_unreadable(tmp_path):
+    service = WorkflowService(tmp_path)
+    started = service.workflow_design('start', payload={'name': '診斷案例', 'task': '處理內容', 'request_id': 'start'})
+    work_id = started['work_id']
+    healthy = service.workflow_timeline(work_id=work_id)
+    assert {item['source'] for item in healthy['events']} >= {'studio.handoff', 'runtime.handoff'}
+    studio = tmp_path / 'share_states' / 'workflow_studio' / 'studio.sqlite3'
+    studio.write_bytes(b'fixture unavailable database')
+    before = file_evidence(tmp_path)
+    process = _cli(tmp_path, 'workflow-timeline', '--work-id', work_id)
+    assert process.returncode == 0, process.stderr
+    result = json.loads(process.stdout)['result']
+    assert result['status'] == 'partial' and result['selector'] == {'work_id': work_id}
+    assert any(item['name'] == 'studio' and item['code'] == 'SCHEMA_MISMATCH' for item in result['sources'])
+    assert any(item['source'] == 'runtime.design' for item in result['events'])
+    assert file_evidence(tmp_path) == before
+
+
+def test_timeline_holds_cursor_if_a_previously_pinned_source_is_temporarily_unavailable(tmp_path, monkeypatch):
+    from flow_base.observability import timeline
+
+    service = WorkflowService(tmp_path)
+    started = service.workflow_design('start', payload={'name': '分頁案例', 'task': '查工作', 'request_id': 'start'})
+    work_id = started['work_id']
+    first = service.workflow_timeline(work_id=work_id, limit=1)
+    cursor = first['next_cursor']
+    assert cursor
+    with monkeypatch.context() as outage:
+        outage.setattr(timeline, 'read_state', lambda source, query: StateObservation(code='DB_BUSY'))
+        observed = WorkflowService(tmp_path).workflow_timeline(work_id=work_id, cursor=cursor, limit=1)
+    assert observed['paging_held'] and observed['next_cursor'] == cursor and observed['status'] == 'partial'
+    resumed = WorkflowService(tmp_path).workflow_timeline(work_id=work_id, cursor=cursor, limit=200)
+    assert not resumed['paging_held']
+    assert any(event['source'] == 'studio.handoff' for event in first['events'] + resumed['events'])
 
 
 def test_every_base_flow_error_has_chinese_guidance_and_actions():
@@ -152,6 +196,81 @@ def test_doctor_reports_corrupt_sqlite_without_repair(tmp_path):
     assert sqlite['status'] == 'error'
     assert database.read_bytes() == b'not a sqlite database'
     assert not (database.parent / 'state.sqlite3.before-v001.sqlite3').exists()
+
+
+def test_doctor_reports_newer_schema_without_migration(tmp_path):
+    runtime = Runtime(tmp_path / 'share_states')
+    runtime.initialize()
+    schema = MIGRATIONS[-1].VERSION + 1
+    with closing(runtime.connect()) as writer:
+        writer.execute(f'PRAGMA user_version={schema}')
+    before = file_evidence(tmp_path)
+    result = doctor(Workspace(tmp_path))
+    sqlite = next(item for item in result['checks'] if item['name'] == 'sqlite')
+    assert sqlite['code'] == 'SCHEMA_TOO_NEW' and sqlite['schema_version'] == schema
+    assert file_evidence(tmp_path) == before
+
+
+def test_doctor_reports_queue_age_and_authoritative_lease_from_live_wal(tmp_path):
+    root = tmp_path / 'workspace'
+    runtime = Runtime(root / 'share_states')
+    queue = QueueStore(runtime)
+    options = {'workflow_id': 'copy', 'flow_id': 'flow_fixture', 'source': 'in', 'output': 'out',
+               'overrides': {}, 'offline': True, 'spec_hash': 'spec'}
+    stale = queue.submit(**options)['execution_id']
+    active = queue.submit(**options)['execution_id']
+    now = datetime.now(UTC)
+    with closing(runtime.connect()) as writer:
+        writer.execute('PRAGMA wal_autocheckpoint=0')
+        writer.execute('UPDATE execution_queue SET submitted_at=? WHERE execution_id=?',
+                       ((now - timedelta(seconds=301)).isoformat(), stale))
+        writer.execute("UPDATE execution_queue SET submitted_at=?,status='running',worker_token='fixture',lease_expires_at=? "
+                       'WHERE execution_id=?', ((now - timedelta(seconds=600)).isoformat(), now.timestamp() + 60, active))
+        writer.commit()
+        before = file_evidence(root)
+        result = doctor(Workspace(root))
+        checks = {item['name']: item for item in result['checks'] + result['observations']}
+        assert checks['sqlite']['source']['freshness'] == 'live'
+        assert checks['sqlite']['wal_bytes'] > 0 and checks['sqlite']['wal_visible']
+        assert checks['queue']['oldest']['execution_id'] == stale
+        assert checks['queue']['code'] == 'QUEUE_OLDEST_AGED'
+        assert 301 <= checks['queue']['age_seconds'] < 600
+        assert checks['queue']['threshold_seconds'] == 300
+        assert checks['queue']['follow_up']['arguments'] == {'execution_id': stale}
+        assert checks['worker']['code'] == 'WORKER_LEASE_CURRENT'
+        assert checks['worker']['leases'][0]['id'] == active
+        assert all(item['observed_at'] and item['scope'] and item['query']['mcp'] == 'doctor' for item in checks.values())
+        assert file_evidence(root) == before
+        writer.execute('UPDATE execution_queue SET lease_expires_at=? WHERE execution_id=?', (now.timestamp() - 1, active))
+        writer.commit()
+        assert next(item for item in doctor(Workspace(root))['observations'] if item['name'] == 'worker')['code'] == 'WORKER_LEASE_EXPIRED'
+
+
+def test_doctor_db_busy_preserves_independent_observations(tmp_path):
+    runtime = Runtime(tmp_path / 'share_states')
+    runtime.initialize()
+    with closing(sqlite3.connect(runtime.home / 'state.sqlite3')) as writer:
+        writer.execute('PRAGMA journal_mode=DELETE')
+        writer.execute('BEGIN EXCLUSIVE')
+        writer.execute('CREATE TABLE pending_example (value TEXT)')
+        before = file_evidence(tmp_path)
+        result = doctor(Workspace(tmp_path))
+        checks = {item['name']: item for item in result['checks'] + result['observations']}
+        assert checks['sqlite']['code'] == 'DB_BUSY'
+        assert checks['queue']['status'] == checks['worker']['status'] == 'unknown'
+        assert checks['versions']['runtime_version']
+        assert checks['product']['code'] == 'PRODUCT_MANIFEST_UNAVAILABLE'
+        assert file_evidence(tmp_path) == before
+
+
+def test_doctor_reports_manifest_mismatch_without_writes(tmp_path):
+    (tmp_path / 'workflows').mkdir()
+    (tmp_path / 'routinekeel-product.json').write_text('{}', encoding='utf-8')
+    before = file_evidence(tmp_path)
+    result = doctor(Workspace(tmp_path))
+    product = next(item for item in result['observations'] if item['name'] == 'product')
+    assert product['code'] == 'PRODUCT_MANIFEST_MISMATCH' and product['matches_manifest'] is False
+    assert file_evidence(tmp_path) == before
 
 
 def test_handler_contract_failure_maps_to_internal_catalog(workspace, monkeypatch):

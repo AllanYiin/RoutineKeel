@@ -1,7 +1,6 @@
 """Resolve versioned, verified workflow packages outside the installed catalog."""
 
 import re
-from contextlib import closing
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -159,11 +158,7 @@ def task_for_reference(workspace, reference, *, read_only):
     task = Task(folder, manifest, package_folder=package)
     task.version_reference = reference
     if read_only:
-        require((workspace.runtime.home / "state.sqlite3").is_file(), "找不到工作流定稿目錄。")
-        with closing(workspace.runtime.connect()) as db:
-            row = db.execute("SELECT flow_id FROM flows WHERE task_id=?", (manifest.id,)).fetchone()
-        task.flow_id = row["flow_id"] if row else "flow_" + digest({"task_id": manifest.id})[:32]
-        task.flow_id_status = "registered" if row else "provisional"
+        workspace.set_read_only_flow_identities([task])
     else:
         task.flow_id = workspace.runtime.register_flow(
             manifest.id, manifest.version, task.fingerprint, manifest.title, preserve_existing=True

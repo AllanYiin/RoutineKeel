@@ -178,7 +178,9 @@ def test_failure_during_promotion_restores_previous_result(tmp_path, fault):
         assert row[0] == 'aborted'
 
 
-@pytest.mark.parametrize('crash_point', ['after_new_copy:report.json', 'after_pointer'])
+@pytest.mark.parametrize('crash_point', [
+    'promotion_intent', 'version_renamed', 'db_staged', 'after_new_copy:report.json', 'after_pointer', 'after_db_publish',
+])
 def test_crash_mid_mirror_is_recovered_from_journal(tmp_path, crash_point):
     runtime = Runtime(tmp_path / 'share_states')
     store = RunStore(runtime)
@@ -209,10 +211,25 @@ def test_crash_mid_mirror_is_recovered_from_journal(tmp_path, crash_point):
     with runtime.connect() as db:
         db.execute("UPDATE run_executions SET lease_expires_at='0' WHERE run_id=?", (second_run,))
     Runtime(runtime.home).initialize()  # project reopen reconciles the lost supervisor, then the journal
+    if crash_point == 'after_db_publish':
+        receipt = store.delivery_receipt(second_run, 'committed')
+        replay = promote_staging(output, stage, second_run, store)
+        assert promote_staging(output, stage, second_run, store) == replay
+        assert replay['delivery_id'] == receipt['delivery_id']
+        assert (output / 'artifacts/result.txt').read_text() == 'two'
+        with runtime.connect() as db:
+            assert db.execute('SELECT status FROM deliveries WHERE run_id=?', (second_run,)).fetchall()[0][0] == 'published'
+            assert db.execute('SELECT COUNT(*) FROM deliveries WHERE run_id=?', (second_run,)).fetchone()[0] == 1
+        return
     assert (output / 'artifacts/result.txt').read_text() == 'one'
     assert read_json(delivery_root(output) / 'current.json') == previous_pointer
+    assert store.delivery_receipt(second_run, 'superseded')['reason'] == 'DELIVERY_ABORTED'
     with runtime.connect() as db:
-        assert db.execute('SELECT status FROM deliveries WHERE run_id=?', (second_run,)).fetchone()[0] == 'aborted'
+        staged = db.execute('SELECT status FROM deliveries WHERE run_id=?', (second_run,)).fetchone()
+        if crash_point in {'promotion_intent', 'version_renamed'}:
+            assert staged is None
+        else:
+            assert staged[0] == 'aborted'
         assert db.execute('SELECT execution_status FROM run_executions WHERE run_id=?', (second_run,)).fetchone()[0] == 'interrupted'
 
 

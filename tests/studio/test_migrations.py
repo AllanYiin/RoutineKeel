@@ -30,6 +30,51 @@ def test_migration_idempotent_backup_and_restore(tmp_path):
         SQLiteRepository.restore(snapshot, root)
 
 
+def test_v020_preserves_legacy_interview_and_reports_verified_legacy_link(tmp_path, monkeypatch):
+    from workflow_studio.conversation.facade import dispatch
+    from workflow_studio.storage import sqlite
+
+    workspace = tmp_path / "workspace"
+    params = {"name": "原專案", "task": "原工作", "request_id": "legacy-start"}
+    with monkeypatch.context() as previous:
+        previous.setattr(sqlite, "SCHEMA_VERSION", 19)
+        with StudioService.open_workspace(workspace) as studio:
+            original = dispatch(studio, workspace, "create", params)
+    with StudioService.open_workspace(workspace) as studio:
+        assert studio.repository.schema_version == SCHEMA_VERSION
+        result = dispatch(
+            studio,
+            workspace,
+            "create",
+            {
+                **params,
+                "_handoff": {
+                    "work_id": "design_" + "1" * 32,
+                    "operation_key": "2" * 64,
+                    "input_sha256": "3" * 64,
+                    "parent_receipt_id": "receipt_" + "4" * 32,
+                },
+            },
+        )
+        evidence = result.pop("handoff_receipt")
+        assert result == original and evidence["status"] == "legacy_link"
+        assert "receipt_id" not in evidence
+        assert (
+            studio.repository.connection.execute(
+                "SELECT count(*) FROM studio_handoff_receipts"
+            ).fetchone()[0]
+            == 0
+        )
+        (backup,) = (studio.repository.root / "backups").glob("before-v019-*.sqlite3")
+    restored = SQLiteRepository.restore(backup, tmp_path / "restored")
+    with sqlite3.connect(restored) as db:
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 19
+        assert (
+            db.execute("SELECT project_id FROM studio_projects").fetchone()[0]
+            == original["project_id"]
+        )
+
+
 def test_corrupt_backup_rejected_without_target(tmp_path):
     repo = SQLiteRepository(tmp_path / "source")
     snapshot = repo.backup()

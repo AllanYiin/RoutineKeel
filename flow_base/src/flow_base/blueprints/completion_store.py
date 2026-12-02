@@ -4,7 +4,45 @@ import json
 import sqlite3
 from contextlib import closing
 
-from ..runtime import FlowError, canonical
+from ..runtime import FlowError, canonical, digest
+from ..storage.handoff_receipts import append_receipt, receipt
+
+
+def _capture_build(db, previous, state):
+    trial = state.get("trial", {})
+    build_id, input_sha256 = trial.get("build_id"), trial.get("key")
+    if not build_id or not input_sha256:
+        return
+    origin = state.get("origin") or {}
+    work_id = origin.get("workflow_design_id") or state["work_id"]
+    scope = {"issuer": "runtime", "stage": "blueprint.build", "operation_key": build_id}
+    evidence = {"build_id": build_id, "draft_id": state["draft_id"], "completion_id": state["work_id"]}
+    if state["status"] == "trial_queued" and build_id != previous.get("trial", {}).get("build_id"):
+        state.pop("build_receipt_id", None)
+        approval = origin.get("finalization_receipt_id")
+        append_receipt(db, **scope, work_id=work_id, input_sha256=input_sha256, status="intent",
+                       parent_receipt_ids=[approval] if approval else (), evidence=evidence)
+    candidate = state.get("candidate")
+    if not candidate or candidate.get("status") != "verified" or candidate == previous.get("candidate"):
+        return
+    if candidate.get("build_id") != build_id:
+        raise FlowError("STATE_CONFLICT", "候選建置與原試做識別碼不符。")
+    intent = receipt(db, **scope, status="intent")
+    scope_hashes = {item["request_hash"] for item in state.get("qualification", {}).values()
+                    if (item.get("report") or {}).get("verdict") == "PASS" and item.get("request_hash")}
+    qualification = [] if not scope_hashes else [row[0] for row in db.execute(
+        """SELECT receipt_id FROM handoff_receipts WHERE work_id=? AND stage='binding.qualify'
+           AND status='committed' AND json_extract(evidence_json,'$.result_status')='succeeded'
+           AND json_extract(evidence_json,'$.scope_hash') IN (SELECT value FROM json_each(?))
+           ORDER BY created_at, receipt_id""",
+        (state["work_id"], canonical(sorted(scope_hashes))),
+    )]
+    state["build_receipt_id"] = append_receipt(
+        db, **scope, work_id=work_id, input_sha256=input_sha256, status="committed",
+        parent_receipt_ids=([intent["receipt_id"]] if intent else []) + qualification,
+        evidence={**evidence, "package_sha256": candidate["archive_sha256"],
+                  "qualification_sha256": digest(candidate.get("capability_evidence"))},
+    )
 
 
 def _events(previous, state):
@@ -153,14 +191,39 @@ class CompletionStore:
             raise FlowError("REVISION_CONFLICT", "同一補強請求識別碼已用於其他內容。")
         return json.loads(row["body"]) if row else None
 
-    def save(self, state, request_id, request_hash):
+    def begin_handoff(self, work_id, request_id, request_hash, *, stage, evidence):
+        self.runtime.initialize(recover_runs=False)
+        scope = {
+            "issuer": "runtime", "stage": stage,
+            "operation_key": digest([work_id, request_id]), "input_sha256": request_hash,
+            "work_id": work_id,
+        }
         with closing(self.runtime.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            intent = append_receipt(db, **scope, status="intent", evidence=evidence)
+        return scope, intent
+
+    def save(self, state, request_id, request_hash, *, handoff=None, receipt_slot=None):
+        with closing(self.runtime.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
             row = db.execute(
                 "SELECT body FROM blueprint_completion_revisions WHERE work_id=? AND revision=?",
                 (state["work_id"], state["revision"] - 1),
             ).fetchone()
             previous = json.loads(row["body"]) if row else {}
             state = {**state, "events": _events(previous, state)}
+            if state["work_id"].startswith("completion_"):
+                _capture_build(db, previous, state)
+            if handoff is not None:
+                scope, parents, evidence = handoff
+                state["handoff_receipt_id"] = append_receipt(
+                    db, **scope, status="committed", parent_receipt_ids=parents,
+                    evidence={**evidence, "design_revision": state["revision"], "design_sha256": digest(state)},
+                )
+                if receipt_slot:
+                    state["approval_receipts"] = {
+                        **state.get("approval_receipts", {}), receipt_slot: state["handoff_receipt_id"],
+                    }
             db.execute(
                 "INSERT INTO blueprint_completion_revisions VALUES(?,?,?,?,?)",
                 (

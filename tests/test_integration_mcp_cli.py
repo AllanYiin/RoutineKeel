@@ -20,6 +20,7 @@ def test_stdio_query_matches_cli_queue_status_and_result(workspace):
     cli(workspace, 'queue-worker', '--once', '--poll-interval', '0.1')
     cli_status = cli(workspace, 'execution-status', execution_id)['result']
     cli_result = cli(workspace, 'execution-result', execution_id)['result']
+    cli_timeline = cli(workspace, 'workflow-timeline', '--execution-id', execution_id)['result']
 
     async def check():
         params = StdioServerParameters(command=sys.executable,
@@ -36,5 +37,13 @@ def test_stdio_query_matches_cli_queue_status_and_result(workspace):
             result_data = json.loads(result.content[0].text)
             assert result_data['result']['run_id'] == cli_result['run_id']
             assert result_data['result']['artifacts'] == cli_result['artifacts']
+            result = await client.call_tool('workflow_timeline', {'execution_id': execution_id})
+            assert not result.is_error
+            mcp_timeline = json.loads(result.content[0].text)['result']
+            assert mcp_timeline['summary'] == cli_timeline['summary']
+            def pairs(items):
+                return [(item['source'], item['source_event_id']) for item in items]
+
+            assert pairs(mcp_timeline['events']) == pairs(cli_timeline['events'])
 
     asyncio.run(check())

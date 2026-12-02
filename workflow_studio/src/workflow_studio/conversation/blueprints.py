@@ -13,6 +13,7 @@ import zipfile
 from pathlib import Path
 
 from filelock import FileLock
+from routinekeel_contracts.approval import is_finalization_approval
 from routinekeel_contracts.graph_trials import trial_case_gaps
 from routinekeel_contracts.graph_validator import validate_blueprint
 from routinekeel_contracts.paths import safe_relative
@@ -430,16 +431,7 @@ def export(
             fail("這份定稿缺少初稿校閱回覆，請重新預覽並校閱初稿。")
         reply = user_text.strip().rstrip("。！.!").strip().casefold()
         if workflow_submission:
-            if reply not in {
-                "是",
-                "yes",
-                "送交工作流定稿",
-                "是，送交工作流定稿",
-                "確認送交工作流定稿",
-                "同意送交工作流定稿",
-                "請送交工作流定稿",
-                "submit for finalization",
-            }:
+            if not is_finalization_approval(user_text):
                 fail("請轉交使用者對本版流程明確送交工作流定稿的實際答覆。")
         elif reply not in {
             "確認定稿並匯出",
@@ -540,23 +532,29 @@ def export(
     if decision == "decline":
         return {"status": "declined", "project_id": project_id, "revision": state["revision"]}
     if workflow_submission:
-        revision = state["workflow_submission"]
-        # A replay has no in-memory archive, so it revalidates the historical source.
-        raw = (
-            approved_bytes
-            if approved_bytes is not None
-            else approved_archive(studio, revision, project_id)
-        )
-        return {
-            "status": "workflow_confirmed",
-            "project_id": project_id,
-            "revision": revision["revision"],
-            "workflow_id": revision["graph"]["workflow"]["id"],
-            "sha256": revision["sha256"],
-            "graph_sha256": digest(revision["graph"]),
-            "archive_data": base64.b64encode(raw).decode("ascii"),
-        }
+        return submission_result(studio, state, approved_bytes)
     return deliver(studio, state["blueprint_revision"], project_id)
+
+
+def submission_result(studio, state, raw=None):
+    project_id = state["project_id"]
+    if (
+        state.get("last_blueprint_decision", {}).get("decision") == "decline"
+        and state["phase"] == "collecting"
+    ):
+        return {"status": "declined", "project_id": project_id, "revision": state["revision"]}
+    revision = state["workflow_submission"]
+    if raw is None:
+        raw = approved_archive(studio, revision, project_id)
+    return {
+        "status": "workflow_confirmed",
+        "project_id": project_id,
+        "revision": revision["revision"],
+        "workflow_id": revision["graph"]["workflow"]["id"],
+        "sha256": revision["sha256"],
+        "graph_sha256": digest(revision["graph"]),
+        "archive_data": base64.b64encode(raw).decode("ascii"),
+    }
 
 
 def approved_archive(studio, revision, project_id):

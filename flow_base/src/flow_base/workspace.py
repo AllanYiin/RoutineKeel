@@ -6,11 +6,10 @@ import keyword
 import os
 import re
 import shutil
-import sqlite3
 import sys
 import tempfile
 import zipfile
-from contextlib import closing, nullcontext
+from contextlib import nullcontext
 from pathlib import Path, PurePosixPath
 from typing import Literal
 
@@ -120,23 +119,32 @@ class Workspace:
             task = Task(folder, manifest)
             result[manifest.id] = task
         if read_only:
-            from .runtime import digest
-            known = {}
-            database = self.runtime.home / 'state.sqlite3'
-            if database.is_file():
-                try:
-                    with closing(sqlite3.connect(database.as_uri() + '?mode=ro&immutable=1', uri=True)) as db:
-                        known = dict(db.execute('SELECT task_id,flow_id FROM flows'))
-                except sqlite3.Error:
-                    pass
-            for task in result.values():
-                task.flow_id = known.get(task.manifest.id) or 'flow_' + digest({'task_id': task.manifest.id})[:32]
-                task.flow_id_status = 'registered' if task.manifest.id in known else 'provisional'
+            self.set_read_only_flow_identities(result.values())
         else:
             for task in result.values():
                 m = task.manifest
                 task.flow_id = self.runtime.register_flow(m.id, m.version, task.fingerprint, m.title)
         return result
+
+    def set_read_only_flow_identities(self, tasks):
+        from .runtime import digest
+
+        if not tasks:
+            return
+        observation = self.runtime.read_state(lambda db: dict(db.execute('SELECT task_id,flow_id FROM flows')))
+        registered = observation.value or {}
+        for task in tasks:
+            task_id = task.manifest.id
+            task.flow_id_source = observation.source()
+            if task_id in registered:
+                task.flow_id = registered[task_id]
+                task.flow_id_status = 'registered'
+            elif observation.code in (None, 'DB_NOT_INITIALIZED'):
+                task.flow_id = 'flow_' + digest({'task_id': task_id})[:32]
+                task.flow_id_status = 'provisional'
+            else:
+                task.flow_id = None
+                task.flow_id_status = 'unavailable'
 
     def task(self, name, *, read_only=False):
         if isinstance(name, str) and "@" in name:
@@ -147,7 +155,7 @@ class Workspace:
                 return versioned
         tasks = self.discover(read_only=read_only)
         for task in tasks.values():
-            if task.flow_id == name:
+            if task.flow_id is not None and task.flow_id == name:
                 return task
         matches = [t for t in tasks.values() if name in {t.manifest.id, t.manifest.title, t.folder.name}]
         if len(matches) > 1:

@@ -317,6 +317,21 @@ def preview(workspace, relative):
 def dispatch(studio, workspace, action, params, *, runtime_python=None):
     """Ordinary transport data can propose an answer, never attest its author."""
     p = dict(params)
+    if "_handoff" in p:
+        from .handoff import perform
+
+        handoff = p.pop("_handoff")
+        return perform(
+            studio,
+            action,
+            p,
+            handoff,
+            lambda: _dispatch(studio, workspace, action, dict(p), runtime_python=runtime_python),
+        )
+    return _dispatch(studio, workspace, action, p, runtime_python=runtime_python)
+
+
+def _dispatch(studio, workspace, action, p, *, runtime_python=None):
     if action in {"preview_workflow_purge", "purge_workflow_projects"}:
         from ..project import purge
 

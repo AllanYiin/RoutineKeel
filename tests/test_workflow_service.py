@@ -1,18 +1,78 @@
 """Service contracts, read-only planning, and CLI parity."""
 import json
+import sqlite3
 import subprocess
 import sys
+from contextlib import closing
 
 import pytest
 from flow_base.contracts import Step, Workflow
+from flow_base.core.queue import QueueStore
 from flow_base.core.service import WorkflowService
 from flow_base.core.types import PlanRequest, ServiceError, StartRequest
+from flow_base.efficiency.budget import DispatchBudget
 from flow_base.engine import Adapter, run_workflow
 from flow_base.runtime import FlowError, atomic_json
 from flow_base.storage.delivery import delivery_root
 from flow_base.workspace import Workspace
 from pydantic import ValidationError
+from test_readonly_state import file_evidence
 from test_workspace import cli, completed_run
+
+
+def test_timeline_cursor_pins_late_backdated_rows_and_the_original_selector(tmp_path):
+    service = WorkflowService(tmp_path)
+    runtime = service.workspace.runtime
+    flow_id = runtime.register_flow('fixture', '1.0.0', 'fixture', 'Timeline fixture')
+    queue = QueueStore(runtime)
+    submitted = queue.submit(workflow_id='fixture', flow_id=flow_id, source='input', output='output',
+                             overrides={}, offline=True, spec_hash='fixture')
+    execution_id = submitted['execution_id']
+    queue.claim(execution_id, 'worker')
+    run_id = runtime.start_run(flow_id, 'input', 'output', idempotency_key='execution:' + execution_id)
+    queue.mark_running(execution_id, 'worker', run_id)
+    with closing(runtime.connect()) as writer:
+        writer.execute('SELECT count(*) FROM runs').fetchone()
+        before = file_evidence(tmp_path)
+        first = service.workflow_timeline(execution_id=execution_id, limit=2)
+        assert first['next_cursor'] and first['summary']['execution'][0]['run_id'] == run_id
+        assert file_evidence(tmp_path) == before
+    with closing(runtime.connect()) as db, db:
+        db.execute("INSERT INTO event_index VALUES (?,?,?,?,?,?,?)",
+                   ('late', run_id, None, 'late.probe', '2000-01-01T00:00:00+00:00', 'fixture', 0))
+    reopened = WorkflowService(tmp_path)
+    with pytest.raises(FlowError) as mismatched:
+        reopened.workflow_timeline(run_id=run_id, cursor=first['next_cursor'])
+    assert mismatched.value.code == 'INVALID_CONFIGURATION'
+    rest = reopened.workflow_timeline(execution_id=execution_id, cursor=first['next_cursor'], limit=200)
+    pages = first['events'] + rest['events']
+    assert ('runtime.events', 'late') not in {(row['source'], row['source_event_id']) for row in pages}
+    assert len(pages) == len({(row['source'], row['source_event_id']) for row in pages})
+    assert any(row['parent_refs'] and row['kind'] == 'queue.run_link' for row in pages)
+    fresh = reopened.workflow_timeline(run_id=run_id, limit=200)
+    assert any(row['source_event_id'] == 'late' for row in fresh['events'])
+
+
+def test_timeline_recovers_legacy_identity_and_surfaces_unknown_dispatch(tmp_path):
+    service = WorkflowService(tmp_path)
+    runtime = service.workspace.runtime
+    flow_id = runtime.register_flow('fixture', '1.0.0', 'fixture', 'Timeline fixture')
+    run_id = 'run_' + '1' * 32
+    with closing(runtime.connect()) as writer, writer:
+        writer.execute("INSERT INTO runs VALUES(?,?,?,?,?,?,?,?,?)",
+                       (run_id, flow_id, 'old-job', 'complete', 'private-input', 'private-output', 1, 2, None))
+    ledger = DispatchBudget(runtime)
+    assert ledger.reserve('original-operation', {f'run:{run_id}': {'requests': 1}}, {'requests': 1}) == 'reserved'
+    assert ledger.begin_send('original-operation')
+    assert ledger.require_reconciliation('original-operation')
+    result = service.workflow_timeline(run_id=run_id)
+    assert any(item['kind'] == 'run.legacy_link' and item['code'] == 'LEGACY_LINK' for item in result['events'])
+    pending, = result['recovery_pending']
+    assert pending['code'] == 'TOOL_RESULT_UNKNOWN'
+    assert pending['request_key'] == 'original-operation'
+    assert pending['next_action']['command'] == 'efficiency pending-dispatches'
+    assert 'private-input' not in json.dumps(result)
+    assert ledger.state('original-operation') == 'reconcile_required'
 
 
 def test_readonly_discovery_does_not_persist_missing_identity(workspace):
@@ -32,6 +92,47 @@ def test_readonly_discovery_does_not_persist_missing_identity(workspace):
     registered = Workspace(workspace).task(folder.name)
     assert registered.manifest.id == task.manifest.id
     assert registered.flow_id == task.flow_id
+
+
+def test_plan_and_run_identity_follow_active_wal_without_state_writes(workspace):
+    service = WorkflowService(workspace)
+    runtime = service.workspace.runtime
+    runtime.initialize()
+    database = runtime.home / 'state.sqlite3'
+    source = workspace / 'input.txt'
+    source.write_text('WAL identities', encoding='utf-8')
+    flow_id = 'flow_' + 'a' * 32
+    run_id = 'run_' + 'b' * 32
+    with closing(sqlite3.connect(database)) as writer:
+        writer.execute('PRAGMA wal_autocheckpoint=0')
+        writer.execute('INSERT INTO flows (flow_id,task_id,version,fingerprint,title,created,updated) VALUES(?,?,?,?,?,?,?)',
+                       (flow_id, 'ai_flow02', '1.0.0', 'fixture', 'Old official identity', 1, 1))
+        writer.execute('INSERT INTO runs (run_id,flow_id,source,output,status,started) VALUES(?,?,?,?,?,?)',
+                       (run_id, flow_id, str(source), str(workspace / 'out'), 'starting', 1))
+        writer.commit()
+        before = file_evidence(workspace)
+        task = service.workspace.task('ai_flow02', read_only=True)
+        assert task.flow_id == flow_id and task.flow_id_source['freshness'] == 'live'
+        request = PlanRequest(task='ai_flow02', source=source, output=workspace / 'out')
+        planned = service.plan_workflow(request)
+        assert planned.plan['flow_id'] == flow_id and planned.flow_id_status == 'registered'
+        assert planned.plan['flow_id_source']['freshness'] == 'live'
+        assert service.get_run_status(run_id)['run_id_source']['freshness'] == 'live'
+        assert file_evidence(workspace) == before
+
+    journal = database.with_name(database.name + '-journal')
+    journal.write_bytes(b'fixture for an unreadable hot journal')
+    before = file_evidence(workspace)
+    task = service.workspace.task('ai_flow02', read_only=True)
+    assert task.flow_id is None and task.flow_id_status == 'unavailable'
+    blocked = service.plan_workflow(request)
+    assert blocked.plan['flow_id'] is None and blocked.execution_spec_hash is None
+    assert blocked.flow_id_status == 'unavailable' and not blocked.plan['next_actions']
+    with pytest.raises(FlowError) as caught:
+        service.get_run_status(run_id)
+    assert caught.value.code == 'DB_BUSY'
+    assert caught.value.details['source']['freshness'] == 'unavailable'
+    assert file_evidence(workspace) == before
 
 
 def test_service_plan_is_read_only_and_keeps_legacy_plan_shape(workspace):

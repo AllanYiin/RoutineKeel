@@ -180,7 +180,7 @@ def test_upgrade_publish_resumes_after_backup_rename(upgrade, tmp_path, monkeypa
     assert upgrade.rollback_data(tmp_path, published)["status"] == "rolled_back"
 
 
-@pytest.mark.parametrize("interruption", [None, "before_activation", "after_activation"])
+@pytest.mark.parametrize("interruption", [None, "before_activation", "after_activation", "after_commit"])
 def test_upgrade_requires_current_scope_and_keeps_original_source(upgrade, tmp_path, monkeypatch, interruption):
     source, target = tmp_path / "old", tmp_path / "new"
     target.mkdir()
@@ -217,13 +217,16 @@ def test_upgrade_requires_current_scope_and_keeps_original_source(upgrade, tmp_p
                     or (interruption == "after_activation" and path == journal and data["status"] == "applied")):
                 raise OSError("interrupted activation")
             write_json(path, data)
+            if interruption == "after_commit" and path == journal and data["status"] == "applied":
+                raise OSError("interrupted activation")
 
         with monkeypatch.context() as failure:
             failure.setattr(upgrade, "write_json", interrupted_write)
             with pytest.raises(OSError, match="interrupted activation"):
                 command(*apply)
-        assert command("status", "--upgrade-id", plan["upgrade_id"])["status"] == "data_ready"
-        assert active.exists() == (interruption == "after_activation")
+        expected = "applied" if interruption == "after_commit" else "data_ready"
+        assert command("status", "--upgrade-id", plan["upgrade_id"])["status"] == expected
+        assert active.exists() == (interruption != "before_activation")
         assert (target / upgrade.PENDING_UPGRADE).is_file()
 
     applied = command(*apply)
@@ -232,14 +235,29 @@ def test_upgrade_requires_current_scope_and_keeps_original_source(upgrade, tmp_p
     assert not (target / upgrade.PENDING_UPGRADE).exists()
     assert command(*apply) == applied
     assert prepared == [True]
+    assert applied["applied_receipt"]["parent_receipt_ids"] == [applied["apply_intent"]["receipt_id"]]
 
     status = command("status", "--upgrade-id", plan["upgrade_id"])
     with pytest.raises(ValueError, match="rollback scope"):
         command("rollback", "--upgrade-id", plan["upgrade_id"], "--scope-hash", plan["scope_hash"])
-    rolled_back = command(
-        "rollback", "--upgrade-id", plan["upgrade_id"], "--scope-hash", status["rollback_scope_hash"],
-    )
+    rollback = ("rollback", "--upgrade-id", plan["upgrade_id"], "--scope-hash", status["rollback_scope_hash"])
+    write_json = upgrade.write_json
+
+    def stop_after_rollback_marker(path, data):
+        write_json(path, data)
+        if path == target / upgrade.PENDING_UPGRADE and data.get("operation") == "rollback":
+            raise OSError("rollback intent saved")
+
+    with monkeypatch.context() as failure:
+        failure.setattr(upgrade, "write_json", stop_after_rollback_marker)
+        with pytest.raises(OSError, match="rollback intent saved"):
+            command(*rollback)
+    with pytest.raises(ValueError, match="approved rollback"):
+        command(*apply)
+    rolled_back = command(*rollback)
     assert rolled_back["status"] == "rolled_back"
+    assert rolled_back["rollback_receipt"]["parent_receipt_ids"] == [rolled_back["rollback_intent"]["receipt_id"]]
+    assert command(*rollback) == rolled_back
     assert old_database.is_file() and not (target / upgrade.ACTIVE_PRODUCT).exists()
     assert command("preview", "--source", str(source))["upgrade_id"] != plan["upgrade_id"]
 

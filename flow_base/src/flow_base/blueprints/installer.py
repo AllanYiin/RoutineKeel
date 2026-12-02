@@ -10,6 +10,7 @@ import sys
 import tempfile
 import uuid
 import zipfile
+from datetime import UTC, datetime
 from pathlib import Path
 
 from ..execution.process import worker_environment
@@ -575,12 +576,21 @@ def checked_candidate(ws, dest, expected, *, check_live=True, repair_evidence=Fa
     return record, manifest, files, modes, h, bindings
 
 
-def install(ws, key, build, expected):
+def install(ws, key, build, expected, *, approval=None):
     require(isinstance(build, str) and re.fullmatch("[a-f0-9]{32}", build), "建置識別碼無效")
     dest = draft_dir(ws, key) / "builds" / build
     reject_links(dest)
     with package_lock(ws):
         ensure_no_pending(ws)
+        intent_path = dest / "installation-intent.json"
+        receipt_path = dest / "installation.json"
+        reject_links(intent_path)
+        reject_links(receipt_path)
+        intent = read_json(intent_path) if intent_path.is_file() else None
+        if intent is not None and not isinstance(intent, dict):
+            raise FlowError("RETRY_UNSAFE", "無法讀取原安裝意圖")
+        if intent is not None and intent.get("install_hash") != expected:
+            raise FlowError("IDEMPOTENCY_CONFLICT", "相同安裝操作鍵的套件指紋不同")
         record, manifest, files, modes, h, bindings = checked_candidate(ws, dest, expected, repair_evidence=True)
         tasks = ws.discover(read_only=True)
         current = tasks.get(manifest.id)
@@ -623,7 +633,38 @@ def install(ws, key, build, expected):
                     file.is_file() and sha256(file) == hashlib.sha256(body).hexdigest(),
                     "既有套件內容不同",
                 )
-        atomic_json(binding_path, bindings)
+        installation = {"workflow_id": manifest.id, "version": manifest.version,
+                        "target": target.relative_to(ws.root).as_posix(), "build_id": build,
+                        "package_sha256": h, "qualification_sha256": digest(record["evidence"]),
+                        "install_hash": expected}
+        identity = {"schema_version": 1, "issuer": "runtime", "stage": "package.install",
+                    "operation_key": digest([key, build]), "input_sha256": digest(installation), **installation}
+        if intent is not None and any(intent.get(field) != value for field, value in identity.items()):
+            raise FlowError("IDEMPOTENCY_CONFLICT", "相同安裝操作鍵的範圍或目標不同")
+        existing_receipt = read_json(receipt_path) if receipt_path.is_file() else None
+        if existing_receipt is not None:
+            if (not isinstance(existing_receipt, dict) or not current or existing_receipt.get("archive_sha256") != h
+                    or existing_receipt.get("build_id") != build or existing_receipt.get("workflow_id") != manifest.id):
+                raise FlowError("RETRY_UNSAFE", "原安裝收據與現有流程資料無法對帳")
+            handoff = existing_receipt.get("handoff_receipt")
+            if handoff is not None and (not isinstance(handoff, dict) or intent is None
+                                        or handoff.get("parent_receipt_ids") != [intent.get("receipt_id")]
+                                        or any(handoff.get(field) != value for field, value in identity.items())):
+                raise FlowError("RETRY_UNSAFE", "原安裝收據與安裝意圖無法對帳")
+            if not binding_path.is_file() or read_json(binding_path) != bindings:
+                raise FlowError("RETRY_UNSAFE", "原安裝收據的執行綁定無法對帳")
+            return {**existing_receipt, "status": "already_installed", "folder": str(target)}
+        if intent is None:
+            intent = {**identity, "receipt_id": "receipt_" + uuid.uuid4().hex,
+                      "status": "intent", "created_at": datetime.now(UTC).isoformat(),
+                      "parent_receipt_ids": approval["receipt_ids"] if approval else [],
+                      "target_preexisted": bool(current)}
+            if approval:
+                intent["work_id"] = approval["work_id"]
+            atomic_json(intent_path, intent)
+
+        if not binding_path.is_file() or read_json(binding_path) != bindings:
+            atomic_json(binding_path, bindings)
         if not current:
             with tempfile.TemporaryDirectory(prefix=".install-", dir=ws.root) as tmp:
                 stage = Path(tmp) / "package"
@@ -638,14 +679,18 @@ def install(ws, key, build, expected):
                     )
                 stage.rename(target)
         receipt = {
-            "status": "already_installed" if current else "installed",
+            "status": "already_installed" if intent["target_preexisted"] else "installed",
             "workflow_id": manifest.id,
             "version": manifest.version,
             "folder": str(target),
             "build_id": build,
             "archive_sha256": h,
+            "handoff_receipt": {**identity, "receipt_id": "receipt_" + uuid.uuid4().hex,
+                                "status": "committed", "created_at": datetime.now(UTC).isoformat(),
+                                "parent_receipt_ids": [intent["receipt_id"]],
+                                **({"work_id": intent["work_id"]} if "work_id" in intent else {})},
         }
         if pending := record["evidence"].get("deferred_acceptance"):
             receipt["case_acceptance"] = {"status": "pending_real_runs", "cases": pending["cases"]}
-        atomic_json(dest / "installation.json", receipt)
-        return receipt
+        atomic_json(receipt_path, receipt)
+        return {**receipt, "status": "already_installed" if current else "installed"}

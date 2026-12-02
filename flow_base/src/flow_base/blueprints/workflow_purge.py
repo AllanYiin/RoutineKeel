@@ -151,6 +151,14 @@ def _runtime_scope(db, workflow_id, work_ids, graph_hashes, draft_ids, *, histor
     add("graph_profiles", "workflow", profiles)
     add("binding_operations", "work_id", work_ids)
     add("blueprint_completion_revisions", "work_id", work_ids)
+    receipt_ids = {row[0] for row in found("handoff_receipts", "receipt_id", "work_id", work_ids)}
+    for label, values in (
+        ("flow_id", flow_ids), ("execution_id", {row[0] for row in queue}), ("run_id", run_ids),
+    ):
+        receipt_ids.update(row[0] for row in found(
+            "handoff_receipts", "receipt_id", f"json_extract(evidence_json,'$.{label}')", values,
+        ))
+    add("handoff_receipts", "receipt_id", receipt_ids)
     add("portable_binding_heads", "graph_hash", graph_hashes)
     add("portable_binding_locks", "graph_hash", graph_hashes)
     add("adapter_qualifications", "graph_hash", graph_hashes)

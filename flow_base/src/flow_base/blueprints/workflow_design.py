@@ -6,6 +6,8 @@ import re
 import sys
 from datetime import UTC, datetime
 
+from routinekeel_contracts.approval import is_finalization_approval
+
 from ..runtime import FlowError, digest
 from ..studio import design_preflight, studio_request
 from . import installer
@@ -167,17 +169,66 @@ def _host_contract(workspace):
     }
 
 
-def _save(store, current, changes, request_id, request_hash):
+def _save(store, current, changes, request_id, request_hash, *, handoff=None, receipt_slot=None):
     return store.save({
         **current, **changes,
         "revision": current.get("revision", 0) + 1,
         "updated_at": datetime.now(UTC).isoformat(),
-    }, request_id, request_hash)
+    }, request_id, request_hash, handoff=handoff, receipt_slot=receipt_slot)
+
+
+def _save_approval(store, state, approval, request_id, request_hash, *, field):
+    evidence = {"scope_hash": approval["scope_hash"], "user_reply_sha256": digest(approval["user_text"])}
+    if field == "installation_approval":
+        evidence.update(build_id=state["finalized"]["build_id"], package_sha256=approval["archive_sha256"])
+    scope, intent = store.begin_handoff(
+        state["work_id"], request_id, request_hash, stage="design." + field, evidence=evidence,
+    )
+    parents = [intent]
+    if state.get("handoff_receipt_id"):
+        parents.append(state["handoff_receipt_id"])
+    return _save(store, state, {field: approval}, request_id, request_hash,
+                 handoff=(scope, parents, evidence), receipt_slot=field)
+
+
+def _studio_handoff(service, store, work_id, request_id, request_hash, operation, params):
+    require("_handoff" not in params, "交接收據由底座保存。")
+    scope, intent = store.begin_handoff(
+        work_id, request_id, request_hash, stage="design.studio",
+        evidence={"operation": operation, "studio_request_sha256": digest([operation, params])},
+    )
+    context = {key: scope[key] for key in ("work_id", "operation_key", "input_sha256")}
+    result = studio_request(service.workspace.root, operation, {**params, "_handoff": {
+        **context, "parent_receipt_id": intent,
+    }})
+    receipt = result.pop("handoff_receipt", None)
+    if not isinstance(receipt, dict) or receipt.get("issuer") != "studio":
+        raise FlowError("HANDOFF_RESULT_UNAVAILABLE", "Studio 原結果缺少可核對的交接收據。")
+    if (receipt.get("project_id") != (params.get("project_id") or result.get("project_id"))
+            or type(receipt.get("studio_revision")) is not int
+            or receipt.get("studio_revision_id") != f"{receipt.get('project_id')}:{receipt.get('studio_revision')}"
+            or not re.fullmatch(r"[a-f0-9]{64}", str(receipt.get("studio_revision_sha256")))):
+        raise FlowError("HANDOFF_RESULT_UNAVAILABLE", "Studio 交接收據的專案或版次不符。")
+    evidence = {key: receipt[key] for key in ("project_id", "studio_revision_id", "studio_revision_sha256")}
+    parents = [intent]
+    if receipt.get("status") == "committed":
+        if (receipt.get("schema_version") != 1 or receipt.get("stage") != "studio." + operation
+                or receipt.get("parent_receipt_ids") != parents
+                or any(receipt.get(key) != value for key, value in context.items())
+                or not re.fullmatch(r"receipt_[a-f0-9]{32}", str(receipt.get("receipt_id")))):
+            raise FlowError("HANDOFF_RESULT_UNAVAILABLE", "Studio 收據與原設計交接不符。")
+        parents.append(receipt["receipt_id"])
+        evidence["studio_receipt_id"] = receipt["receipt_id"]
+    elif receipt.get("status") == "legacy_link":
+        evidence["studio_evidence"] = "legacy_link"
+    else:
+        raise FlowError("HANDOFF_RESULT_UNAVAILABLE", "Studio 原結果尚未確認。")
+    return result, receipt["studio_revision"], (scope, parents, evidence)
 
 
 def _public(state):
     public = {key: value for key, value in state.items()
-              if key not in {"source_id", "completion_request", "completion_id"}}
+              if key not in {"source_id", "completion_request", "completion_id", "handoff_receipt_id", "approval_receipts"}}
     if "finalized" in public:
         public["finalized"] = {key: value for key, value in public["finalized"].items() if key != "draft_id"}
     proposal = state.get("proposal")
@@ -259,6 +310,8 @@ def _start_completion(service, state):
 
     reserve(service.workspace, state["version_reference"], state["work_id"])
     origin = {"workflow_design_id": state["work_id"], "confirmed_choices": state["confirmed_choices"]}
+    if finalization_receipt := state.get("approval_receipts", {}).get("finalization"):
+        origin["finalization_receipt_id"] = finalization_receipt
     previous = CompletionStore(service.workspace.runtime).observe(state["completion_id"])
     if previous is not None and previous["draft_id"] == state["source_id"]:
         return service.blueprint_completion("status", state["completion_id"])
@@ -366,7 +419,7 @@ def _request_install(service, store, state, body, request_id, request_hash):
 
         from_design(service, {**state, "intent": "install"})
     approval = {**body, "reference": preview["reference"], "archive_sha256": preview["archive_sha256"]}
-    state = _save(store, state, {"installation_approval": approval}, request_id, request_hash)
+    state = _save_approval(store, state, approval, request_id, request_hash, field="installation_approval")
     return _view(service, store, state, install_workflow_design(service, store, state))
 
 
@@ -505,10 +558,12 @@ def _studio_write(service, store, state, operation, body, request_id, request_ha
                 and tuple(map(int, version.split("."))) > tuple(map(int, prior["version"].split("."))),
                 "從已定稿版本改版時須保留工作流識別並提高版本和修訂。")
         params["lineage"] = {"base_source_hash": base["source_sha256"], "improvement_id": digest(state["work_id"])}
-    outcome = studio_request(service.workspace.root, STUDIO_WRITES[operation], params)
+    outcome, studio_revision, handoff = _studio_handoff(
+        service, store, state["work_id"], request_id, request_hash, STUDIO_WRITES[operation], params,
+    )
     updates = {
         "status": "needs_review" if operation == "review" else "drafting",
-        "studio_revision": outcome.get("revision", state["studio_revision"] + 1),
+        "studio_revision": studio_revision,
         "proposal": outcome if operation in {"prepare", "review"} else None,
     }
     if operation == "prepare":
@@ -530,7 +585,7 @@ def _studio_write(service, store, state, operation, body, request_id, request_ha
         updates["questions"] = []
     if operation == "attach":
         updates["latest_attachment"] = outcome
-    return _public(_save(store, state, updates, request_id, request_hash))
+    return _public(_save(store, state, updates, request_id, request_hash, handoff=handoff))
 
 
 def _import_workflow(service, store, work_id, body, request_id, request_hash, *, shared):
@@ -832,21 +887,21 @@ def workflow_design(service, operation, work_id=None, payload=None):
                 body.setdefault("name", base["graph"]["workflow"]["id"])
                 body.setdefault("task", base["graph"]["workflow"]["goal"])
             require({"name", "task"} == set(body), "請提供工作流名稱與需求。")
-            # Editing a draft needs the state schema and does not recover workflow Runs.
-            runtime.initialize(recover_runs=False)
-            project = studio_request(service.workspace.root, "create", {**body, "request_id": work_id})
+            project, studio_revision, handoff = _studio_handoff(
+                service, store, work_id, request_id, request_hash, "create", {**body, "request_id": work_id},
+            )
             return _public(_save(store, {"work_id": work_id}, {
                 "intent": intent, "presentation": presentation, "status": "drafting", "project_id": project["project_id"],
-                "studio_revision": project["revision"],
+                "studio_revision": studio_revision,
                 **({"base_version": base, "workflow_id": base["graph"]["workflow"]["id"]} if base else {}),
-            }, request_id, request_hash))
+            }, request_id, request_hash, handoff=handoff))
 
         require(state is not None, "找不到這項工作流設計。")
         if type(expected) is not int or state["revision"] != expected:
             raise FlowError("REVISION_CONFLICT", "設計工作已更新，請先取得目前版次。")
         if operation == "confirm_draft":
             confirmation = confirmed_draft(state, body)
-            return _public(_save(store, state, {"draft_confirmation": confirmation}, request_id, request_hash))
+            return _public(_save_approval(store, state, confirmation, request_id, request_hash, field="draft_confirmation"))
         if operation == "confirm_import_bindings":
             return _confirm_import_bindings(service, store, state, body, request_id, request_hash)
         if operation == "export_share":
@@ -888,6 +943,28 @@ def workflow_design(service, operation, work_id=None, payload=None):
             if body["decision"] not in ("approve", "decline"):
                 raise FlowError("INVALID_CONFIGURATION", "定稿 decision 須為 approve 或 decline。",
                                 submission_error="decision")
+            if not isinstance(body["user_text"], str) or not body["user_text"].strip():
+                raise FlowError("BLUEPRINT_BLOCKED", "請先在對話確認目前顯示的藍圖摘要。")
+            if body["decision"] == "approve" and not is_finalization_approval(body["user_text"]):
+                raise FlowError("BLUEPRINT_BLOCKED", "請轉交使用者對本版流程明確送交工作流定稿的實際答覆。")
+            proposal = state["proposal"]
+            if body["proposal_id"] != proposal["proposal_id"]:
+                raise FlowError("BLUEPRINT_BLOCKED", "摘要已過期，請重新預覽。")
+            if body["decision"] == "approve":
+                if proposal.get("status") != "ready_for_confirmation" or body["review_hash"] != proposal.get("review_hash"):
+                    raise FlowError("BLUEPRINT_BLOCKED", "須先顯示完整定稿，並確認該版的定稿指紋。")
+                sections = proposal.get("review_sections") or {}
+                shown = body["shown_sections"]
+                expected_sections = {name: details["sha256"] for name, details in sections.items()}
+                if not sections or shown != expected_sections:
+                    supplied = shown if isinstance(shown, dict) else {}
+                    missing = [item["title"] for name, item in sections.items() if supplied.get(name) != item["sha256"]]
+                    message = "預填校閱清單含其他章節，請重新取得本版清單。"
+                    if missing:
+                        message = "請先在對話顯示並請使用者確認本版所有預填內容，缺少：" + "、".join(missing)
+                    if not sections:
+                        message = "這份設計缺少預填校閱清單，請重新預覽初稿。"
+                    raise FlowError("BLUEPRINT_BLOCKED", message)
             final_diagram = state["proposal"]["design_review"]["final_diagram"]
             if body.pop("shown_diagram_sha256") != diagram_hash(final_diagram):
                 raise FlowError("REVISION_CONFLICT", "請重新展示這一版定稿的 Mermaid 流程圖。",
@@ -902,15 +979,16 @@ def workflow_design(service, operation, work_id=None, payload=None):
             if body["decision"] == "approve":
                 require(all(row["key"] in recorded for row in questions),
                         "請在送交定稿前完成本版工具及驗收方式的選擇。")
-            approved = studio_request(service.workspace.root, "confirm_workflow_submission", {
-                **body, "project_id": state["project_id"], "expected_revision": state["studio_revision"],
-                "request_id": request_id,
-            })
+            approved, studio_revision, handoff = _studio_handoff(
+                service, store, work_id, request_id, request_hash, "confirm_workflow_submission",
+                {**body, "project_id": state["project_id"], "expected_revision": state["studio_revision"],
+                 "request_id": request_id},
+            )
             if approved["status"] == "declined":
                 return _public(_save(store, state, {
-                    "status": "drafting", "proposal": None, "studio_revision": approved["revision"],
+                    "status": "drafting", "proposal": None, "studio_revision": studio_revision,
                     "questions": [], "answers": recorded,
-                }, request_id, request_hash))
+                }, request_id, request_hash, handoff=handoff))
             source_id = installer.recover_embedded_draft(
                 service.workspace, base64.b64decode(approved["archive_data"], validate=True), approved["sha256"],
                 graph_hash=approved.get("graph_sha256"),
@@ -923,10 +1001,10 @@ def workflow_design(service, operation, work_id=None, payload=None):
                 "completion_request": completion_request,
                 "completion_id": "completion_" + digest(completion_request)[:32],
                 "version_reference": f"{workflow['id']}@{workflow['version']}",
-                "studio_revision": approved["revision"],
+                "studio_revision": studio_revision,
                 "answers": recorded, "confirmed_choices": choices,
                 "confirmation_text": body["user_text"],
-            }, request_id, request_hash)
+            }, request_id, request_hash, handoff=handoff, receipt_slot="finalization")
             return _view(service, store, state, _start_completion(service, state))
         if operation == "resolve":
             require(state.get("source_id") and isinstance(body.get("action"), str), "請指定工作定稿的補件動作。")

@@ -43,6 +43,42 @@ def test_retry_creating_project_does_not_create_a_second_interview(tmp_path):
         assert len(studio.projects.list()) == 1
 
 
+def test_runtime_attachment_replays_original_source_after_path_is_gone(tmp_path):
+    path = tmp_path / "notes.txt"
+    path.write_text("原附件內容", encoding="utf-8")
+    context = {
+        "work_id": "design_" + "a" * 32,
+        "operation_key": "b" * 64,
+        "input_sha256": "c" * 64,
+        "parent_receipt_id": "receipt_" + "d" * 32,
+    }
+    with StudioService.open_workspace(tmp_path) as studio:
+        project = dispatch(studio, tmp_path, "create", {"name": "附件", "task": "使用來源"})
+        params = {
+            "project_id": project["project_id"],
+            "expected_revision": project["revision"],
+            "request_id": "attach-1",
+            "path": str(path),
+            "_handoff": context,
+        }
+        result = dispatch(studio, tmp_path, "attach", params)
+    path.unlink()
+    with StudioService.open_workspace(tmp_path) as studio:
+        assert dispatch(studio, tmp_path, "attach", params) == result
+        with pytest.raises(StudioError) as conflict:
+            dispatch(studio, tmp_path, "attach", {**params, "path": str(tmp_path / "changed.txt")})
+        assert conflict.value.code == "REVISION_CONFLICT"
+        assert len(studio.sources.list(project["project_id"])) == 1
+        assert result["handoff_receipt"]["parent_receipt_ids"] == [context["parent_receipt_id"]]
+        assert result["handoff_receipt"]["studio_revision"] == project["revision"] + 1
+        assert (
+            studio.repository.connection.execute(
+                "SELECT count(*) FROM studio_handoff_receipts"
+            ).fetchone()[0]
+            == 1
+        )
+
+
 def test_text_reply_in_desktop_conversation_preserves_scope_and_words(tmp_path):
     with StudioService.open_workspace(tmp_path) as studio:
         state = dispatch(studio, tmp_path, "create", {"name": "案例", "task": "分類文件"})

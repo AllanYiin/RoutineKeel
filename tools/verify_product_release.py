@@ -10,12 +10,14 @@ import sys
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
+from datetime import datetime
 from pathlib import Path
 from time import perf_counter
 
 from product_bootstrap import owned, python_in
 from release import RELEASE_CHANNELS, verify_release_manifest
 from verify_product_baseline import extract, file_hash, release_package, seed_cache
+from verify_release_provenance import verify_provenance
 
 STATE = Path("flow_base/share_states")
 ACTIVE = STATE / "product/active.json"
@@ -89,6 +91,15 @@ print(json.dumps({"ok": True, "result": {
 
 def write_json(path, value):
     path.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def durable_history(result):
+    history = deepcopy(result)
+    for section in ("run", "events"):
+        source = history[section]["run_id_source"]
+        if source["freshness"] != "live" or datetime.fromisoformat(source.pop("observed_at")).tzinfo is None:
+            raise RuntimeError(f"Run history source was not observed live: {section}")
+    return history
 
 
 def read_receipt(log):
@@ -328,7 +339,7 @@ def verify_recovery(output, workspace, launcher, python, env):
         output, workspace, "upgraded-history",
         [*history_command, str(workspace), HISTORY_ARTIFACT.as_posix(), run_id], env,
     )
-    if migrated != history:
+    if durable_history(migrated) != durable_history(history):
         raise RuntimeError("Upgrade changed the original Run, event, or artifact evidence")
     if launch("upgrade-resend", "upgrade", "apply", "--source", legacy, "--scope-hash", scope) != applied:
         raise RuntimeError("Resending the upgrade changed its receipt")
@@ -362,14 +373,31 @@ def main():
     parser.add_argument("--seed-cache", type=Path, help="Local cache populated with the product lock")
     parser.add_argument("--manifest-only", action="store_true", help="Verify release files without installing the product")
     parser.add_argument("--expect-channel", choices=RELEASE_CHANNELS)
+    parser.add_argument("--provenance-commit", help="Require provenance for this independently obtained Git commit")
+    parser.add_argument("--provenance-bundle", type=Path)
+    parser.add_argument("--provenance-root", type=Path)
+    parser.add_argument("--provenance-offline", action="store_true")
     args = parser.parse_args()
     release = args.release.resolve()
+    provenance = None
+    if args.provenance_commit:
+        try:
+            provenance = verify_provenance(release, commit=args.provenance_commit, bundle=args.provenance_bundle,
+                                           trusted_root=args.provenance_root, offline=args.provenance_offline)
+        except (ValueError, KeyError, TypeError, OSError, zipfile.BadZipFile) as exc:
+            parser.exit(1, f"Release provenance verification failed: {exc}\n")
+        if not provenance["ok"]:
+            print(json.dumps(provenance))
+            parser.exit(1)
+    elif args.provenance_bundle or args.provenance_root or args.provenance_offline:
+        parser.error("Provenance options require --provenance-commit.")
     if args.manifest_only:
         try:
-            result = verify_release_manifest(release, expected_channel=args.expect_channel)
+            result = verify_release_manifest(release, expected_channel=args.expect_channel,
+                                             allow_provenance=provenance is not None)
         except (ValueError, KeyError, TypeError, OSError, zipfile.BadZipFile) as exc:
             parser.exit(1, f"Release manifest verification failed: {exc}\n")
-        print(json.dumps(result))
+        print(json.dumps({**result, **({"provenance": provenance} if provenance else {})}))
         return
     if args.output is None or args.expect_channel:
         parser.error("Full verification requires --output. Use --expect-channel with --manifest-only.")
@@ -419,6 +447,7 @@ def main():
         "cold_seconds": cold, "restart_seconds": seconds, "generation": ready["generation"],
         "python": str(python), "missing": missing, "public_routes": routes, "draft_review": review,
         "studio_stream": stream, "recovery": recovery,
+        **({"provenance": provenance} if provenance else {}),
     })
 
 
