@@ -386,8 +386,10 @@ def resolve_requirement(
     workflow=None,
     selected_plan=None,
     planning_search=None,
+    provider_rule=None,
 ):
     from .capabilities import capability_observation
+    from .production_provenance import matches_production_provider
 
     candidates = []
     matches = {}
@@ -399,6 +401,18 @@ def resolve_requirement(
         observed.insert(0, (*built, None, {"tool": adapter.tool, "adapter": adapter.ref}))
     if rule.portability != "unresolved":
         for adapter, binding, evidence, granted, destination, identity in observed:
+            if provider_rule is not None:
+                observed_provider = binding
+                if binding is None and adapter.locus == "host_mediated":
+                    record = inventory.get(adapter.tool, {})
+                    observed_provider = {
+                        "provider": "desktop_host", "tool": adapter.tool, "version": record.get("version"),
+                        "source_id": record.get("source_id"), "provider_tool": record.get("provider_tool"),
+                    }
+                if not matches_production_provider(observed_provider or {}, provider_rule):
+                    rejected.append({**identity, "code": "PRODUCTION_PROVIDER_BINDING_REQUIRED",
+                                     "field": "production_provenance"})
+                    continue
             if rule.portability == "pinned" and adapter.ref != rule.pinned_adapter:
                 rejected.append({**identity, "code": "PINNED_ADAPTER_MISMATCH", "field": "adapter"})
                 continue
@@ -451,9 +465,10 @@ def resolve_requirement(
             matches[adapter.ref] = (candidate, binding)
             candidates.append(candidate)
     planning = None
-    if workflow is not None and (
+    if provider_rule is None and workflow is not None and (
         selected_plan is not None
         or rule.portability == "flexible"
+        and rule.required
         and not any(candidate["allowed"] for candidate in candidates)
     ):
         from routinekeel_contracts.errors import StudioError

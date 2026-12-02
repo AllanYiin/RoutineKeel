@@ -63,6 +63,9 @@ def test_ui_plan_run_reopen_project_and_find_old_artifacts(workspace):
             break
         time.sleep(0.1)
     assert status['execution_status'] == 'succeeded'
+    live, events = model.feedback(started.run_id)
+    assert live['workflow_title'] and {row['event'] for row in events} >= {'running', 'succeeded'}
+    assert model.feedback(started.run_id)[1] == events
     assert (output / 'artifacts/result.bin').read_text(encoding='utf-8') == 'desktop result'
     assert any(item['path'] == 'artifacts/result.bin' for item in model.artifacts())
     reopened = LocalUIModel(workspace)
@@ -116,6 +119,8 @@ def test_tk_window_renders_real_preview_and_does_not_connect_network(workspace, 
     root.withdraw()
     try:
         app = DesktopApp(workspace, root=root)
+        assert root.tk.splitlist(app.run_title.cget('font'))[-2:] == ('18', 'bold')
+        assert root.tk.splitlist(app.plan_text.tag_cget('node_done', 'font'))[-1] == 'bold'
         png = workspace / 'picture.png'
         def chunk(kind, data):
             return struct.pack('>I', len(data)) + kind + data + struct.pack('>I', zlib.crc32(kind + data))

@@ -171,10 +171,12 @@ def _options(raw, node, rule, offline, skills):
 
 def describe(root, graph, state, gaps):
     from ..graph.capabilities import capability_observation
+    from ..graph.production_provenance import production_provider_rules
     from .completion_preparation import preparation_candidates
 
     model, _ = validate_blueprint(graph)
     tasks, rules = graph_task_paths(model), graph_requirements(model)
+    providers = production_provider_rules(graph)
     skills = graph["provenance"].get("design_review", {}).get("details", {}).get("skills", {})
     guide = _guide(root, graph)
     discovered = state.get("binding_research", {})
@@ -194,8 +196,8 @@ def describe(root, graph, state, gaps):
                 "title": "使用目前宿主模型", "approach": "host_model",
                 "plan": "由宿主接通本節點的具名文字輸入輸出，核對資料範圍及模型用量後取得資格證據。",
             })
-        options = _options(raw, node, rule, state["offline"], assigned)
-        if rule and any(item.get("recipe_id") for item in gap.get("candidate_rejections", [])):
+        options = [] if key in providers else _options(raw, node, rule, state["offline"], assigned)
+        if key not in providers and rule and any(item.get("recipe_id") for item in gap.get("candidate_rejections", [])):
             if catalog is None:
                 catalog, _ = capability_observation(root)
             eligible = preparation_candidates(node, rule, gap["candidate_rejections"], catalog, state["offline"])
@@ -251,6 +253,7 @@ def describe(root, graph, state, gaps):
                 "permissions": node.permissions,
                 "parameters": node.parameters,
                 "constraints": rule.constraints.model_dump(exclude_none=True) if rule else {},
+                **({"production_provider": providers[key]} if key in providers else {}),
             },
             "skills": assigned,
             "options": options,
@@ -292,7 +295,9 @@ def binding_plan(gaps, choices, decisions):
         auto_ready = len(auto_adapters) == 1 and any(
             row.get("adapter") == auto_adapters[0] for row in selectable
         )
-        if automatic or current or auto_ready or evidence_work:
+        if gap.get("required") is False and not current:
+            group = "optional_review"
+        elif automatic or current or auto_ready or evidence_work:
             group = "automatic_work"
         else:
             group = "tool_selection" if selectable else "research_required"
@@ -300,10 +305,10 @@ def binding_plan(gaps, choices, decisions):
             (row for row in selectable if row["approach"] == info["handled_by"]),
             selectable[0] if selectable else None,
         )
-        plan[group].append({
+        plan.setdefault(group, []).append({
             "node": key, "gap_id": gap["id"], "scope_hash": gap["scope_hash"],
             "actions": gap["actions"], **info,
-            "recommended_option_id": recommended["id"] if recommended else None,
+            "recommended_option_id": recommended["id"] if recommended and group != "optional_review" else None,
             "selection": (
                 {**chosen, "next_action": current["action"]} if current else None
             ),

@@ -28,6 +28,7 @@ def test_redo_reopens_formal_case_and_explicit_trial_stays_independent(tmp_path,
     service = WorkflowService(tmp_path, user_turn_source=lambda: event)
     formal = open_case(service, work_id="design_first_phone_call")
     assert formal["intent"] == "formal" and formal["status"] == "blocked"
+    assert formal["execution_policy"] == {"mode": "managed_only", "unmanaged_fallback_allowed": False}
     assert formal["blocked_reasons"][0]["gaps"] == [{"gap_id": "akool", "code": "CAPABILITY_UNAVAILABLE"}]
     assert open_case(service, work_id="design_first_phone_call") == formal
     with pytest.raises(FlowError, match="已綁定"):

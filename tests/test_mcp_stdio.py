@@ -185,7 +185,10 @@ def test_stdio_requires_two_review_turns_and_returns_both_diagrams(tmp_path, wor
             }))["result"]
             draft = (await change(client, created, "prepare", graph=graph, design={"rules": "保留原文"}))["result"]
             proposal = draft["proposal"]
-            assert "底座" not in proposal["mermaid_markdown"]
+            draft_diagram = proposal["mermaid_markdown"]
+            assert draft_diagram.startswith("```mermaid\nflowchart TD\n")
+            assert "底座" not in draft_diagram and ":::baseStep" not in draft_diagram
+            assert ":::workflowStep" in draft_diagram
             blocked = await change(client, draft, "review", review=workflow_design_review(proposal))
             assert blocked["ok"] is False
         async with client_for(tmp_path) as client:
@@ -200,6 +203,11 @@ def test_stdio_requires_two_review_turns_and_returns_both_diagrams(tmp_path, wor
             assert guidance["design_progress"]["stage"] == "workflow_review_required"
             assert guidance["next_actions"][0] == "submit_for_finalization"
             diagram = final["mermaid_markdown"]
+            assert diagram.startswith("```mermaid\nflowchart TD\n")
+            assert 'rk_input["底座 · 檢核輸入"]:::baseStep' in diagram
+            assert any('["工作流 · copy' in line and line.endswith(":::workflowStep")
+                       for line in diagram.splitlines())
+            assert "stroke-dasharray" in diagram and "#dbeafe" in diagram and "#fef3c7" in diagram
             assert "底座 · 檢核輸入" in diagram
             assert "底座 · 檢核輸出" in diagram
             assert "底座 · 整理交付結果" in diagram
@@ -280,13 +288,18 @@ def test_stdio_discloses_bundled_skill_before_starting_work(tmp_path):
             assert 'begin with host_contract' in client.instructions
             assert '工具綁定補強操作表' not in client.instructions
             response = await call(client, 'workflow_design', operation='host_contract')
-            index = response['result']['host_skill']
+            contract = response['result']
+            index = contract['host_skill']
             assert index['first_section'] == 'design'
             assert '工具綁定補強操作表' not in index['entry']
+            assert 'reopen_draft=true' in contract['operations']['prepare']
             for first in ('design', 'delivery'):
                 section = await call(client, 'workflow_design', operation='skill_section', payload={'section': first})
                 assert section['result']['section'] == first
                 assert bool('工具綁定補強操作表' in section['result']['content']) == (first == 'delivery')
+                if first == 'design':
+                    assert '~/.agents/skills/mermaid-diagram/SKILL.md' in section['result']['content']
+                    assert '瀏覽器或 Windows 內建語音' in section['result']['content']
     asyncio.run(exercise())
 
 

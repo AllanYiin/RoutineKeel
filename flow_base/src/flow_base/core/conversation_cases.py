@@ -216,6 +216,10 @@ def case_view(service, operation, *, case_id=None, work_id=None, workflow_id=Non
     return {
         **case, "status": "blocked" if blocker else "pending_plan",
         "workflow_reference": target, "blocked_reasons": [blocker] if blocker else [],
+        "execution_policy": (
+            {"mode": "managed_only", "unmanaged_fallback_allowed": False}
+            if case["intent"] == "formal" else {"mode": "isolated_trial"}
+        ),
         "next_action": blocker["next_action"] if blocker else {
             "tool": "plan_workflow", "arguments": {"workflow_id": target, "case_id": case["case_id"]},
         },

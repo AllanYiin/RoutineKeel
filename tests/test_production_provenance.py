@@ -110,3 +110,21 @@ def test_short_video_review_requires_every_check_from_observed_user_turn(tmp_pat
             validate_production_review(contract, rejected, evidence)
         assert failure.value.code == "QUALITY_PENDING"
     assert validate_production_review(contract, "通過\n對嘴：通過\n台詞：通過", evidence) == ("對嘴", "台詞")
+
+
+def test_production_provider_requires_exact_source_and_actual_tool(tmp_path, desktop_test_catalog):
+    runtime = Workspace(tmp_path).runtime
+    state = execution_state(runtime, supporting=False)
+    graph = state["plan"]["graph"]
+    graph["quality_contract"]["production_provenance"]["providers"].pop("other")
+    lead = graph["quality_contract"]["production_provenance"]["providers"]["lead"]
+    approved = {"source_id": "voice-provider-approved", "provider_tool": "synthesize_dialogue"}
+    lead.update(approved)
+    binding = state["bindings"]["lead"]
+    binding.update(approved)
+    assert not production_binding_gaps(graph, state["bindings"])
+    binding["provider_tool"] = "speak_preview"
+    assert [gap["node"] for gap in production_binding_gaps(graph, state["bindings"])] == ["lead"]
+    binding.update(approved)
+    binding["source_id"] = "browser-output"
+    assert [gap["node"] for gap in production_binding_gaps(graph, state["bindings"])] == ["lead"]

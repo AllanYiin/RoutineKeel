@@ -361,11 +361,13 @@ def resolve_graph(payload, workspace, *, offline=False, admission=None, allow_wa
     from .locking import read_lock
     from .model_budget import unverified_locked_model
     from .portable import graph_requirements, resolve_requirement
+    from .production_provenance import production_provider_rules
     from .qualification import graph_fingerprint
 
     graph, _ = validate_blueprint(payload)
     reviewed_tools = graph.provenance.get("design_review", {}).get("details", {}).get("tools", {})
     requirements = graph_requirements(graph)
+    provider_rules = production_provider_rules({"quality_contract": graph.quality_contract})
     observation = capability_observation(workspace, refresh=not offline) if requirements else None
     resolved, gaps, decisions = {}, [], []
     locked = None
@@ -411,6 +413,7 @@ def resolve_graph(payload, workspace, *, offline=False, admission=None, allow_wa
                             "observation": observation,
                             "workflow": graph.workflow.model_dump(mode="json"),
                             "planning_search": planning_search,
+                            "provider_rule": provider_rules[key] or {} if key in provider_rules else None,
                         }
                         decision, candidates = resolve_requirement(
                             key, node, rule, workspace,

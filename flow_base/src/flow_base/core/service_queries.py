@@ -72,7 +72,8 @@ def get_workflow_status(service, execution_id):
     from .queue import TERMINAL, QueueStore
 
     row = QueueStore(service.workspace.runtime).get(execution_id)
-    rebind = execution_view(service.workspace.runtime, row['run_id'])
+    graph = execution_view(service.workspace.runtime, row['run_id']) or {}
+    rebind = graph if 'root_run_id' in graph else None
     run_id = rebind['run_id'] if rebind else row['run_id']
     status = row['status']
     run = None
@@ -84,26 +85,55 @@ def get_workflow_status(service, execution_id):
         status = rebind['status']
     progress = None
     current_step = None
+    title = None
     if run_id:
-        path = service.workspace.runtime.logs / row['flow_id'] / run_id / 'live_progress.json'
-        try:
-            live = read_json(path)
-            current_step = live.get('step_id') if isinstance(live.get('step_id'), str) else None
-            value = live.get('progress')
-            if isinstance(value, dict):
-                progress = {key: value[key] for key in ('completed', 'total')
-                            if type(value.get(key)) in (int, float) and value[key] >= 0}
-        except (OSError, ValueError, TypeError):
-            pass
+        live = live_feedback(service.workspace.runtime, row['flow_id'], run_id)
+        title = live.get('workflow_title')
+        current_step = next((live[key] for key in ('graph_node', 'step_id', 'step')
+                             if isinstance(live.get(key), str)), None)
+        value = live.get('progress')
+        if isinstance(value, dict):
+            progress = {key: value[key] for key in ('completed', 'total')
+                        if type(value.get(key)) in (int, float) and value[key] >= 0}
+    step_progress = graph.get('step_progress')
+    if step_progress is not None:
+        current_step = next((row['step'] for row in step_progress['active_steps']), None)
+    message = {
+        'queued': '已排入佇列，等待 Worker 開始',
+        'dispatching': 'Worker 已領取，正在準備執行',
+        'waiting': '流程暫停，等待待辦處理',
+        'succeeded': '執行完成',
+        'failed': '執行失敗，請查看診斷',
+        'interrupted': '執行已中斷',
+        'cancelled': '執行已取消',
+    }.get(status, '工作執行中')
+    if status == 'succeeded' and step_progress and any(
+        step['status'] == 'waiting' for step in step_progress['active_steps']
+    ):
+        message = '流程暫停，等待待辦處理'
+        if current_step:
+            message += '｜等候節點：' + current_step
+    if status not in TERMINAL and current_step:
+        message += '｜目前節點：' + current_step
     return {'contract_version': service.contract_version, 'execution_id': execution_id,
             'status': status, 'run_id': run_id, 'current_step': current_step,
+            'display_text': message, 'workflow_title': title,
             'progress': progress, 'result_status': run['result_status'] if run else None,
             'delivery_status':run['delivery_status'] if run else None,
             'error_id': run['error_id'] if run else None,
             'error_code': row['error_code'], 'submitted_at': row['submitted_at'],
             'started_at': row['started_at'], 'finished_at': row['finished_at'],
             'poll_after_ms': None if status in TERMINAL else 1000,
+            **{key: graph[key] for key in ('step_progress', 'feedback_events') if key in graph},
             **{key: rebind[key] for key in ('root_run_id', 'active_run_id', 'rebind_work_id', 'wait_reason') if rebind}}
+
+
+def live_feedback(runtime, flow_id, run_id):
+    try:
+        value = read_json(runtime.logs / flow_id / run_id / 'live_progress.json')
+    except (OSError, ValueError, TypeError):
+        return {}
+    return value if isinstance(value, dict) else {}
 
 
 def get_workflow_result(service, execution_id):

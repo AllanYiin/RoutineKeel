@@ -13,9 +13,19 @@ def requires_design_review(graph):
     return isinstance(policy, dict) and bool(policy.get("review_checks")) and not graph["provenance"].get("design_review")
 
 
-def _matches_provider(binding, rule):
+def production_provider_rules(graph):
+    policy = graph["quality_contract"].get("production_provenance")
+    providers = policy.get("providers") if isinstance(policy, dict) else None
+    return providers if isinstance(providers, dict) else {}
+
+
+def matches_production_provider(binding, rule):
+    if not isinstance(rule, dict):
+        return False
     tool = rule.get("tool")
     version = rule.get("tool_version")
+    identity = ("source_id", "provider_tool")
+    pinned = any(key in rule for key in identity)
     return (
         isinstance(tool, str) and bool(tool.strip())
         and isinstance(version, str) and bool(version.strip())
@@ -23,28 +33,39 @@ def _matches_provider(binding, rule):
         and binding.get("provider") == "desktop_host"
         and binding.get("tool") == tool
         and binding.get("version") == version
+        and (not pinned or all(
+            isinstance(rule.get(key), str) and bool(rule[key].strip()) and binding.get(key) == rule[key]
+            for key in identity
+        ))
     )
 
 
 def production_binding_gaps(graph, bindings):
-    policy = graph["quality_contract"].get("production_provenance")
-    if not isinstance(policy, dict) or not isinstance(policy.get("providers"), dict):
-        return []
     return [
-        {
-            "code": "PRODUCTION_PROVIDER_BINDING_REQUIRED",
-            "node": node,
-            "reason": "正式製作須核定供應商工具版本，並與可信宿主的綁定相符。",
-        }
-        for node, rule in policy["providers"].items()
-        if not isinstance(rule, dict) or not _matches_provider(bindings.get(node, {}), rule)
+        _binding_gap(node)
+        for node, rule in production_provider_rules(graph).items()
+        if not matches_production_provider(bindings.get(node, {}), rule)
     ]
 
 
+def _binding_gap(node):
+    return {
+        "code": "PRODUCTION_PROVIDER_BINDING_REQUIRED",
+        "node": node,
+        "reason": "正式製作須使用已核定的供應商工具、版本及已指定的宿主來源。",
+    }
+
+
 def require_production_binding(graph, bindings, *, node_id=None):
-    for gap in production_binding_gaps(graph, bindings):
-        if node_id is None or gap["node"] == node_id:
-            raise FlowError(gap["code"], gap["reason"], node=gap["node"])
+    if node_id is None:
+        gap = next(iter(production_binding_gaps(graph, bindings)), None)
+    else:
+        rules = production_provider_rules(graph)
+        gap = _binding_gap(node_id) if (
+            node_id in rules and not matches_production_provider(bindings.get(node_id, {}), rules[node_id])
+        ) else None
+    if gap:
+        raise FlowError(gap["code"], gap["reason"], node=gap["node"])
 
 
 def _check(name, status):
@@ -67,7 +88,7 @@ def _producer(runtime, state, node_id, rule):
     record = state["nodes"].get(node_id, {})
     if not _verified_outputs(record):
         return "not_run"
-    if not _matches_provider(state["bindings"].get(node_id, {}), rule):
+    if not matches_production_provider(state["bindings"].get(node_id, {}), rule):
         return "fail"
     evidence = _latest_evidence(state, node_id, record)
     if evidence.get("kind") != "host_receipt" or evidence.get("simulation"):

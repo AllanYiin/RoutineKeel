@@ -29,7 +29,8 @@ def test_submit_idempotency_then_independent_worker_completes(workspace):
     replay = service.submit_workflow(request)
     assert replay.execution_id == submitted.execution_id
     assert replay.receipt_id == submitted.receipt_id and replay.receipt_id.startswith('receipt_')
-    assert service.get_workflow_status(submitted.execution_id)['status'] == 'queued'
+    queued = service.get_workflow_status(submitted.execution_id)
+    assert queued['status'] == 'queued' and '等待 Worker' in queued['display_text']
     with pytest.raises(FlowError) as mismatch:
         service.submit_workflow(SubmitRequest(task='ai_flow02', source=source,
             output=workspace / 'different', idempotency_key='queue-fixture'))

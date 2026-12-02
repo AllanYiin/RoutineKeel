@@ -22,6 +22,7 @@ def preview_tools(workspace, graph, readiness):
         "tool_selection": plan["tool_selection"],
         "research_required": plan["research_required"],
         "automatic_work": plan["automatic_work"],
+        **({"optional_review": plan["optional_review"]} if "optional_review" in plan else {}),
         "available_bindings": {
             node: {key: binding[key] for key in ("provider", "tool", "version", "resources") if key in binding}
             for node, binding in readiness.get("bindings", {}).items()

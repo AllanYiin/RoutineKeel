@@ -35,6 +35,48 @@ def section_hashes(proposal):
     return {key: section["sha256"] for key, section in proposal["review_sections"].items()}
 
 
+@pytest.mark.parametrize("each", [True, False])
+def test_mermaid_shows_loop_back_edge_and_only_exits_to_downstream_after_success(
+    tmp_path, workflow_design_review, each
+):
+    from test_graph_iterations import loop_graph
+
+    payload = loop_graph(each=each)
+    payload["quality_contract"]["success_criteria"] = ["交付預期的迭代結果"]
+    if not each:
+        payload["graph_contract_version"] = "2.2"
+        payload["nodes"][0]["progress"] = {"outputs": ["value"], "max_no_new_rounds": 2}
+    proposal = sketch(tmp_path, payload)
+    draft = proposal["draft_design"]["diagram"]
+    finalized = finish(tmp_path, proposal, workflow_design_review(proposal))
+    final = finalized["design_review"]["final_diagram"]
+    for diagram in (draft, final):
+        assert "step_1_round" in diagram and "step_2 --> step_1_round" in diagram
+        assert "120 秒或資源上限" in diagram
+    if each:
+        assert 'step_1 -->|"有下一項"| step_2' in draft
+        assert 'step_1 -->|"項目處理完畢"| step_1_exit' in draft
+        assert "step_1_round[\"本項子流程結束\"]:::workflowStep --> step_1" in draft
+    else:
+        assert 'step_1_round -->|"未達標"| step_1' in draft
+        assert 'step_1_round -->|"已達標"| step_1_exit' in draft
+        assert 'step_1 -->|"初始值已達標"| step_1_exit' in draft
+        assert "連續 2 輪無新進展" in draft
+    assert "底座" not in draft
+    assert "step_1_exit --> rk_output" in final and "step_1 --> rk_output" not in final
+
+
+def test_mermaid_shows_switch_predicate_and_distinct_error_exit(tmp_path):
+    from test_graph_branch_join import routed
+
+    graph = routed()
+    graph["provenance"] = {}
+    design = sketch(tmp_path, graph)["draft_design"]["diagram"]
+    assert '{"route · input://needs_review 等於 true？"}' in design
+    assert '-->|"成立"|' in design and '-->|"不成立"|' in design
+    assert '-->|"無法判定"|' in design and '["等待人工判斷"]' in design
+
+
 def finish(workspace, draft, configuration, request_id="finalize", **overrides):
     return studio_request(
         workspace,

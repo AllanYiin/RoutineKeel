@@ -57,29 +57,49 @@ def fail(message):
     raise StudioError("BLUEPRINT_BLOCKED", message)
 
 
+def _predicate_label(condition):
+    source = condition.source + ("." + condition.field if condition.field else "")
+    comparison = {"equals": "等於", "less_than": "小於", "greater_than": "大於"}[condition.op]
+    value = json.dumps(condition.value, ensure_ascii=False)
+    # Mermaid entity codes keep arbitrary string values inside a quoted label.
+    value = re.sub(r'[#;"<>&`]', lambda match: f"#{ord(match[0])};", value)
+    return f"{source} {comparison} {value}"
+
+
 def _diagram(model, *, final):
-    lines = ["flowchart TD"]
+    lines = [
+        "flowchart TD",
+        "  classDef workflowStep fill:#dbeafe,stroke:#1d4ed8,stroke-width:2px,color:#102a52",
+    ]
     if final:
+        lines.append("  classDef baseStep fill:#fef3c7,stroke:#92400e,stroke-width:2px,stroke-dasharray:5 3,color:#492b00")
         for graph_id, capability in (
             ("rk_input", "base.input.check"),
             ("rk_documa", "base.document.index"),
             ("rk_output", "base.output.check"),
             ("rk_delivery", "base.delivery.prepare"),
         ):
-            lines.append(f'  {graph_id}["底座 · {BOUNDARIES[capability][0]}"]')
+            lines.append(f'  {graph_id}["底座 · {BOUNDARIES[capability][0]}"]:::baseStep')
         lines.extend(
             [
                 "  rk_input -->|含文件| rk_documa",
                 "  rk_output -->|符合交付條件| rk_delivery",
-                '  rk_output -. 交付未通過 .-> rk_preview["保留可用預覽與評估"]',
+                '  rk_output -. 交付未通過 .-> rk_preview["底座 · 保留可用預覽與評估"]:::baseStep',
             ]
         )
-    labels = {path: "step_" + str(index) for index, (path, _) in enumerate(step_paths(model), 1)}
+    steps = list(step_paths(model))
+    labels = {path: "step_" + str(index) for index, (path, _) in enumerate(steps, 1)}
+    completed = {
+        path: labels[path] + "_exit" if node.kind in {"foreach", "repeat_until"} else labels[path]
+        for path, node in steps
+    }
+    route_labels = {"true": "成立", "false": "不成立", "default": "不成立（預設）", "error": "無法判定"}
+    strict = model.quality_contract.get("execution_review", {}).get("mode") == "stop_on_error"
     checks = model.quality_contract.get("execution_review", {}).get("critical_steps", {})
     if final and checks:
-        lines.append('  rk_stop["停止並保存檢核證據"]')
+        lines.append('  rk_stop["底座 · 停止並保存檢核證據"]:::baseStep')
 
-    def render(graph, prefix=""):
+    def render(graph, prefix="", *, enter="", iteration_end=None):
         dependencies = {}
         validate_structure(graph, max_nodes=401, dependencies=dependencies, extended=True)
         routes = {}
@@ -90,6 +110,7 @@ def _diagram(model, *, final):
                         routes[node.id, target] = route
         for node in graph.nodes:
             path = prefix + node.id
+            step = labels[path]
             marker = " · 人工等待" if node.kind == "human_review" else ""
             review = checks.get(path, {}) if final else {}
             if review.get("machine"):
@@ -99,30 +120,74 @@ def _diagram(model, *, final):
             capability = getattr(node, "capability", None)
             if final and capability in TASKS:
                 label = f"底座 · {TASKS[capability][0]} · {path}{marker}"
+                style = "baseStep"
             else:
                 label = "工作流 · " + path + marker if final else path + marker
-            lines.append(f'  {labels[path]}["{label}"]')
+                style = "workflowStep"
+            if node.kind == "switch":
+                lines.append(f'  {step}{{"{label} · {_predicate_label(node.condition)}？"}}:::{style}')
+                if strict or node.on_error != "route":
+                    action = "等待人工判斷" if node.on_error == "review_required" else "停止此路徑"
+                    if strict:
+                        action = "依交付模式停止"
+                    lines.append(f'  {step} -->|"無法判定"| {step}_error["{action}"]:::{style}')
+            elif node.kind == "foreach":
+                lines.append(f'  {step}{{"{label} · {node.items} 還有下一項？最多 {node.max_items} 項"}}:::{style}')
+            elif node.kind == "repeat_until":
+                lines.append(f'  {step}{{"{label} · 可進入下一輪？最多 {node.max_iterations} 輪"}}:::{style}')
+            else:
+                lines.append(f'  {step}["{label}"]:::{style}')
             if review.get("human") or any(
                 not rule.get("tolerate") for rule in review.get("machine", [])
             ):
-                lines.append(f"  {labels[path]} -. 檢核未通過 .-> rk_stop")
+                lines.append(f"  {completed[path]} -. 檢核未通過 .-> rk_stop")
             if any(rule.get("tolerate") for rule in review.get("machine", [])):
-                lines.append(f'  {labels[path]} -. 容許偏差 .-> rk_note["保存待修與校閱事項"]')
+                lines.append(
+                    f'  {completed[path]} -. 容許偏差 .-> rk_note["底座 · 保存待修與校閱事項"]:::baseStep'
+                )
             for parent in sorted(dependencies[node.id]):
                 route = routes.get((parent, node.id))
-                link = f"-->|{route}|" if route else "-->"
-                lines.append(f"  {labels[prefix + parent]} {link} {labels[path]}")
+                if strict and route == "error":
+                    continue
+                link = f'-->|"{route_labels[route]}"|' if route else "-->"
+                lines.append(f"  {completed[prefix + parent]} {link} {step}")
             if prefix and not dependencies[node.id]:
-                lines.append(f"  {labels[prefix[:-1]]} -. 子流程 .-> {labels[path]}")
+                lines.append(f'  {labels[prefix[:-1]]} -->|"{enter}"| {step}')
             if final and not prefix and not dependencies[node.id]:
                 lines.extend(
                     [f"  rk_input -->|無文件| {labels[path]}", f"  rk_documa --> {labels[path]}"]
                 )
-            if hasattr(node, "body"):
-                render(node.body, path + "/")
+            if node.kind in {"foreach", "repeat_until"}:
+                exit_step = completed[path]
+                round_end = step + "_round"
+                each = node.kind == "foreach"
+                policy = node.on_item_failure if each else node.on_limit
+                collects_errors = policy == "collect_errors" and not strict
+                stop = "等待人工審核" if policy == "review_required" and not strict else "停止此路徑"
+                limits = f"{node.limits.timeout_seconds} 秒或資源上限"
+                if not each and node.progress:
+                    limits += f"或連續 {node.progress.max_no_new_rounds} 輪無新進展"
+                failure = "超限或不可收集的失敗" if collects_errors else "超限或子流程失敗"
+                lines.append(f'  {step} -. {failure} .-> {step}_limit["{limits} · {stop}"]:::{style}')
+                if each:
+                    summary = "彙整結果與可收集的失敗項目" if collects_errors else "彙整每項結果"
+                    lines.append(f'  {step} -->|"項目處理完畢"| {exit_step}["{summary}"]:::{style}')
+                    lines.append(f'  {round_end}["本項子流程結束"]:::{style} --> {step}')
+                else:
+                    lines.append(f'  {round_end}{{"{_predicate_label(node.condition)}？"}}:::{style}')
+                    lines.append(f'  {round_end} -->|"已達標"| {exit_step}["輸出已達標的值"]:::{style}')
+                    lines.append(f'  {round_end} -->|"未達標"| {step}')
+                    if node.condition.source == node.body.outputs.get("value"):
+                        lines.append(f'  {step} -->|"初始值已達標"| {exit_step}')
+                render(node.body, path + "/", enter="有下一項" if each else "執行本輪", iteration_end=round_end)
+        if iteration_end:
+            has_successor = {parent for parents in dependencies.values() for parent in parents}
+            for node in graph.nodes:
+                if node.id not in has_successor:
+                    lines.append(f"  {completed[prefix + node.id]} --> {iteration_end}")
         if final and not prefix:
             for value in graph.outputs.values():
-                lines.append(f"  {labels[parse_reference(value).owner]} --> rk_output")
+                lines.append(f"  {completed[parse_reference(value).owner]} --> rk_output")
 
     render(model)
     return "\n".join(dict.fromkeys(lines))

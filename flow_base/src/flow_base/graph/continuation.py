@@ -16,7 +16,7 @@ from ..outputs import reject_links
 from ..runtime import FlowError, atomic_bytes, atomic_json, digest, read_json
 from ..workspace import Task
 from .external import read_observation
-from .session import GraphSession
+from .session import GraphSession, graph_feedback, graph_progress
 
 
 def _unsettled(state):
@@ -569,8 +569,10 @@ def execution_view(runtime, root_run_id):
     if not session.path.is_file():
         return None
     state = read_json(session.path)
-    if not state.get("rebind") or state.get("run_id") != root_run_id:
+    if state.get("run_id") != root_run_id or not isinstance(state.get("nodes"), dict):
         return None
+    if not state.get("rebind"):
+        return {"step_progress": graph_progress(state), "feedback_events": graph_feedback(state)}
     session, active = follow(runtime, session, state)
     view = session.view(active)
     run_id = active["run_id"]
@@ -594,6 +596,8 @@ def execution_view(runtime, root_run_id):
         "rebind_work_id": view.get("rebind_work_id") or state["rebind"].get("work_id"),
         "wait_reason": view.get("code"),
         "status": status,
+        "step_progress": view["step_progress"],
+        "feedback_events": view["feedback_events"],
     }
 
 

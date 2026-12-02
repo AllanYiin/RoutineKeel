@@ -65,6 +65,8 @@ def test_scoped_chat_approval_claim_disconnect_and_independent_receipt(
         view["pending"]["kind"] == "authorize_external"
         and view["pending"]["scope"]["tool"] == "test-sink"
     )
+    assert view["step_progress"]["active_steps"] == [{"step": "copy", "status": "waiting"}]
+    assert view["feedback_events"][0]["event"] == "running"
     params = approval(view)
     with pytest.raises(FlowError):
         session.interact("authorize", {**params, "user_text": "", "actor": "approved"})
@@ -100,6 +102,10 @@ def test_scoped_chat_approval_claim_disconnect_and_independent_receipt(
     )
     completed = session.interact("reconcile", cmd)
     assert completed["outputs"] == {"receipt": "sent"}
+    assert completed["step_progress"]["completed"] == 1
+    assert [(row["step"], row["event"]) for row in completed["feedback_events"]] == [
+        ("copy", "running"), ("copy", "succeeded"),
+    ]
     assert session.interact("reconcile", cmd) == completed
     with pytest.raises(FlowError):
         session.interact(
@@ -113,6 +119,8 @@ def test_decline_never_dispatches_and_stale_reply_cannot_reverse_it(tmp_path, de
     assert (
         refused["status"] == "failed" and not refused["pending_tasks"] and "dispatch" not in refused
     )
+    assert refused["feedback_events"][-1]["event"] == "failed"
+    assert refused["feedback_events"][-1]["step"] == "copy"
     with pytest.raises(FlowError):
         session.interact("authorize", approval(view))
 
@@ -166,15 +174,19 @@ def test_production_preflight_stops_an_unqualified_provider_even_if_tool_resolve
 
 
 @pytest.mark.parametrize("operation", ["authorize", "claim"])
+@pytest.mark.parametrize("provider_policy", [
+    {"tool_version": "pending-qualification"},
+    {"source_id": "approved-speech", "provider_tool": "synthesize_dialogue"},
+])
 def test_existing_production_session_cannot_authorize_or_claim_an_unqualified_provider(
-    tmp_path, desktop_test_catalog, operation,
+    tmp_path, desktop_test_catalog, operation, provider_policy,
 ):
     session, view = external_job(tmp_path, desktop_test_catalog, required_tool="test-sink")
     if operation == "claim":
         session.interact("authorize", approval(view))
     state = read_json(session.path)
     graph = state["plan"]["graph"]
-    graph["quality_contract"]["production_provenance"]["providers"]["copy"]["tool_version"] = "pending-qualification"
+    graph["quality_contract"]["production_provenance"]["providers"]["copy"].update(provider_policy)
     state["plan"]["graph_hash"] = digest(graph)
     state["plan_hash"] = digest(state["plan"])
     atomic_json(session.path, state)

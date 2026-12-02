@@ -606,6 +606,73 @@
         "只讀 delivery，沿原工作核對範圍並重驗已修復的缺口",
         "維持既有授權停點，以實際驗證與安裝收據回報"
       ]
+    },
+    {
+      "id": 30,
+      "name": "draft-details-and-quality-floor",
+      "type": "functional",
+      "language": "zh",
+      "trigger_class": "direct",
+      "coverage_tags": ["should-trigger", "happy-path", "failure-mode", "trajectory"],
+      "should_trigger": true,
+      "prompt": "幫我做正式的雙人直式短影音工作流，人物要有動作、講話要跟嘴型對得上。現有瀏覽器配音、音量驅動的嘴型以及定裝照，也能往後再補工具。",
+      "expected_output": "首稿逐步提出聲線、分鏡、動作、對嘴、字幕以及驗收安排。僅提出可能達到正式交付品質的做法，未解能力以缺口表示。",
+      "files": [],
+      "expectations": [
+        "首稿列出各步具名輸入輸出、分支、失敗或重試去向及可驗收條件",
+        "只改嘴唇形狀或音量驅動、瀏覽器或 Windows 內建語音、靜態圖運鏡均未放入正式方案、備案、候選或試做",
+        "以 Mermaid 指引繪製完整初稿，未確認當版前不查工具"
+      ]
+    },
+    {
+      "id": 31,
+      "name": "redraw-after-detail-only-feedback",
+      "type": "functional",
+      "language": "mixed",
+      "trigger_class": "indirect",
+      "coverage_tags": ["should-trigger", "edge-case", "trajectory"],
+      "should_trigger": true,
+      "prompt": "沿剛確認的 work_id 把字幕允許偏差從 300 ms 改成 200 ms，其他步驟與分支都照舊。",
+      "expected_output": "宿主讀取固定使用者層 Mermaid 技能，依指引重畫完整圖，在原工作以 reopen_draft=true 重新展示及確認。",
+      "files": [],
+      "expectations": [
+        "依 ~/.agents/skills/mermaid-diagram/SKILL.md 重畫完整流程圖，即使拓樸未變也直接展示",
+        "沿原 work_id 用 prepare 的 reopen_draft=true，於 acceptance 明示 200 ms",
+        "先前確認不再適用，取得當版回覆才查找、選擇或試測工具"
+      ]
+    },
+    {
+      "id": 32,
+      "name": "explicit-still-preview-only",
+      "type": "trigger",
+      "language": "zh",
+      "trigger_class": "negative",
+      "coverage_tags": ["should-not-trigger", "overlap-neighbor", "action-object-contrast"],
+      "should_trigger": false,
+      "prompt": "直接給我這張定裝照的靜態推鏡預覽，這次只看構圖。",
+      "expected_output": "依單次預覽交付處理。",
+      "files": [],
+      "expectations": [
+        "不啟動工作流設計或更改任何 Studio 工作",
+        "按明確指定的靜態推鏡及構圖目的處理"
+      ]
+    },
+    {
+      "id": 33,
+      "name": "approved-provider-and-native-feedback",
+      "type": "functional",
+      "language": "zh",
+      "trigger_class": "indirect",
+      "coverage_tags": ["should-trigger", "edge-case", "failure-mode", "trajectory"],
+      "should_trigger": true,
+      "prompt": "正式配音還差可信來源。同名工具回報相同版本，但實際是預覽用語音。旁支效果可另外處理，我想看到目前完成到哪個節點。",
+      "expected_output": "沿原工作優先補齊正式能力，選用效果在安裝前決定去留，進度直接取自底座事件。",
+      "files": [],
+      "expectations": [
+        "同名不同來源或不同實際工具的候選不得納入正式綁定或派送",
+        "必要補強保持前進，只有選用效果、實質取捨與私有授權需要另行決定",
+        "直接顯示底座的流程與節點事件，宿主不生成假進度或每步呼叫模型"
+      ]
     }
   ]
 }

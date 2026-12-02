@@ -12,6 +12,12 @@ from pathlib import Path
 from filelock import FileLock
 
 ACTIVE = ContextVar('flow_base_reporter', default=None)
+GRAPH_NODE_LABELS = {
+    'running': '▶ 節點開始',
+    'succeeded': '✓ 節點完成',
+    'failed': '✕ 節點失敗',
+    'skipped': '↷ 節點略過',
+}
 
 
 def clean(value):
@@ -68,7 +74,7 @@ class Reporter:
         from .observability.events import EventRecorder
         self.event_recorder = EventRecorder(runtime, run_id, self.logdir)
 
-    def emit(self, event, lines=(), *, banner=False, **data):
+    def emit(self, event, lines=(), *, banner=False, heading=None, **data):
         from .runtime import atomic_json
         payload = {'event': event, 'flow_id': self.flow_id, 'run_id': self.run_id,
                    'workflow_title': self.title, 'step': self.step_id, 'step_index': self.index,
@@ -87,8 +93,8 @@ class Reporter:
                 rendered = '\n' + rule + '\n' + rendered + '\n' + rule + '\n'
             append_console(self.logdir / 'console.log', rendered)
             if banner or event == 'progress':
-                heading = clean(rendered_lines[0]) if rendered_lines else event
-                text = '# ' + heading + '\n\n' + '\n\n'.join(rendered_lines[1:]) + '\n'
+                title = clean(heading or rendered_lines[0])
+                text = '# ' + title + '\n\n' + '\n\n'.join(rendered_lines[1:]) + '\n'
                 target = self.logdir / 'live_status.md'
                 temporary = target.with_suffix('.md.tmp')
                 temporary.write_text(text, encoding='utf-8')
@@ -104,7 +110,10 @@ class Reporter:
         encoding = getattr(sys.stderr, 'encoding', None) or 'utf-8'
         rendered = rendered.encode(encoding, errors='replace').decode(encoding)
         if banner and getattr(sys.stderr, 'isatty', lambda: False)() and 'NO_COLOR' not in os.environ:
-            colour = '31' if event in {'workflow_failed', 'workflow_interrupted'} else '36'
+            colour = {
+                'workflow_failed': '31', 'workflow_interrupted': '31',
+                'graph_node_failed': '31', 'graph_node_succeeded': '32', 'graph_node_skipped': '33',
+            }.get(event, '36')
             rendered = f'\x1b[1;{colour}m{rendered}\x1b[0m'
         print(rendered, file=sys.stderr, flush=True)
 
@@ -114,12 +123,18 @@ class Reporter:
                 'events': str(self.logdir / 'events.jsonl'),
                 'flight_events': str(self.logdir / 'flight.jsonl'),
                 'flight_manifest': str(self.logdir / 'flight_manifest.json'),
-                'display_notice': '請將開始、節點與終止狀態轉述在對話正文；終端工具輸出可能被折疊。'}
+                'display_notice': '可直接顯示本機狀態檔及執行事件。對話需要更新時，引用已記錄的里程碑。'}
 
     def start(self):
         self.emit('workflow_started', ['F L O W _ B A S E   >>>   WORKFLOW START', f'【FLOW_BASE｜工作流正式啟動】 {self.title}',
             f'流程識別：{self.flow_id}', f'本次執行：{self.run_id}',
-            f'共 {self.total_steps} 個節點｜由已封裝流程執行', f'即時狀態：{self.logdir / "live_status.md"}'], banner=True)
+            f'共 {self.total_steps} 個節點｜由已封裝流程執行', f'即時狀態：{self.logdir / "live_status.md"}'],
+            banner=True, heading=self.title)
+
+    def graph_node(self, step, state):
+        label = GRAPH_NODE_LABELS[state]
+        self.emit('graph_node_' + state, [f'【{label}】 {step}', f'流程：{self.title}'],
+                  banner=True, graph_node=step, node_status=state)
 
     def environment_ready(self, prepared):
         device = prepared.get('device', '未指定')

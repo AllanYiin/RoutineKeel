@@ -164,6 +164,10 @@ def blueprint_task(service, session_id, operation='next', payload=None):
             attention = (payload or {}).get("task_id")
             pending = snapshot.get("pending_tasks", {}).get(attention, {})
             human = pending.get("kind") in {"human", "route_review", "iteration_review"}
+            if service.user_turn_source is not None and operation in {"claim", "reconcile"}:
+                from .conversation_cases import require_session_case
+
+                require_session_case(service, snapshot)
             if operation in {"authorize", "decline"} or (operation == "complete" and human):
                 from .conversation_cases import cases_for, require_session_case
                 require_session_case(service, snapshot)

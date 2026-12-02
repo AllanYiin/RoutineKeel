@@ -19,6 +19,7 @@ from routinekeel_contracts.references import parse_reference
 from ..blueprints.sessions import ASSET, Session, refs
 from ..blueprints.source import require
 from ..efficiency import collection_enabled
+from ..presentation import ACTIVE, GRAPH_NODE_LABELS
 from ..runtime import FlowError, atomic_json, digest, read_json
 from .capabilities import resolve_graph
 from .controls import gate_map, predicate_value, readiness
@@ -60,6 +61,42 @@ def graph_run_status(state):
     if all(node["status"] in {"succeeded", "skipped"} or key in handled for key, node in nodes.items()):
         return "complete"
     return "failed" if any(node["status"] == "failed" for node in nodes.values()) else "running"
+
+
+_NODE_FAILURE_EVENTS = {
+    "declined", "iteration_stopped", "model_output_invalid", "model_review_invalid",
+    "model_revision_invalid", "output_check_failed", "reconciled", "resource_overrun", "toolchain_failed",
+}
+
+
+def _feedback_event(event):
+    return "failed" if event in _NODE_FAILURE_EVENTS else event
+
+
+def graph_feedback(state):
+    events = []
+    for row in reversed(state.get("audit", [])):
+        event = _feedback_event(row["event"])
+        if row["node_id"] is not None and event in GRAPH_NODE_LABELS:
+            events.append({
+                "sequence": row["sequence"], "step": row["node_id"], "event": event,
+                "label": GRAPH_NODE_LABELS[event],
+            })
+            if len(events) == 12:
+                break
+    return list(reversed(events))
+
+
+def graph_progress(state):
+    nodes = state["nodes"]
+    active = [{"step": key, "status": row["status"]} for key, row in nodes.items()
+              if row["status"] in {"ready", "running", "waiting"}]
+    return {
+        "total": len(nodes), "completed": sum(row["status"] == "succeeded" for row in nodes.values()),
+        "skipped": sum(row["status"] == "skipped" for row in nodes.values()),
+        "failed": sum(row["status"] == "failed" for row in nodes.values()),
+        "active_steps": active[:8], "active_count": len(active),
+    }
 
 
 def pure_builtin_outputs(tool, values, outputs):
@@ -199,6 +236,17 @@ class GraphSession(Session):
             }
         )
         atomic_json(self.path, state)
+        reporter = ACTIVE.get()
+        feedback = _feedback_event(event)
+        if (
+            node_id is not None and feedback in GRAPH_NODE_LABELS and reporter is not None
+            and reporter.run_id == state.get("run_id") and not state.get("owner_session")
+        ):
+            try:
+                reporter.graph_node(node_id, feedback)
+            except (FlowError, OSError, TimeoutError):
+                # Progress output cannot invalidate an already persisted step.
+                pass
 
     def cancellation(self, state):
         marker = self.folder / "cancel-request.json"
@@ -712,12 +760,15 @@ class GraphSession(Session):
         nodes = state["nodes"]
         waits = list(state.get("pending_tasks", {}).values())
         status = graph_run_status(state)
+        progress = graph_progress(state)
         result = {
             "session_id": self.id,
             "workflow_id": state["plan"]["workflow"],
             "version": state["plan"]["version"],
             "status": status,
-            "completed_steps": sum(n["status"] == "succeeded" for n in nodes.values()),
+            "completed_steps": progress["completed"],
+            "step_progress": progress,
+            "feedback_events": graph_feedback(state),
             "pending": waits[0] if waits else None,
             "pending_tasks": waits,
             "revision": digest(state),

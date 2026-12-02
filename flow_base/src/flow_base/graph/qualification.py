@@ -34,6 +34,7 @@ from .portable import (
     local_entry,
     resolve_requirement,
 )
+from .production_provenance import production_provider_rules
 
 
 class AdapterCase(Contract):
@@ -87,11 +88,13 @@ def _plan(ws, graph, draft_id, selections, *, offline=False, case_supplies=None,
     ):
         raise FlowError("INVALID_CONFIGURATION", "請指定藍圖中各必要能力的目標 Adapter。")
     choices = {}
+    providers = production_provider_rules({"quality_contract": graph.quality_contract})
     for key, adapter in sorted(selections.items()):
         decision, candidates = resolve_requirement(
             key, tasks[key], rules[key], ws.root, offline=offline,
             workflow=graph.workflow.model_dump(mode="json"),
             selected_plan=(toolchain_plans or {}).get(key),
+            provider_rule=providers[key] or {} if key in providers else None,
         )
         choice = candidates.get(adapter) if isinstance(adapter, str) else None
         if not choice or not choice[0]["allowed"] or choice[1] is None:

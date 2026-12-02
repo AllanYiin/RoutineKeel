@@ -38,6 +38,19 @@ def test_unknown_duration_never_invents_percentage(tmp_path,capsys):
     assert capsys.readouterr().err==''
 
 
+def test_workflow_title_and_graph_node_notifications_use_no_model_requests(tmp_path, capsys):
+    reporter = Reporter('雙人短影音', 'flow_test', 'run_test', tmp_path, 2)
+    reporter.start()
+    assert (tmp_path / 'live_status.md').read_text(encoding='utf-8').startswith('# 雙人短影音\n')
+    reporter.graph_node('dialogue', 'running')
+    reporter.graph_node('dialogue', 'succeeded')
+    text = capsys.readouterr().err
+    assert '▶ 節點開始】 dialogue' in text and '✓ 節點完成】 dialogue' in text
+    live = json.loads((tmp_path / 'live_progress.json').read_text(encoding='utf-8'))
+    assert live['graph_node'] == 'dialogue' and live['node_status'] == 'succeeded'
+    assert reporter.usage.summary()['registered_requests'] == 0
+
+
 def test_failure_is_not_reported_as_completion(tmp_path,capsys):
     r=Reporter('測試','f','r',tmp_path,1);r.start()
     r.token_receipt('request',pending=True)

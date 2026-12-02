@@ -364,6 +364,30 @@ def test_host_data_with_separate_qualification_waits_when_disconnected(
     )
 
 
+def test_production_binding_candidates_cannot_replace_the_approved_provider(observed_inventory):  # noqa: F811
+    graph = reader_blueprint()
+    graph["quality_contract"]["production_provenance"] = {
+        "version": 1, "providers": {"rwp_reader": {
+            "tool": "provider.model", "tool_version": "1.0.0",
+            "source_id": "trusted-source", "provider_tool": "read_report",
+        }},
+    }
+    tool = adapter("provider.model")
+    tool.update(source_id="trusted-source", provider_tool="read_report")
+    workspace = observed_inventory(tool)
+    service, key = draft(workspace, graph)
+    approved = service.resolve_blueprint_capabilities(key)["portable_decisions"][0]
+    assert any(row["adapter"] == "provider.model@1.0.0" for row in approved["candidates"])
+
+    tool["provider_tool"] = "preview_report"
+    observed_inventory(tool)
+    rejected = service.resolve_blueprint_capabilities(key)["portable_decisions"][0]
+    assert not rejected["candidates"] and "toolchain_planning" not in rejected
+    assert any(row["code"] == "PRODUCTION_PROVIDER_BINDING_REQUIRED" for row in rejected["rejections"])
+    with pytest.raises(FlowError):
+        service.preview_binding_qualification(key, {"rwp_reader": "provider.model@1.0.0"})
+
+
 def test_optional_fallback_requires_new_and_approved_delivery(tmp_path):
     original = reader_blueprint()
     original["provenance"]["pattern_compositions"][0]["requirements"]["rwp_reader"].update(

@@ -171,21 +171,34 @@ def session_status(service, sid):
         next_actions.append(action("workflow_design", work_id=view["rebind_work_id"], operation="status"))
         if rebind and not rebind.get("pending_operations"):
             next_actions.append(action("workflow_task", session_id=sid, operation="next"))
+    progress = view.get("step_progress")
+    text = (
+        "受影響的工具需要重驗，已完成成果已保存。"
+        if rebind else "待處理： " + "、".join(p.get("prompt") or p["step"] for p in pending)
+        if pending
+        else {
+            "complete": "流程已完成",
+            "failed": "流程未完成，請查看錯誤",
+            "cancelled": "流程已取消",
+        }.get(view["status"], "工作執行中")
+    )
+    if progress:
+        summary = f"已完成 {progress['completed']} / {progress['total']} 個步驟"
+        if progress["skipped"]:
+            summary += f"，已跳過 {progress['skipped']} 個"
+        if progress["failed"]:
+            summary += f"，{progress['failed']} 個失敗"
+        if progress["active_steps"] and not pending and not rebind:
+            summary += "。目前步驟 " + "、".join(step["step"] for step in progress["active_steps"])
+        text += "｜" + summary
     return {
         "session_id": sid,
         "workflow_id": view["workflow_id"],
         "session_status": view["status"],
         "event_source": "workflow_execution",
-        "display_text": (
-            "受影響的工具需要重驗，已完成成果已保存。"
-            if rebind else "、".join(p.get("prompt") or p["step"] for p in pending)
-            if pending
-            else {
-                "complete": "流程已完成",
-                "failed": "流程未完成，請查看錯誤",
-                "cancelled": "流程已取消",
-            }.get(view["status"], "工作執行中")
-        ),
+        "display_text": text,
+        **({"step_progress": progress} if progress else {}),
+        **({"feedback_events": view["feedback_events"]} if "feedback_events" in view else {}),
         "result_status": view.get("result_status"),
         "delivery_status": view.get("delivery_status"),
         "revision": view["revision"],

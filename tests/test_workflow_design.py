@@ -155,6 +155,49 @@ def test_ready_tool_preview_keeps_bindings_without_preparing_options(tmp_path, m
     }
 
 
+def test_finalization_prioritizes_required_tools_and_reconciles_selections_together(monkeypatch):
+    from flow_base.blueprints import binding_options, completion
+    from flow_base.runtime import digest
+
+    def gap(node, required):
+        return {
+            "id": node, "location": node, "required": required, "scope_hash": node + "-scope",
+            "code": "BINDING_NEEDS_QUALIFICATION", "actions": [],
+            "binding_options": {
+                "handled_by": "tool_selection", "contract": {"capability": node},
+                "options": [{"id": node + "-option", "title": node, "approach": "host_tool"}],
+            },
+        }
+
+    required = [gap("speech", True), gap("animation", True)]
+    optional = gap("ornament", False)
+    gaps = required + [optional]
+    decisions = [{"node": "ornament", "automatic_candidates": ["adornment"]}]
+    plan = binding_options.binding_plan(gaps, {}, decisions)
+    assert [row["node"] for row in plan["tool_selection"]] == ["speech", "animation"]
+    assert not plan["automatic_work"]
+    assert plan["optional_review"][0]["node"] == "ornament"
+    assert plan["optional_review"][0]["recommended_option_id"] is None
+
+    checks = []
+    monkeypatch.setattr(completion, "_preflight", lambda _, state: checks.append(state) or state)
+    answers = []
+    for row in required:
+        info = row["binding_options"]
+        [option] = info["options"]
+        answers.append({
+            "key": "tool:" + row["location"], "value": option["id"],
+            "selection_hash": digest([info["contract"], option]), "title": option["title"],
+            "user_text": "同意使用 " + option["title"],
+        })
+    state = completion._apply_workflow_choices(None, {"gaps": gaps, "binding_plan": plan},
+                                               {"confirmed_choices": answers})
+    assert checks == [state]
+    assert {row["user_text"] for row in state["binding_selections"].values()} == {
+        "同意使用 speech", "同意使用 animation",
+    }
+
+
 def test_packaged_binding_guides_ignore_the_legacy_workspace_directory(tmp_path, monkeypatch):
     from pathlib import Path
 
@@ -351,6 +394,49 @@ def test_design_review_section_can_be_read_from_the_original_revision(tmp_path, 
     assert service.workflow_design("status", work_id)["revision"] == latest["revision"]
 
 
+def test_user_suggestion_reopens_draft_even_with_same_diagram_and_scope(tmp_path):
+    from flow_base.core.conversation_cases import UserTurn
+
+    turn = UserTurn("managed-thread", "not-approval", "請再等等")
+    service = WorkflowService(tmp_path, user_turn_source=lambda: turn)
+    started = service.workflow_design("start", payload={
+        "name": "文字流程", "task": "產生兩種文字", "presentation": "conversation", "request_id": "start",
+    })
+    graph = data_graph()
+    draft = _change(service, started, "prepare", graph=graph)
+    with pytest.raises(FlowError) as forged:
+        _confirm_draft(service, draft)
+    assert forged.value.code == "HOST_USER_EVENT_REQUIRED"
+    turn = UserTurn("managed-thread", "first-approval", "確認這一版流程")
+    approved = _confirm_draft(service, draft)
+    assert approved["draft_confirmation"]["host_approval"]["user_event_id"] == "first-approval"
+    work_id = approved["work_id"]
+
+    with pytest.raises(FlowError, match="布林值"):
+        _change(service, approved, "prepare", "invalid-feedback", graph=graph, reopen_draft="true")
+    assert service.workflow_design("status", work_id)["draft_confirmation"] == approved["draft_confirmation"]
+
+    revised = _change(service, approved, "prepare", "user-feedback", graph=graph, reopen_draft=True)
+    assert revised["work_id"] == work_id
+    assert revised["design_stage"] == "draft_review_required" and revised["draft_confirmation"] is None
+    before, after = draft["proposal"], revised["proposal"]
+    assert after["mermaid_markdown"] == before["mermaid_markdown"]
+    assert after["proposal_id"] != before["proposal_id"] and _shown(after) != _shown(before)
+    with pytest.raises(FlowError, match="Mermaid"):
+        service.workflow_design("plan_tools", work_id)
+    with pytest.raises(FlowError, match="校閱範圍已更新"):
+        _change(service, revised, "confirm_draft", "old-presentation", proposal_id=before["proposal_id"],
+                shown_diagram_sha256=before["draft_diagram_sha256"], shown_sections=_shown(before),
+                user_text="確認流程")
+    with pytest.raises(FlowError) as reused:
+        _confirm_draft(service, revised)
+    assert reused.value.code == "CONVERSATION_CASE_EVENT_CONFLICT"
+    turn = UserTurn("managed-thread", "revised-approval", "確認這一版流程")
+    confirmed = _confirm_draft(service, revised)
+    assert confirmed["draft_confirmation"]["scope_hash"] == approved["draft_confirmation"]["scope_hash"]
+    assert confirmed["design_stage"] == "tool_selection"
+
+
 @pytest.mark.parametrize("intent", ["build", "install"])
 def test_design_submission_delivers_runnable_version(tmp_path, workflow_design_review, intent):
     service = WorkflowService(tmp_path)
@@ -379,6 +465,11 @@ def test_design_submission_delivers_runnable_version(tmp_path, workflow_design_r
     run = service.run_workflow_sync({"task": finished["finalized"]["reference"], "source": source})
     assert run["blueprint"]["outputs"] == {"original": "reply", "upper": "REPLY"}
     assert service.get_run_status(run["run_id"])["execution_status"] == "succeeded"
+    node_events = {(row["step"], row["event"]) for row in run["blueprint"]["feedback_events"]}
+    assert {("copy", "running"), ("copy", "succeeded"), ("upper", "running"), ("upper", "succeeded")} <= node_events
+    console = service.workspace.runtime.logs / run["flow_id"] / run["run_id"] / "console.log"
+    text = console.read_text(encoding="utf-8")
+    assert "節點開始】 copy" in text and "節點完成】 upper" in text
     work_timeline = service.workflow_timeline(work_id=work_id, limit=200)
     assert run["run_id"] in work_timeline["scope"]["run_ids"]
     assert {"studio.handoff", "runtime.handoff", "runtime.events", "runtime.artifacts"}.issubset(
