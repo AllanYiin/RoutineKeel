@@ -2,20 +2,26 @@
 
 ## SNAPSHOT — 當前狀態
 
-最後更新：2026-12-03T03:56+08:00
+最後更新：2026-12-03T07:47+08:00
 交接狀態：verified
 
 ### 目標與授權範圍
 
 依 devloop 完成 RK01–RK17 及 Stage 12 本機交付候選。最新候選的原生 CI 與正式發布各依實際授權。目前另外依 devloop 實作純對話正式交付規格。正式原稿外送與扣點另依實際授權。
 
+工作流效率與 n8n 匯入依 devloop 完成本機候選。
+
 ### 目前進度
 
 純對話正式交付 Stage 0–2 本機完成，Stage 3 的事故回放、Windows 候選及正式入口通過。原短影音工作已確認 Studio 第 9 版、送交第 11 版；設計第 12 版、補強第 29 版，六項本機 Adapter 通過，五項供應商宿主綁定待補。R4 隔離重播及技能來源已驗。R5 升級回退保留原案與 11 檔。R6 重驗原案 6 個本機 Adapter、13 案通過。原環境仍使用既有安裝。0.4.6 交付候選 bc2fdf3b… 已過 Windows／WSL 整包、各 55 個中斷及 0.4.5 遷移回退。Windows 整庫底座 1,256、Studio 597 通過。乾淨 WSL 來源底座 1,257 通過，跨宿主案例再通過；Studio 首輪 591 通過，六個影片測例補跑皆通過。原 17 個模型選用案已在封存來源樹透過隔離 CPU Ollama 全過；Windows／WSL 與本機模型收據逐案去重，底座 1,305、Studio 597 個案例均有本機通過紀錄。 R6 隔離 Studio 補強第 39 版恢復四項綁定，六項本機資格通過。bc2fdf3b… 正式效能重測維持 adopt_default=false，最新候選公開草稿已在本機備妥。
 
+工作流效率與 n8n 匯入 Stage 0–7 的本機驗收已收件。定稿 TD 圖以藍色實框、琥珀虛框和前綴區分，底座事件供 CLI／桌面查進度。首版 n8n 單筆對映已走通同案校閱、試做、安裝及執行。
+
 ### 下一步
 
 依實際授權選定正式升級目標、重新預覽 R6，再沿原工作 design_8304d6ba5984dafb859b72e64dd6c9f0 補可信 Akool／ElevenLabs 宿主清冊、具名埠與資格回執。核對供應商工具版本與來源後，依實際範圍取得素材外送及扣點授權，再驗收真實成片。可靠性任務：等候對最新已審查來源 Git tree 66272f5e（對應交付候選 bc2fdf3b…）開立公開草稿並執行原生 Linux／macOS 候選 CI 的實際授權。正式發布需另行授權。
+
+工作流互通候選在 dist/candidate-workflow-interop-final/release。正式環境採用留待明確授權。
 
 ### DECISIONS
 
@@ -40,6 +46,8 @@
 - 對話正式下載以同案件的隊列收據、實際品質判定和版本化清單為準。已核准的審看續作可以原執行識別查到新正式 Run。
 - 第 9 版確認與第 11 版送交均保存實際答覆和同版指紋。五項供應商選擇沿用相同範圍。
 - 正式工作流供應商版本與可信宿主綁定須相符。暫定版號在候選建置與新派送前被拒絕。
+- 首個互通方向採 n8n → RoutineKeel。鎖定 n8n 2.49.9 與 Mermaid 11.12.0。
+- Windows／WSL 各完成 160 對整合效能比較，維持 adopt_default=false。
 
 ### LANDMINES
 
@@ -50,6 +58,7 @@
 - 前輪 E 槽逾時與底座首輪五個失敗留存，交付 ZIP 的 Windows C 槽整庫無失敗。底座 49 項跳過與首輪相同。較早的正式效能數值保留對應 76be5e82… 受測候選。
 - 桌面唯讀程序可讀目前聊天中繼資料，但無法取得擁有該聊天的工具清冊。目標原生正式回覆和下載仍待測。
 - 最新交付包的 Windows A/A 基準有三對佇列失敗，24 次隔離重播皆未重現，原因未確認。
+- Windows／WSL 整庫初輪與修正後重驗各保留，高噪音指標及原始失敗收據仍可查。
 
 ### 證據索引
 
@@ -115,15 +124,14 @@
 - dist/rk-reliability/stage12/candidate-ci-review/pr-body.md
 - dist/formal-host-delivery/studio-provider-binding-readiness.json
 - dist/formal-host-delivery/stage3-r6-studio-local-bindings-restored.json
+- docs/specs/workflow-efficiency-and-import/verification.md
+- docs/specs/workflow-efficiency-and-import/implementation-plan.md
+- dist/candidate-workflow-interop-final/release/versions.json
+- dist/devloop-workflow-interop/stage7/windows-installed-n8n.json
+- dist/devloop-workflow-interop/stage7/wsl-installed-n8n.json
 
 ### VALIDATION
 
-- Stage 1 main 必要檢查 — PASS：GitHub API 回讀規則集 28448960 active，refs/heads/main，Repository quality，GitHub Actions App 15368；main protected。
-- Stage 2 雙平台正式配對 — PASS：41 至 42 組有效 Windows A/B；WSL 各 40 組。所有 A/A 各 40 組；保留原樣本與補測索引、摘要及重算。
-- Stage 2 效能採用門檻 — FAIL：adoption-full.json 的 adopt_default=false。Windows 佇列兩組保留基準版失敗，離線準備因噪音不可判定；WSL 七組通過。
-- Stage 3 Doctor 與正式身分 — PASS：81 項 Windows 關聯回歸無跳過。相同 ZIP 的 Windows／WSL 已安裝候選皆驗證活 WAL、缺旁檔、寫入限制、讀取拒絕、DB_BUSY、產品錯配及檔案摘要。
-- Stage 4 完整已安裝中斷矩陣與回歸 — PASS：同一候選 SHA 824ff82b…，Windows/WSL 各 55 終止案例。底座 253 與 Studio 50 項開發回歸零失敗、零跳過。
-- Stage 5 時間軸 — PASS：Windows／WSL 同一候選各核對 78 筆、三類識別、高水位、暫缺來源與資料夾摘要；底座 51、Studio 10 項回歸通過。
 - Stage 6 FileLock 與本機驗收 — PASS：52 筆公告版本範圍；三份鎖 4.3.2。Windows 3.11／3.12／3.13 wheel 與 Windows／WSL 整包同 SHA 通過。
 - Stage 6 原生候選 CI — PASS：PR #21，Actions 46614395521；九格 wheel 實裝 FileLock 4.3.2。三平台整包共用 SHA-256 4798290468f58882ed764eb095cb80e9ef375e0b3b7a26f767cf6c454371e79e。
 - Stage 6 正式 GitHub 發行查驗 — NOT_RUN：正式簽發、建立標籤及公開發行的授權與執行待補。
@@ -154,6 +162,8 @@
 - R4 至 R6 隔離驗收 — PASS：R4 事故重播與技能來源，R5 19 項升級回歸及原案搬移回退，R6 53 項回歸及原案六個 Adapter 的 13 個案例通過。
 - Stage 12 交付包正式效能採用門檻 — FAIL：bc2fdf3b… 的 Windows A/A 三對佇列失敗，兩個佇列指標無法判定。WSL 佇列首筆進度 p50 為 627.2 ms，高於 620.6 ms。另 24 次診斷重播未重現 Windows 失敗，採用仍停用。
 - R6 Studio 隔離綁定回讀 — PASS：隔離補強第 39 版以原案案例重綁四個 Adapter，六項本機資格通過。原案仍為補強第 29 版，待五項供應商綁定及目標原生桌面交付。
+- 工作流效率及匯入 Stage 0–3 階段測試 — PASS：Windows／WSL 基線與 Stage 1 各 70、47 項。Stage 2 各 54 項。Stage 3 Windows 75 項，WSL 68 項加 6 項，Tk 案轉由 Windows 取得實測。鎖版 Mermaid 離線實際渲染。
+- 工作流效率與 n8n Stage 4–7 — PASS：隔離 n8n 五個案例逐節點對照安裝後 RoutineKeel。Stage 6 兩平台各 615 項 Studio，底座及流程 Windows 1,303 項、WSL 1,293 項通過，環境跳過各 52、61 項。最終候選 2986b4402781 的雙平台安裝、回退及 n8n CLI／MCP 重開通過。
 
 # HISTORY
 
@@ -1716,3 +1726,17 @@ R5 對原案無輸入分支的既有案例要求兩組不同輸入。R6 已修�
 <!-- devnote-review:da868bdd4759e351dfcbb8ce -->
 
 0.4.6 最新交付包保留效能不採用判定及本機 PR 草稿。R6 隔離副本回讀四項重新綁定及六項本機資格，原案仍缺五項可信供應商綁定。審查分支基準為已提交的 d164605。
+
+
+## [2026-12-03T06:06+08:00] 工作流效率、圖義與 n8n 匯入開發
+
+<!-- devnote-review:dc41b4c9dfc75e60c397cd80 -->
+
+核對工作流效率與互通開發 Stage 0–3 的隔離收據，已開始 Stage 4。第一版方向採 n8n 匯入。整合及封裝驗收仍待執行。
+
+
+## [2026-12-03T07:47+08:00] 工作流效率與 n8n 首版候選驗收
+
+<!-- devnote-review:22975d67b6488697d20b4ce9 -->
+
+完成 n8n 初版雙引擎、安裝後 CLI／MCP 及雙平台回退。整合比較 320 對，保留原預設效能設定。
