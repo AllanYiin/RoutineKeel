@@ -346,6 +346,16 @@ def _dispatch(studio, workspace, action, p, *, runtime_python=None):
         from ..imports.n8n import preview_source
 
         return preview_source(workspace, **p)
+    if action == "prepare_n8n_draft":
+        from ..imports.n8n_graph import compile_source
+        from . import blueprints
+
+        project, revision, request = (p.pop(key) for key in ("project_id", "expected_revision", "request_id"))
+        design = p.pop("design", None)
+        graph = compile_source(workspace, **p)
+        origin = graph["provenance"].pop("source_import")
+        return blueprints.prepare(studio, project, revision, request, graph, design,
+                                  _source_import=origin, workflow_submission=True)
     if action == "verify_pattern_admission":
         from routinekeel_contracts.pattern_composition import PatternComposition
 
@@ -455,7 +465,7 @@ def _dispatch(studio, workspace, action, p, *, runtime_python=None):
         from . import blueprints
 
         if action in {"prepare_blueprint", "prepare_workflow_draft"}:
-            if {"_pattern_compositions", "_pattern_rehearsal"} & p.keys():
+            if {"_pattern_compositions", "_pattern_rehearsal", "_source_import"} & p.keys():
                 raise StudioError("INPUT_INVALID", "請透過已確認的 Pattern 合成入口建立來源證據。")
             return blueprints.prepare(
                 studio, pid, **p, workflow_submission=action == "prepare_workflow_draft"

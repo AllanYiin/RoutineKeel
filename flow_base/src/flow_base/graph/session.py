@@ -24,6 +24,8 @@ from ..runtime import FlowError, atomic_json, digest, read_json
 from .capabilities import BUILTINS, resolve_graph
 from .controls import gate_map, predicate_value, readiness
 from .production_provenance import require_production_binding
+from .records import CAPABILITY as RECORD_CAPABILITY
+from .records import assign
 
 
 def checked_value(value, port):
@@ -136,7 +138,9 @@ def graph_progress(state):
     }
 
 
-def pure_builtin_outputs(tool, values, outputs):
+def pure_builtin_outputs(tool, values, outputs, parameters=None):
+    if tool == RECORD_CAPABILITY:
+        return assign(values, parameters)
     value = next(iter(values.values()))
     if tool == "text.upper":
         value = value.upper()
@@ -663,7 +667,10 @@ class GraphSession(Session):
         cache_key = None
         if (state.get("profile", {}).get("settings", {}).get("cache_pure_tasks") is True
                 and binding["provider"]=="builtin" and node["side_effect"]=="none"):
-            cache_key = digest([tool, binding, values, node["outputs"], state["plan_hash"]])
+            cache_scope = [tool, binding, values, node["outputs"], state["plan_hash"]]
+            if node.get("parameters"):
+                cache_scope.append(node["parameters"])
+            cache_key = digest(cache_scope)
             for previous in state["nodes"].values():
                 if previous.get("cache_key")==cache_key and previous["status"]=="succeeded":
                     require(digest(previous["outputs"])==previous["outputs_hash"],"純計算快取指紋不符")
@@ -681,7 +688,7 @@ class GraphSession(Session):
             evidence = {"kind": "local_cache", "source": reusable["source"]} if hit else {"kind": "local_execution"}
             self.complete_node(state, node, reusable["outputs"], evidence)
             return
-        outputs = pure_builtin_outputs(tool, values, node["outputs"])
+        outputs = pure_builtin_outputs(tool, values, node["outputs"], node.get("parameters"))
         if cache_key is not None:
             record["cache_key"]=cache_key
         self.complete_node(state, node, outputs, {"kind": "local_execution"})

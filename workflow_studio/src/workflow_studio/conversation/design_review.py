@@ -91,6 +91,8 @@ def _field_variables(result, prefix, fields, *, model_parameter=False, default_k
 
 
 def inventory(model):
+    from ..imports.n8n_graph import imported_node, redact_source_node
+
     variables, steps, tools = {}, {}, {}
     for name, port in model.inputs.items():
         _put(
@@ -118,11 +120,14 @@ def inventory(model):
             steps[path]["prompt"] = node.prompt
         for name, port in outputs.items():
             _put(variables, f"output/{path}/{name}", None, "other", "derived", port=port)
+        protected = imported_node(node.id, model.provenance)
+        display = redact_source_node(node.model_dump(mode="json"), model.provenance) if protected else None
         if node.kind == "task":
+            parameters = display["parameters"] if protected else node.parameters
             tools[path] = {
                 "capability": node.capability,
                 "version": node.capability_version,
-                "parameters": node.parameters,
+                "parameters": parameters,
                 "permissions": node.permissions,
                 "side_effect": node.side_effect,
             }
@@ -134,19 +139,20 @@ def inventory(model):
             _field_variables(
                 variables,
                 "parameter/" + path,
-                node.parameters,
+                parameters,
                 model_parameter=node.capability.startswith(("llm.", "model.")),
             )
         if hasattr(node, "condition"):
             value = node.condition.value
+            display_condition = display["condition"] if protected else node.condition.model_dump(mode="json")
             _put(
                 variables,
                 f"condition/{path}",
-                value,
-                "threshold" if type(value) in {int, float} else "other",
+                display_condition["value"],
+                "threshold" if not protected and type(value) in {int, float} else "other",
                 "fixed",
             )
-            steps[path]["condition"] = node.condition.model_dump(mode="json")
+            steps[path]["condition"] = display_condition
         if hasattr(node, "body"):
             limit = "max_items" if node.kind == "foreach" else "max_iterations"
             _field_variables(
@@ -288,10 +294,14 @@ def step_contract_checklist(graph, steps):
 
 
 def review_sections(proposal):
+    from ..imports.n8n_graph import redact_source_node
+
     graph = proposal["graph"]
     decisions = proposal["decisions"]
     draft = proposal["draft_design"]
     final = proposal.get("design_review")
+    display_nodes = [redact_source_node(node, graph["provenance"]) for node in graph["nodes"]]
+    display_graph = {**graph, "nodes": display_nodes}
     groups = {
         "scope": (
             "目標、輸入與交付",
@@ -306,8 +316,8 @@ def review_sections(proposal):
         "process": (
             "工作步驟、分支與復原",
             {
-                "逐步輸入輸出合約": step_contract_checklist(graph, (final or draft)["steps"]),
-                "所有步驟與資料契約": graph["nodes"],
+                "逐步輸入輸出合約": step_contract_checklist(display_graph, (final or draft)["steps"]),
+                "所有步驟與資料契約": display_nodes,
                 "人工校閱": decisions["review"],
                 "失敗或中斷後的處理": decisions["recovery"],
                 **(

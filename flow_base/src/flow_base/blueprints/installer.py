@@ -605,6 +605,10 @@ def install(ws, key, build, expected, *, approval=None):
         record, manifest, files, modes, h, bindings = checked_candidate(ws, dest, expected, repair_evidence=True)
         tasks = ws.discover(read_only=True)
         current = tasks.get(manifest.id)
+        if intent is None and (current is None or current.manifest != manifest):
+            from ..graph.records import check_source_import
+
+            check_source_import(json.loads(files["workflow.ir.json"]))
         binding_path = ws.runtime.home / "blueprint_bindings" / (record["plan_hash"] + ".json")
         reject_links(binding_path)
         if current and current.manifest != manifest:

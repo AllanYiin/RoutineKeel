@@ -152,6 +152,7 @@ def prepare(
     *,
     _pattern_compositions=None,
     _pattern_rehearsal=None,
+    _source_import=None,
     workflow_submission=False,
 ):
     design = {} if design is None else design
@@ -180,6 +181,8 @@ def prepare(
         graph = {**graph, "provenance": {"pattern_compositions": _pattern_compositions}}
         if _pattern_rehearsal is not None:
             graph["provenance"]["pattern_rehearsal"] = _pattern_rehearsal
+    if _source_import is not None:
+        graph = {**graph, "provenance": {"source_import": _source_import}}
     model, order = validate_blueprint(graph)
     canonical = model.model_dump(mode="json", exclude_none=True)
 

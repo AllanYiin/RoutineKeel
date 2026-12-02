@@ -13,6 +13,7 @@ from .production_provenance import (
     require_production_binding,
     requires_design_review,
 )
+from .records import check_source_import
 from .runtime_environment import binding_environment, runtime_mismatch
 
 
@@ -45,11 +46,13 @@ def preflight_graph(graph, workspace, *, offline=False, planning_search=None, to
                            "reason": "正式製作的來源與成片審查條件須隨本版工作流重新確認。"})
     build_gaps.extend(production_binding_gaps(graph, resolved["bindings"]))
     admission_failed = False
-    try:
-        verify_pattern_admission(graph, workspace)
-    except FlowError as error:
-        build_gaps.append({"code": error.code, "reason": str(error), "stage": "pattern_admission"})
-        admission_failed = True
+    for stage, check in (("source_import", check_source_import),
+                         ("pattern_admission", lambda candidate: verify_pattern_admission(candidate, workspace))):
+        try:
+            check(graph)
+        except FlowError as error:
+            build_gaps.append({"code": error.code, "reason": str(error), "stage": stage})
+            admission_failed = True
     build_gaps.extend(
         {"code": "GRAPH_UNSUPPORTED", "node": key, "reason": "Graph Builder 尚未支援此原生能力。"}
         for key, binding in resolved["bindings"].items()
@@ -72,6 +75,7 @@ def preflight_graph(graph, workspace, *, offline=False, planning_search=None, to
 def build_graph(source, requested, cases, workspace, *, attachments=None, coverage=None, offline=False,
                 deferred_acceptance=None):
     graph = source["graph"]
+    check_source_import(graph)
     if requires_design_review(graph):
         raise FlowError("PRODUCTION_DESIGN_REVIEW_REQUIRED", "正式製作的來源與成片審查條件尚未由本版設計核准。")
     environment = binding_environment(workspace)

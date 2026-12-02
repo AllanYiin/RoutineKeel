@@ -8,6 +8,7 @@ from routinekeel_contracts.graph_validator import validate_structure
 from routinekeel_contracts.references import parse_reference
 
 from ..contracts import StudioError
+from ..imports.n8n_graph import imported_node
 from .interviews import digest
 
 PROJECTION_VERSION = 1
@@ -22,10 +23,10 @@ def _safe_label(value):
     return re.sub(r'[#;"<>&`|\\{}\[\]]', lambda match: f"#{ord(match[0])};", value)
 
 
-def _predicate_label(condition):
+def _predicate_label(condition, *, redacted=False):
     source = condition.source + ("." + condition.field if condition.field else "")
     comparison = {"equals": "等於", "less_than": "小於", "greater_than": "大於"}[condition.op]
-    value = json.dumps(condition.value, ensure_ascii=False)
+    value = "本機來源判斷值" if redacted else json.dumps(condition.value, ensure_ascii=False)
     return f"{source} {comparison} {value}"
 
 
@@ -138,7 +139,7 @@ def project_diagram(model, *, final):
                 label += " · 須人工校閱"
             shape = "decision" if node.kind == "switch" or node.kind in ITERATION_KINDS else "task"
             if node.kind == "switch":
-                label += f" · {_predicate_label(node.condition)}？"
+                label += f" · {_predicate_label(node.condition, redacted=imported_node(node.id, model.provenance))}？"
             elif node.kind == "foreach":
                 label += f" · {node.items} 還有下一項？最多 {node.max_items} 項"
             elif node.kind == "repeat_until":

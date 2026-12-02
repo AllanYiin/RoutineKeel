@@ -16,7 +16,7 @@ from flow_base.core.lifecycle import RunStore
 from flow_base.core.queue import QueueStore
 from flow_base.core.service import WorkflowService
 from flow_base.core.types import SubmitRequest
-from flow_base.runtime import atomic_json
+from flow_base.runtime import FlowError, atomic_json
 from mcp import Client, StdioServerParameters
 from test_readonly_state import file_evidence
 from test_workspace import cli
@@ -394,9 +394,12 @@ def test_blocked_n8n_draft_is_inert_and_import_switch_preserves_reports(tmp_path
         **payload, "request_id": "replacement", "previous_import_id": preview["import_id"],
     })
     assert replacement["report_sha256"] == preview["report_sha256"]
+    with pytest.raises(FlowError) as rejected:
+        service.workflow_design("prepare_imported_source", opened["work_id"], {
+            "expected_revision": opened["design_revision"], "report_sha256": opened["report_sha256"], "request_id": "bad-source",
+        })
+    assert rejected.value.code == "IMPORT_UNSUPPORTED_SEMANTIC"
     monkeypatch.setenv("ROUTINEKEEL_N8N_IMPORT_DISABLED", "1")
-    from flow_base.runtime import FlowError
-
     with pytest.raises(FlowError) as disabled:
         service.workflow_design("apply_import_source", payload=review(replacement, "disabled"))
     assert disabled.value.code == "IMPORT_DISABLED"
@@ -406,6 +409,33 @@ def test_blocked_n8n_draft_is_inert_and_import_switch_preserves_reports(tmp_path
     assert service.workflow_design("cancel_import_source", payload=cancel_request) == cancelled
     existing = service.workflow_design("import_source_status", payload={"import_id": preview["import_id"]})
     assert existing == opened
+
+
+def test_qualified_n8n_draft_uses_ordinary_review_and_masks_imported_values(tmp_path):
+    source = json.loads((Path(__file__).parent / "fixtures/n8n/single-item-if.json").read_bytes())
+    secret = "private-import-data-sentinel"
+    source["nodes"][1]["parameters"]["assignments"]["assignments"][0]["value"] = secret
+    source["nodes"][2]["parameters"]["conditions"]["conditions"][0]["rightValue"] = secret
+    atomic_json(tmp_path / "source.json", source)
+    service = WorkflowService(tmp_path)
+    preview = service.workflow_design("preview_import_source", payload={
+        "format": "n8n", "path": "source.json", "request_id": "plan",
+    })
+    opened = service.workflow_design("apply_import_source", payload={
+        "import_id": preview["import_id"], "expected_revision": 1, "report_sha256": preview["report_sha256"], "request_id": "open",
+    })
+    work_id = opened["work_id"]
+    request = {"report_sha256": opened["report_sha256"], "request_id": "prepare", "expected_revision": opened["design_revision"]}
+    draft = service.workflow_design("prepare_imported_source", work_id, request)
+    assert draft["design_stage"] == "draft_review_required"
+    assert secret not in json.dumps(draft) and "flowchart TD" in draft["proposal"]["mermaid_markdown"]
+    assert "本機來源判斷值" in draft["proposal"]["mermaid_markdown"]
+    process = service.workflow_design("review_section", work_id, {"section": "process"})
+    assert secret not in json.dumps(process)
+    assert service.workflow_design("prepare_imported_source", work_id, request) == draft
+    with pytest.raises(FlowError):
+        service.workflow_design("plan_tools", work_id)
+    assert service.workspace.discover(read_only=True) == {}
 
 
 def test_stdio_negotiation_queue_tool_set_and_path_boundary(workspace):

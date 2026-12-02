@@ -32,7 +32,7 @@ from .workflow_draft_review import (
 )
 from .workflow_questions import collect_answers, confirmed_choices, reviewed_questions
 from .workflow_source_import import OPERATIONS as SOURCE_IMPORT_OPERATIONS
-from .workflow_source_import import source_import
+from .workflow_source_import import prepare_imported_source, source_import
 
 WORK_ID = re.compile(r"design_[a-f0-9]{32}")
 RECOVERY_ID = re.compile(r"completion_[a-f0-9]{32}")
@@ -104,6 +104,7 @@ def _host_contract(workspace):
             "import_workflow": "older workflow design ZIP inside the workspace, intent, and request_id",
             "preview_import_source": "Read a redacted n8n JSON from a workspace-relative path with a request_id.",
             "apply_import_source": "Open an editable design with import_id, expected_revision, report_sha256 and request_id.",
+            "prepare_imported_source": "Prepare the qualified single-item n8n mapping in its linked work. Use work_id, expected_revision, report_sha256 and request_id, then present the draft for ordinary approval.",
             "import_source_status": "Read the saved redacted review and linked work by import_id.",
             "cancel_import_source": "Cancel an unopened review by import_id, expected_revision, report_sha256 and request_id.",
             "preview_import_bindings": "show the receiving workspace's bindings, gaps and questions for the imported work",
@@ -580,7 +581,7 @@ def _prepare_revision(service, store, state, body, request_id, request_hash):
     }, "prepare", {**body, "lineage": lineage}, request_id, request_hash)
 
 
-def _studio_write(service, store, state, operation, body, request_id, request_hash):
+def _studio_write(service, store, state, operation, body, request_id, request_hash, *, studio_operation=None):
     require(state["status"] in {"drafting", "needs_review"}, "此設計已送交定稿。")
     params = {
         **body,
@@ -609,7 +610,7 @@ def _studio_write(service, store, state, operation, body, request_id, request_ha
                 "從已定稿版本改版時須保留工作流識別並提高版本和修訂。")
         params["lineage"] = {"base_source_hash": base["source_sha256"], "improvement_id": digest(state["work_id"])}
     outcome, studio_revision, handoff = _studio_handoff(
-        service, store, state["work_id"], request_id, request_hash, STUDIO_WRITES[operation], params,
+        service, store, state["work_id"], request_id, request_hash, studio_operation or STUDIO_WRITES[operation], params,
     )
     updates = {
         "status": "needs_review" if operation == "review" else "drafting",
@@ -987,8 +988,14 @@ def workflow_design(service, operation, work_id=None, payload=None):
             require(state["status"] == "finalizing" and state.get("source_id") and state.get("project_id"),
                     "請指定可使用 Studio 修訂的定稿工作。")
             return _prepare_revision(service, store, state, body, request_id, request_hash)
+        if operation == "prepare_imported_source":
+            return prepare_imported_source(service, store, state, body, request_id, request_hash)
         if operation in STUDIO_WRITES:
             require("project_id" not in body, "設計專案由原工作決定。")
+            if operation == "prepare" and isinstance(body.get("graph"), dict):
+                provenance = body["graph"].get("provenance")
+                require(not isinstance(provenance, dict) or "source_import" not in provenance,
+                        "請使用原匯入工作建立具來源對映的草案。")
             if operation == "review":
                 require(set(body) == {"review"} and state.get("proposal"), "請先準備工作流草稿。")
                 require_draft_confirmation(state)

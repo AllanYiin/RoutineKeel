@@ -142,3 +142,38 @@ def _create_work(service, store, work_id, record, report, request, request_sha25
         "intent": "build", "presentation": "conversation", "status": "drafting", "project_id": project["project_id"],
         "studio_revision": studio_revision, "source_import": provenance,
     }, request, request_sha256, handoff=handoff)
+
+
+def prepare_imported_source(service, store, state, body, request, request_sha256):
+    from ..graph.records import require_n8n_mapping_enabled
+    from .workflow_design import _studio_write
+
+    require_n8n_mapping_enabled()
+    require(set(body) <= {"report_sha256", "workflow_id", "design", "golden_cases", "success_criteria"},
+            "來源草案轉換參數不符。")
+    link = state.get("source_import")
+    require(link and body.get("report_sha256") == link["report_sha256"], "請先核對原來源匯入校閱。")
+    if link["status"] == "blocked":
+        raise FlowError("IMPORT_UNSUPPORTED_SEMANTIC", "來源有阻礙，請在原工作手動修訂流程。")
+    require(state["status"] in {"drafting", "needs_review"}, "此匯入草案已送交定稿。")
+    expected_id = state.get("workflow_id") or "n8n_" + link["import_id"].removeprefix("import_")
+    workflow_id = body.get("workflow_id", expected_id)
+    require(isinstance(workflow_id, str) and re.fullmatch(r"[a-z][a-z0-9_-]{0,63}", workflow_id)
+            and (not state.get("workflow_id") or workflow_id == expected_id), "請沿用原工作流識別碼。")
+    record = _record(_attempt(service.workspace.runtime, link["import_id"]))
+    cases = body.get("golden_cases", [])
+    require(isinstance(cases, list) and len(cases) <= 20, "請提供最多 20 組實際確認的驗收案例。")
+    criteria = body.get("success_criteria", [])
+    require(isinstance(criteria, list) and len(criteria) <= 20
+            and all(isinstance(item, str) and item.strip() and len(item) <= 500 for item in criteria),
+            "請提供最多 20 項具體成功條件。")
+    try:
+        return _studio_write(service, store, state, "prepare", {
+            "relative": record["source_path"], "source_sha256": link["source_sha256"],
+            "workflow_id": workflow_id, "golden_cases": cases, "success_criteria": criteria,
+            "design": body.get("design"), "reopen_draft": True,
+        }, request, request_sha256, studio_operation="prepare_n8n_draft")
+    except FlowError as error:
+        if error.code in {"IMPORT_SOURCE_CHANGED", "IMPORT_SOURCE_INVALID", "IMPORT_SOURCE_UNAVAILABLE", "IMPORT_SOURCE_LIMIT"}:
+            raise _source_changed(link["import_id"]) from error
+        raise

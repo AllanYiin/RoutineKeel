@@ -13,7 +13,7 @@ from ..contracts import StudioError
 
 PROFILE = "n8n@2.49.9"
 MAPPING_VERSION = 1
-NORMALIZER_VERSION = 1
+NORMALIZER_VERSION = 2
 MAX_BYTES = 8 * 1024 * 1024
 MAX_DEPTH = 64
 MAX_NODES = 1000
@@ -159,10 +159,15 @@ def _typed_output(kind, parameters, incoming_fields):
 def _diagram(nodes, edges):
     if len(nodes) > 20:
         return None
-    lines = ["flowchart TD"]
+    lines = [
+        "flowchart TD",
+        "  accTitle: n8n 來源結構預覽",
+        "  accDescr: 已遮蔽來源節點及連線。具名條件出口依來源輸出索引呈現。",
+        "  classDef workflowStep fill:#dbeafe,stroke:#1d4ed8,stroke-width:2px,color:#102a52",
+    ]
     for node in nodes:
         left, right = {"entry": ('(["', '"])'), "decision": ('{"', '"}'), "task": ('["', '"]')}[node["kind"]]
-        lines.append(f'  {node["source_node_id"]}{left}{node["label"]}{right}')
+        lines.append(f'  {node["source_node_id"]}{left}{node["label"]}{right}:::workflowStep')
     for edge in edges:
         label = f'|"{edge["label"]}"|' if edge["label"] else ""
         lines.append(f'  {edge["from"]} -->{label} {edge["to"]}')
@@ -280,6 +285,16 @@ def preview_n8n(data):
     roots = {ref for ref in outgoing if not incoming[ref]}
     if len(trigger) != 1 or roots != set(trigger):
         issue("IMPORT_ENTRY_UNSUPPORTED", "/nodes")
+    if len(nodes) > 199:
+        issue("IMPORT_GRAPH_LIMIT", "/nodes")
+    if sum(kind == IF for kind in kinds.values()) > 1:
+        issue("IMPORT_COMPLEX_BRANCH_UNSUPPORTED", "/nodes")
+    exit_counts = Counter((edge["from"], edge["source_output"]) for edge in edges)
+    for ref, kind in kinds.items():
+        if exit_counts[ref, 0] > 1 or exit_counts[ref, 1] > 1:
+            issue("IMPORT_FAN_OUT_UNSUPPORTED", "/connections", ref)
+        elif kind == IF and (exit_counts[ref, 0], exit_counts[ref, 1]) != (1, 1):
+            issue("IMPORT_INCOMPLETE_BRANCH", "/connections", ref)
     if any(count > 1 for count in incoming.values()):
         issue("IMPORT_FAN_IN_UNSUPPORTED", "/connections")
     queue = deque(sorted(roots))
@@ -313,7 +328,7 @@ def preview_n8n(data):
     }
 
 
-def preview_source(workspace, relative):
+def read_source(workspace, relative):
     from ..ingestion.security import reject_links, safe_relative
 
     name = safe_relative(relative)
@@ -343,4 +358,8 @@ def preview_source(workspace, relative):
                 raise StudioError("IMPORT_SOURCE_UNAVAILABLE", "選取的來源在讀取時已更換。")
     except OSError as error:
         raise StudioError("IMPORT_SOURCE_UNAVAILABLE", "讀不到選取的工作區 n8n 來源。") from error
-    return preview_n8n(data)
+    return data
+
+
+def preview_source(workspace, relative):
+    return preview_n8n(read_source(workspace, relative))

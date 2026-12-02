@@ -17,8 +17,10 @@ from routinekeel_contracts.graph_validator import compatible, validate_blueprint
 
 from ..runtime import FlowError, digest
 from .base_steps import LOCAL_STEPS
+from .records import CAPABILITY as RECORD_CAPABILITY
+from .records import validate_mapping
 
-BUILTINS = {"text.copy": "string", "text.upper": "string", "json.identity": "json"}
+BUILTINS = {"text.copy": "string", "text.upper": "string", "json.identity": "json", RECORD_CAPABILITY: "object"}
 
 
 def unavailable(message, **details):
@@ -247,17 +249,20 @@ def resolve_task(node, workspace, *, offline=False, catalog=None):
             "resources": {"network": False, "model_calls": 0, "cost_micro_usd": 0},
         }
     elif node.capability in BUILTINS:
-        if node.parameters:
-            raise FlowError("GRAPH_UNSUPPORTED", "此內建工具只接受已宣告的輸入埠。")
         if node.capability_version != "1" or node.permissions or node.side_effect != "none":
             unavailable("內建工具版本、權限或副作用宣告不符。")
-        if len(node.inputs) != 1 or len(node.outputs) != 1:
-            unavailable("此內建工具需要單一輸入與輸出。")
-        source = next(iter(node.inputs.values())).port
-        target = next(iter(node.outputs.values()))
-        expected = GraphPort(type=BUILTINS[node.capability])
-        if not compatible(source, expected) or not compatible(source, target):
-            unavailable("內建工具與節點埠型別不符。")
+        if node.capability == RECORD_CAPABILITY:
+            validate_mapping(node)
+        else:
+            if node.parameters:
+                raise FlowError("GRAPH_UNSUPPORTED", "此內建工具只接受已宣告的輸入埠。")
+            if len(node.inputs) != 1 or len(node.outputs) != 1:
+                unavailable("此內建工具需要單一輸入與輸出。")
+            source = next(iter(node.inputs.values())).port
+            target = next(iter(node.outputs.values()))
+            expected = GraphPort(type=BUILTINS[node.capability])
+            if not compatible(source, expected) or not compatible(source, target):
+                unavailable("內建工具與節點埠型別不符。")
         description = {
             "provider": "builtin",
             "tool": node.capability,
