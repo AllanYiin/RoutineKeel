@@ -192,8 +192,16 @@ def test_large_conversation_diagram_returns_summary_and_pinned_full_source_on_re
         "presentation": "conversation",
     })
     graph = data_graph()
-    prototype = graph["nodes"][0]
-    graph["nodes"] += [{**prototype, "id": f"copy_{index}"} for index in range(198)]
+    prototype = graph["nodes"][1]
+    source = graph["outputs"]["original"]
+    for index in range(198):
+        node_id = f"copy_{index}"
+        graph["nodes"].append({
+            **prototype, "id": node_id,
+            "inputs": {"source": {**prototype["inputs"]["source"], "source": source}},
+        })
+        source = f"artifact://{node_id}/result"
+    graph["outputs"]["original"] = source
     draft = _change(service, start, "prepare", graph=graph, design={"rules": "保留原文"})
     proposal = draft["proposal"]
     assert proposal["diagram_projection"]["node_count"] == 202
@@ -234,15 +242,16 @@ def test_finalization_prioritizes_required_tools_and_reconciles_selections_toget
             },
         }
 
-    required = [gap("speech", True), gap("animation", True)]
-    optional = gap("ornament", False)
-    gaps = required + [optional]
-    decisions = [{"node": "ornament", "automatic_candidates": ["adornment"]}]
+    required_nodes = ["speech", "animation", "dialogue", "mix", "subtitles", "cover", "timing", "review"]
+    optional_nodes = ["ornament", "watermark"]
+    required = [gap(node, True) for node in required_nodes]
+    gaps = required + [gap(node, False) for node in optional_nodes]
+    decisions = [{"node": node, "automatic_candidates": [node]} for node in optional_nodes]
     plan = binding_options.binding_plan(gaps, {}, decisions)
-    assert [row["node"] for row in plan["tool_selection"]] == ["speech", "animation"]
+    assert [row["node"] for row in plan["tool_selection"]] == required_nodes
     assert not plan["automatic_work"]
-    assert plan["optional_review"][0]["node"] == "ornament"
-    assert plan["optional_review"][0]["recommended_option_id"] is None
+    assert [row["node"] for row in plan["optional_review"]] == optional_nodes
+    assert all(row["recommended_option_id"] is None for row in plan["optional_review"])
 
     checks = []
     monkeypatch.setattr(completion, "_preflight", lambda _, state: checks.append(state) or state)
@@ -259,8 +268,68 @@ def test_finalization_prioritizes_required_tools_and_reconciles_selections_toget
                                                {"confirmed_choices": answers})
     assert checks == [state]
     assert {row["user_text"] for row in state["binding_selections"].values()} == {
-        "同意使用 speech", "同意使用 animation",
+        f"同意使用 {node}" for node in required_nodes
     }
+
+
+def test_tool_plan_uses_one_observation_and_reloads_it_next_time(tmp_path, desktop_test_catalog, monkeypatch):
+    from flow_base.graph import capabilities
+    from test_graph_review_external import external_graph
+
+    service = WorkflowService(tmp_path)
+    graph = external_graph(desktop_test_catalog)
+    start = service.workflow_design("start", payload={
+        "name": "宿主工具預檢", "task": "送出測試文字", "request_id": "shared-tool-observation",
+    })
+    draft = _change(service, start, "prepare", graph=graph, design={"rules": "先確認後派送"})
+    confirmed = _confirm_draft(service, draft)
+    read = capabilities.read_host_inventory
+    calls = []
+
+    def observe(workspace, **kwargs):
+        inventory = read(workspace, **kwargs)
+        calls.append(inventory["tools"]["test-sink"]["allowed"])
+        if len(calls) == 1:
+            revoked = json.loads(desktop_test_catalog.read_text(encoding="utf-8"))
+            revoked["tools"]["test-sink"]["allowed"] = False
+            desktop_test_catalog.write_text(json.dumps(revoked), encoding="utf-8")
+        return inventory
+
+    monkeypatch.setattr(capabilities, "read_host_inventory", observe)
+    plan = service.workflow_design("plan_tools", confirmed["work_id"])
+    assert calls == [True]
+    assert plan["configured_tools"][0]["allowed"]
+    assert plan["build_preflight"]["tools"]["available_bindings"]["copy"]["tool"] == "test-sink"
+    fresh = service.workflow_design("plan_tools", confirmed["work_id"])
+    assert calls == [True, False]
+    assert fresh["configured_tools"][0]["allowed"] is False
+    assert fresh["build_preflight"]["capability_gaps"][0]["code"] == "PERMISSION_DENIED"
+
+
+def test_completion_preflight_shares_snapshot_with_gap_diagnostics(tmp_path, desktop_test_catalog, monkeypatch):
+    from flow_base.graph import capabilities
+    from test_graph_builder import import_graph
+    from test_graph_review_external import external_graph
+
+    graph = external_graph(desktop_test_catalog)
+    service, draft_id, _ = import_graph(tmp_path, graph)
+    revoked = json.loads(desktop_test_catalog.read_text(encoding="utf-8"))
+    revoked["tools"]["test-sink"]["allowed"] = False
+    desktop_test_catalog.write_text(json.dumps(revoked), encoding="utf-8")
+    read = capabilities.read_host_inventory
+    calls = []
+
+    def observe(workspace, **kwargs):
+        calls.append(workspace)
+        return read(workspace, **kwargs)
+
+    monkeypatch.setattr(capabilities, "read_host_inventory", observe)
+    result = service.blueprint_completion("start", payload={
+        "draft_id": draft_id, "request_id": "unavailable-tool-single-observation",
+    })
+    assert calls == [service.workspace.root]
+    assert result["status"] == "needs_input"
+    assert any(gap["kind"] == "capability" and gap["code"] == "PERMISSION_DENIED" for gap in result["gaps"])
 
 
 def test_packaged_binding_guides_ignore_the_legacy_workspace_directory(tmp_path, monkeypatch):

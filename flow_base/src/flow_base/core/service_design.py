@@ -36,7 +36,7 @@ def resolve_blueprint_capabilities(service, draft_id, *, offline=False, planning
     return report
 
 
-def _blueprint_readiness(service, draft_id, *, offline=False, planning_search=None):
+def _blueprint_readiness(service, draft_id, *, offline=False, planning_search=None, tool_snapshot=None):
     from ..blueprints.installer import draft_dir, read_archive
     from ..blueprints.source import inspect_blueprint, require
     from ..graph.capabilities import resolve_graph
@@ -49,7 +49,8 @@ def _blueprint_readiness(service, draft_id, *, offline=False, planning_search=No
         from ..graph.builder import preflight_graph
 
         report = preflight_graph(
-            src["graph"], service.workspace.root, offline=offline, planning_search=planning_search
+            src["graph"], service.workspace.root, offline=offline, planning_search=planning_search,
+            tool_snapshot=tool_snapshot,
         )
         findings = [finding for finding in src["findings"] if finding["kind"] == "skill"]
         return {**report, **({"skill_source_findings": findings} if findings else {})}, src["graph"]

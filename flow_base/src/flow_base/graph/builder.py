@@ -28,7 +28,7 @@ def verify_pattern_admission(graph, workspace):
         require(receipt.get("verified") is True, "缺少目前有效的 Pattern 與 Pack 資格。")
 
 
-def preflight_graph(graph, workspace, *, offline=False, planning_search=None):
+def preflight_graph(graph, workspace, *, offline=False, planning_search=None, tool_snapshot=None):
     environment = binding_environment(workspace)
     if environment["status"] == "mismatch":
         return {
@@ -37,7 +37,7 @@ def preflight_graph(graph, workspace, *, offline=False, planning_search=None):
             "binding_environment": environment, "fingerprint": environment["runtime_id"],
         }
     resolved = resolve_graph(graph, workspace, offline=offline, planning_search=planning_search,
-                             require_model_measurement=True)
+                             require_model_measurement=True, tool_snapshot=tool_snapshot)
     cases = graph["quality_contract"].get("golden_cases")
     build_gaps = trial_case_gaps(cases, graph["outputs"])
     if requires_design_review(graph):

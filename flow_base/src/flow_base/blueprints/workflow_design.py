@@ -42,10 +42,8 @@ STUDIO_WRITES = {
 }
 
 
-def _tool_inventory(workspace):
-    from ..graph.capabilities import capability_observation
-
-    tools, observed = capability_observation(workspace.root)
+def _tool_inventory(snapshot):
+    tools, observed = snapshot
     fields = ("source_id", "server", "version", "provider_tool", "input_schema", "output_schema",
               "available", "allowed", "permissions", "side_effect", "receipt_id")
     return {
@@ -758,14 +756,17 @@ def _plan_draft_tools(service, state, body):
         raise FlowError("REVISION_CONFLICT", "設計已更新，請使用目前版次。")
     require(state["status"] in {"drafting", "needs_review"}, "定稿後請沿原工作補強工具。")
     require_draft_confirmation(state)
+    from ..graph.capabilities import capability_observation
+
     proposal = dict(state["proposal"])
-    design_preflight(proposal, service.workspace.root)
+    snapshot = capability_observation(service.workspace.root)
+    design_preflight(proposal, service.workspace.root, tool_snapshot=snapshot)
     return {
         "work_id": state["work_id"], "revision": state["revision"],
         "build_preflight": proposal["build_preflight"],
         "variables": proposal["draft_design"]["variables"],
         "research_requests": proposal["draft_design"]["research_requests"],
-        **_tool_inventory(service.workspace),
+        **_tool_inventory(snapshot),
     }
 
 

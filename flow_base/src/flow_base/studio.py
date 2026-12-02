@@ -158,7 +158,7 @@ class StudioBridge:
             return response
 
 
-def design_preflight(proposal, workspace):
+def design_preflight(proposal, workspace, *, tool_snapshot=None):
     from .graph.builder import preflight_graph
 
     graph = proposal["graph"]
@@ -175,7 +175,7 @@ def design_preflight(proposal, workspace):
                 "skill_sources": proposal["skill_sources"],
             },
         }
-    readiness = preflight_graph(graph, workspace)
+    readiness = preflight_graph(graph, workspace, tool_snapshot=tool_snapshot)
     result = {
         "status": readiness["build_status"],
         "blocks_blueprint_export": False,
@@ -187,7 +187,7 @@ def design_preflight(proposal, workspace):
     if workflow_submission:
         from .blueprints.workflow_questions import preview_tools
 
-        result["tools"] = preview_tools(workspace, graph, readiness)
+        result["tools"] = preview_tools(workspace, graph, readiness, tool_snapshot=tool_snapshot)
     lines = ["\n\n### 建置階段預檢（目前環境）"]
     if result["status"] == "ready":
         lines.append("預檢通過。候選套件建置後，仍須載入臨時工作區實跑驗收案例。")

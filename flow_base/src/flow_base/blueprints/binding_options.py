@@ -169,7 +169,7 @@ def _options(raw, node, rule, offline, skills):
     return list(rows.values())
 
 
-def describe(root, graph, state, gaps):
+def describe(root, graph, state, gaps, *, tool_snapshot=None):
     from ..graph.capabilities import capability_observation
     from ..graph.production_provenance import production_provider_rules
     from .completion_preparation import preparation_candidates
@@ -180,7 +180,7 @@ def describe(root, graph, state, gaps):
     skills = graph["provenance"].get("design_review", {}).get("details", {}).get("skills", {})
     guide = _guide(root, graph)
     discovered = state.get("binding_research", {})
-    catalog = None
+    catalog = tool_snapshot[0] if tool_snapshot is not None and not callable(tool_snapshot) else None
     for gap in gaps:
         key = gap["location"]
         if gap["kind"] != "capability" or key not in tasks or gap["code"] == "WAITING_FOR_OTHER_BINDINGS":
@@ -199,7 +199,7 @@ def describe(root, graph, state, gaps):
         options = [] if key in providers else _options(raw, node, rule, state["offline"], assigned)
         if key not in providers and rule and any(item.get("recipe_id") for item in gap.get("candidate_rejections", [])):
             if catalog is None:
-                catalog, _ = capability_observation(root)
+                catalog, _ = tool_snapshot() if callable(tool_snapshot) else capability_observation(root)
             eligible = preparation_candidates(node, rule, gap["candidate_rejections"], catalog, state["offline"])
             for op_id, (adapter, recipe) in eligible.items():
                 option = {

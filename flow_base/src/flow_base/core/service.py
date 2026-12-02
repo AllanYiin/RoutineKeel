@@ -102,9 +102,9 @@ class WorkflowService:
             self, draft_id, offline=offline, planning_search=planning_search,
         )
 
-    def _blueprint_readiness(self, draft_id, *, offline=False, planning_search=None):
+    def _blueprint_readiness(self, draft_id, *, offline=False, planning_search=None, tool_snapshot=None):
         return service_design._blueprint_readiness(
-            self, draft_id, offline=offline, planning_search=planning_search,
+            self, draft_id, offline=offline, planning_search=planning_search, tool_snapshot=tool_snapshot,
         )
 
     def preview_binding_qualification(self, draft_id, selections):

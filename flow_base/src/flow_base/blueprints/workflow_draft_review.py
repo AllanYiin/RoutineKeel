@@ -28,7 +28,9 @@ def projection_summary(projection):
     )
     return {
         **{key: projection[key] for key in ("graph_sha256", "projection_sha256", "projection_version", "view")},
-        **{f"{key}_count": len(projection[key]) for key in ("nodes", "edges", "subflows")},
+        "node_count": len(projection["nodes"]),
+        "edge_count": len(projection["edges"]),
+        "subflow_count": len(projection["subflows"]),
         "read_operation": "review_diagram",
         "paged_review": needs_pages,
     }

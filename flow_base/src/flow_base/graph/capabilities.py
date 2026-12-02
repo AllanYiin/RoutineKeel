@@ -357,7 +357,7 @@ def resolve_task(node, workspace, *, offline=False, catalog=None):
 
 
 def resolve_graph(payload, workspace, *, offline=False, admission=None, allow_waiting=False, planning_search=None,
-                  require_model_measurement=False):
+                  require_model_measurement=False, tool_snapshot=None):
     from .locking import read_lock
     from .model_budget import unverified_locked_model
     from .portable import graph_requirements, resolve_requirement
@@ -368,7 +368,9 @@ def resolve_graph(payload, workspace, *, offline=False, admission=None, allow_wa
     reviewed_tools = graph.provenance.get("design_review", {}).get("details", {}).get("tools", {})
     requirements = graph_requirements(graph)
     provider_rules = production_provider_rules({"quality_contract": graph.quality_contract})
-    observation = capability_observation(workspace, refresh=not offline) if requirements else None
+    observation = None if callable(tool_snapshot) else tool_snapshot
+    if observation is None and requirements:
+        observation = tool_snapshot() if callable(tool_snapshot) else capability_observation(workspace, refresh=not offline)
     resolved, gaps, decisions = {}, [], []
     locked = None
     qualifications = {}
@@ -394,6 +396,7 @@ def resolve_graph(payload, workspace, *, offline=False, admission=None, allow_wa
             raise FlowError("CONTRACT_MISMATCH", f"工具執行位置與定稿不同：{key}（{expected} → {actual}）")
 
     def visit(body, prefix=""):
+        nonlocal observation
         for node in body.nodes:
             key = prefix + node.id
             if isinstance(node, Task):
@@ -402,7 +405,11 @@ def resolve_graph(payload, workspace, *, offline=False, admission=None, allow_wa
                     if rule is not None and node.capability in LOCAL_STEPS | MODEL_STEPS:
                         unavailable("底座通用步驟使用其固定的能力契約。")
                     if rule is None:
-                        binding = resolve_task(node, workspace, offline=offline)
+                        if (observation is None and callable(tool_snapshot)
+                                and node.capability not in LOCAL_STEPS and node.capability not in BUILTINS):
+                            observation = tool_snapshot()
+                        catalog = observation[0] if observation is not None else None
+                        binding = resolve_task(node, workspace, offline=offline, catalog=catalog)
                         locus = "host_mediated" if binding["provider"] == "desktop_host" else "local_runtime"
                         check_locus(key, locus)
                         resolved[key] = binding

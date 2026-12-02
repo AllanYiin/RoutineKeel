@@ -2,6 +2,7 @@
 
 import re
 from datetime import UTC, datetime
+from functools import cache
 from zipfile import BadZipFile
 
 from ..runtime import FlowError, digest
@@ -109,14 +110,21 @@ def _preflight(service, state, *, advance_search=False):
     key = state["draft_id"]
     if key is None:
         return state
+    from ..graph.capabilities import capability_observation
     from ..graph.toolchain_search import PlanningSearch
+
+    @cache
+    def tool_snapshot():
+        return capability_observation(service.workspace.root, refresh=not state["offline"])
 
     search = PlanningSearch(
         service.workspace.runtime, state.get("toolchain_searches", {}), advance=advance_search,
         selections=state.get("adapter_choices"),
         suggestions=state.get("toolchain_suggestions"),
     )
-    report, validated_graph = service._blueprint_readiness(key, offline=state["offline"], planning_search=search)
+    report, validated_graph = service._blueprint_readiness(
+        key, offline=state["offline"], planning_search=search, tool_snapshot=tool_snapshot,
+    )
     decisions = {item["node"]: item for item in report.get("portable_decisions", [])}
     graph = validated_graph if state["blueprint_schema_version"] == 2 else None
     attempts = state.get("qualification", {})
@@ -144,8 +152,8 @@ def _preflight(service, state, *, advance_search=False):
     if graph is not None:
         from .host_preparation import offers
 
-        _suggest_replacements(service, state, graph, gaps, decisions)
-        offers(service, state, graph, gaps)
+        _suggest_replacements(service, state, graph, gaps, decisions, tool_snapshot)
+        offers(service, state, graph, gaps, tool_snapshot=tool_snapshot)
         for gap in gaps:
             if gap["code"] == "WAITING_FOR_OTHER_BINDINGS":
                 continue
@@ -219,7 +227,8 @@ def _preflight(service, state, *, advance_search=False):
 
         tasks, rules = {}, {}
         if any(gap["kind"] == "capability" for gap in gaps):
-            tasks, rules = binding_options.describe(service.workspace.root, graph, state, gaps)
+            tasks, rules = binding_options.describe(service.workspace.root, graph, state, gaps,
+                                                    tool_snapshot=tool_snapshot)
     for change in state.get("design_choice_changes", []):
         action = (
             "choose_case_strategy" if change["key"] == "case_strategy" else
@@ -292,7 +301,7 @@ def _preflight(service, state, *, advance_search=False):
     return updated
 
 
-def _suggest_replacements(service, state, graph, gaps, decisions):
+def _suggest_replacements(service, state, graph, gaps, decisions, tool_snapshot):
     from ..graph.production_provenance import production_provider_rules
 
     providers = production_provider_rules(graph)
@@ -315,7 +324,7 @@ def _suggest_replacements(service, state, graph, gaps, decisions):
         key = gap["location"]
         if key in tasks:
             decision = replacement_decision(
-                key, tasks[key], service.workspace.root, offline=state["offline"]
+                key, tasks[key], service.workspace.root, offline=state["offline"], observation=tool_snapshot()
             )
             gap["candidates"] = decision["candidates"]
             gap["candidate_rejections"] = decision["rejections"]

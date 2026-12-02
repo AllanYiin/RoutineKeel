@@ -351,7 +351,7 @@ def automatic_probe(candidate, binding, *, allow_local_write=False):
     )
 
 
-def replacement_decision(key, node, workspace, *, offline=False):
+def replacement_decision(key, node, workspace, *, offline=False, observation=None):
     """Diagnose replacements for a tool that was fixed by the source blueprint."""
     version = node.capability_version
     if version.isdecimal():
@@ -366,7 +366,7 @@ def replacement_decision(key, node, workspace, *, offline=False):
         )
     except ValidationError:
         return {"candidates": [], "rejections": []}
-    decision, _ = resolve_requirement(key, node, rule, workspace, offline=offline)
+    decision, _ = resolve_requirement(key, node, rule, workspace, offline=offline, observation=observation)
     decision["candidates"] = [
         item
         for item in decision["candidates"]

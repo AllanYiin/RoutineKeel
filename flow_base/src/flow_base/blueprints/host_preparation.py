@@ -141,10 +141,10 @@ def _scope(
     }
 
 
-def offers(service, state, graph, gaps):
+def offers(service, state, graph, gaps, *, tool_snapshot=None):
     if state["offline"] or not any(gap["kind"] == "capability" for gap in gaps):
         return
-    catalog, observation = capability_observation(service.workspace.root)
+    catalog, observation = tool_snapshot() if tool_snapshot is not None else capability_observation(service.workspace.root)
     if not any(isinstance(row, dict) and row.get("host_preparation") for row in catalog.values()):
         return
     model, _ = validate_blueprint(graph)
