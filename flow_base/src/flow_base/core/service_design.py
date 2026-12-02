@@ -158,7 +158,7 @@ def blueprint_task(service, session_id, operation='next', payload=None):
     session = Session(service.workspace.runtime, session_id)
     snapshot = read_json(session.path) if session.path.is_file() else {}
     if snapshot.get("plan",{}).get("format")==2:
-        from ..graph.session import GraphSession
+        from ..graph.session import GraphSession, graph_progress_page
         require(not snapshot.get("owner_session"),"請透過父工作處理迭代待辦")
         session=GraphSession(service.workspace.runtime,session_id)
         if service.user_turn_source is not None or snapshot["plan"]["graph"]["quality_contract"].get("production_provenance"):
@@ -224,6 +224,8 @@ def blueprint_task(service, session_id, operation='next', payload=None):
                                     "scope_hash": scope["scope_hash"], "revision": digest(snapshot),
                                 })
                             return {**session.interact("status", {}), "rebind_approval": scope}
+        if operation == "progress":
+            return graph_progress_page(session.id, snapshot, payload or {})
         if operation in {"status","cancel"}:
             return session.interact(operation,payload or {})
     with package_lock(service.workspace):

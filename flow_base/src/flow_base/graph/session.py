@@ -21,7 +21,7 @@ from ..blueprints.source import require
 from ..efficiency import collection_enabled
 from ..presentation import ACTIVE, GRAPH_NODE_LABELS
 from ..runtime import FlowError, atomic_json, digest, read_json
-from .capabilities import resolve_graph
+from .capabilities import BUILTINS, resolve_graph
 from .controls import gate_map, predicate_value, readiness
 from .production_provenance import require_production_binding
 
@@ -85,6 +85,43 @@ def graph_feedback(state):
             if len(events) == 12:
                 break
     return list(reversed(events))
+
+
+def graph_progress_page(session_id, state, payload):
+    limit = payload.get("limit", 50)
+    cursor = payload.get("cursor")
+    require(set(payload) <= {"cursor", "limit"} and type(limit) is int and 1 <= limit <= 200,
+            "流程進度查詢參數不符")
+    audit = state.get("audit", [])
+    high_watermark = len(audit)
+    start = 0
+    reset_required = False
+    if cursor is not None:
+        require(isinstance(cursor, dict) and cursor.keys() == {"session_id", "sequence"}
+                and isinstance(cursor.get("session_id"), str)
+                and type(cursor.get("sequence")) is int and cursor["sequence"] >= 0,
+                "流程進度游標格式不符")
+        reset_required = cursor["session_id"] != session_id or cursor["sequence"] > high_watermark
+        # A continuation has a fresh sequence space. Its current state is the new starting point.
+        start = high_watermark if reset_required else cursor["sequence"]
+    stop = min(start + limit, high_watermark)
+    events = []
+    for row in audit[start:stop]:
+        node = row["node_id"]
+        event = _feedback_event(row["event"])
+        label = GRAPH_NODE_LABELS.get(event)
+        if row["event"] in {"waiting", "iteration_waiting"}:
+            event, label = "waiting", "等待下一步"
+        if node is not None and label:
+            events.append({"sequence": row["sequence"], "step": node, "event": event,
+                           "label": label, "timestamp_utc": row["timestamp_utc"]})
+    return {
+        "session_id": session_id, "run_id": state.get("run_id"), "status": graph_run_status(state),
+        "step_progress": graph_progress(state), "events": events,
+        "next_cursor": {"session_id": session_id, "sequence": stop},
+        "high_watermark": high_watermark, "has_more": stop < high_watermark,
+        "reset_required": reset_required,
+    }
 
 
 def graph_progress(state):
@@ -225,7 +262,8 @@ class GraphSession(Session):
         require(digest(parent["outputs"]) == parent["outputs_hash"], "依賴產物指紋不同")
         return parent["outputs"][ref.port]
 
-    def checkpoint(self, state, node_id, event, **details):
+    @staticmethod
+    def _append_audit(state, node_id, event, details):
         state["audit"].append(
             {
                 "sequence": len(state["audit"]) + 1,
@@ -235,6 +273,9 @@ class GraphSession(Session):
                 **details,
             }
         )
+
+    def checkpoint(self, state, node_id, event, **details):
+        self._append_audit(state, node_id, event, details)
         atomic_json(self.path, state)
         reporter = ACTIVE.get()
         feedback = _feedback_event(event)
@@ -710,7 +751,14 @@ class GraphSession(Session):
             if disposition != "ready":
                 continue
             record["status"] = "ready"
-            self.checkpoint(state, key, "ready")
+            # Pure builtins can restart from pending. Persist ready with the
+            # following running/failure boundary, before computing any output.
+            binding = state["bindings"].get(key, {})
+            if (binding.get("provider") == "builtin" and binding.get("tool") in BUILTINS
+                    and binding.get("side_effect") == "none" and not binding.get("permissions")):
+                self._append_audit(state, key, "ready", {})
+            else:
+                self.checkpoint(state, key, "ready")
             try:
                 self.execute(state, node)
             except Exception as exc:  # noqa: BLE001 -- preserve the node failure checkpoint for adapter errors

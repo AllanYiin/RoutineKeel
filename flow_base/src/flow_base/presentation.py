@@ -66,6 +66,7 @@ class Reporter:
         self.last_progress = 0.0
         self.index, self.label, self.step_id = 0, '環境準備與後端驗證', None
         self.measure = None
+        self.last_published_measure = None
         self.finished = False
         from .codex_tokens import SessionMonitor
         from .usage import UsageMeter
@@ -148,6 +149,7 @@ class Reporter:
     def enter(self, step, index, label):
         self.step_id, self.index, self.label = step.id, index, label
         self.stage_started, self.last_progress, self.measure = time.monotonic(), 0.0, None
+        self.last_published_measure = None
         self.emit('step_started', ['F L O W _ B A S E   >>>   STEP START', f'【▶ 進入節點 {index}/{self.total_steps}】 {label}',
                   f'節點：{step.id}｜處理器：{step.handler}'], banner=True, handler=step.handler)
 
@@ -172,14 +174,19 @@ class Reporter:
                 not math.isfinite(done) or not math.isfinite(total) or not 0 <= done <= total or total <= 0): return
             unit, label = clean(data.get('unit', '單位')), clean(data.get('label', self.label))
             key = (label, unit, total)
-            if self.measure and self.measure['key'] == key and done < self.measure['completed']: return
+            if self.measure and self.measure['key'] == key and done < self.measure['completed']:
+                return
+            if done == total and self.last_published_measure == (key, done):
+                return
             self.measure = {'key': key, 'completed': done, 'total': total, 'unit': unit, 'label': label}
-            if now-self.last_progress < 1 and done != total: return
+            if now - self.last_progress < (0.25 if done == total else 1):
+                return
         elif now-self.last_progress < 10:
             return
         elapsed = round(now-self.stage_started, 1)
         if self.measure:
             m = self.measure
+            self.last_published_measure = (m['key'], m['completed'])
             line = f'{m["label"]} {bar(m["completed"],m["total"])} {amount(m["completed"],m["total"],m["unit"])}｜本階段 {elapsed} 秒'
             progress = {k:v for k,v in m.items() if k != 'key'}
         else:
@@ -249,6 +256,7 @@ class Reporter:
         if name in {'download_start','download_progress','download_verified'}:
             if name == 'download_start':
                 self.measure = None
+                self.last_published_measure = None
                 self.resource_total = data.get('total_bytes')
             total = data.get('total_bytes', getattr(self,'resource_total',None))
             self.progress({'event':'progress','label':'下載 '+str(data.get('file','資源')),

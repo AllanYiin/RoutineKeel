@@ -48,6 +48,30 @@ def test_both_routes_replayed_by_installed_runtime_and_only_selected_gate_waits(
     assert evidence["evidence"] == {"selected": "false", "skipped_targets": ["manual"], "executed_after_selection": []}
 
 
+def test_graph_progress_resumes_from_a_persisted_cursor_and_exposes_waiting(tmp_path):
+    from flow_base.core.service import WorkflowService
+
+    runtime, plan, bindings = setup(tmp_path, routed())
+    view = GraphSession.begin(runtime, plan, {"inputs": {"message": "x", "needs_review": True}}, tmp_path, bindings)
+    service = WorkflowService(tmp_path)
+    cursor = None
+    events = []
+    for _ in range(50):
+        page = service.blueprint_task(view["session_id"], "progress", {"cursor": cursor, "limit": 2})
+        events.extend(page["events"])
+        cursor = page["next_cursor"]
+        if not page["has_more"]:
+            break
+    assert page["status"] == "waiting"
+    assert [(row["step"], row["event"]) for row in events if row["step"] == "manual"] == [
+        ("manual", "running"), ("manual", "waiting"),
+    ]
+    assert service.blueprint_task(view["session_id"], "progress", {"cursor": cursor})["events"] == []
+    reset = service.blueprint_task(view["session_id"], "progress",
+                                   {"cursor": {"session_id": "old", "sequence": 10000}})
+    assert reset["reset_required"] and reset["events"] == [] and reset["next_cursor"] == cursor
+
+
 @pytest.mark.parametrize("data,expected", [({"flag": False}, "default"), ({}, "error")])
 def test_typed_field_default_and_error_routes_survive_reopen(tmp_path, data, expected):
     graph = routed()

@@ -163,7 +163,9 @@ class LocalUIModel:
             self._feedback_events = []
         recorder = EventRecorder(None, run_id, runtime.logs / flow_id / run_id)
         page = recorder.read(cursor=self._feedback_cursor, limit=1000)
-        self._feedback_cursor = page['next_cursor']
+        self._feedback_cursor = page.get('next_position') or page['next_cursor']
+        if page.get('reset_required'):
+            self._feedback_events.clear()
         statuses = {'step.started': 'running', 'step.finished': 'succeeded', 'step.failed': 'failed'}
         added = []
         known = {row['event_id'] for row in self._feedback_events}
