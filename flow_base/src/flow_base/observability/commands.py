@@ -6,7 +6,6 @@ import json
 import os
 import re
 import shutil
-import sqlite3
 import sys
 import tempfile
 from contextlib import closing
@@ -76,56 +75,43 @@ def _diagnostic(runtime, *, run_id=None, error_id=None):
 
 def doctor(workspace):
     """Read-only checks: never initialize, install or download anything."""
+    from ..storage.readonly import observed_at
+    from .health import check, observe_database, observe_product, observe_versions
+
     root = workspace.root
     runtime = workspace.runtime
     checks = []
+    at = observed_at()
     supported = (3, 11) <= sys.version_info[:2] < (3, 14)
-    checks.append({'name': 'python', 'status': 'ok' if supported else 'error',
-                   'message': f'Python {sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}',
-                   'next_action': None if supported else '使用啟動器準備 Python 3.11–3.13。'})
+    checks.append(check('python', 'ok' if supported else 'error', 'PYTHON_OK' if supported else 'PYTHON_UNSUPPORTED',
+                        f'Python {sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}',
+                        None if supported else '使用啟動器準備 Python 3.11–3.13。', at))
     uv = shutil.which('uv')
-    checks.append({'name': 'uv', 'status': 'ok' if uv else 'warning',
-                   'message': '已找到 uv。' if uv else '尚未找到 uv。',
-                   'next_action': None if uv else '使用隨附啟動器準備 uv。'})
+    checks.append(check('uv', 'ok' if uv else 'warning', 'UV_OK' if uv else 'UV_MISSING',
+                        '已找到 uv。' if uv else '尚未找到 uv。',
+                        None if uv else '使用隨附啟動器準備 uv。', at))
     readable = root.is_dir() and os.access(root, os.R_OK)
     writable = root.is_dir() and os.access(root, os.W_OK)
-    checks.append({'name': 'workspace_permissions', 'status': 'ok' if readable and writable else 'error',
-                   'message': '工作區可讀寫。' if readable and writable else '工作區不存在或權限不足。',
-                   'next_action': None if readable and writable else '選擇可讀寫的本機工作區。'})
-    database = runtime.home / 'state.sqlite3'
-    if not database.is_file():
-        checks.append({'name': 'sqlite', 'status': 'warning', 'message': '狀態資料庫尚未建立。',
-                       'next_action': '首次執行流程時由底座建立；此檢查不會建立資料庫。'})
-    else:
-        try:
-            with closing(sqlite3.connect(database.as_uri() + '?mode=ro&immutable=1', uri=True, timeout=1)) as db:
-                integrity = db.execute('PRAGMA quick_check').fetchone()[0]
-                version = db.execute('PRAGMA user_version').fetchone()[0]
-            from ..storage.migrations import MIGRATIONS
-            healthy = integrity == 'ok' and 1 <= version <= MIGRATIONS[-1].VERSION
-            legacy = integrity == 'ok' and version == 0
-            wal = database.with_name(database.name + '-wal')
-            wal_pending = wal.is_file() and wal.stat().st_size > 0
-            checks.append({'name': 'sqlite', 'status': 'warning' if wal_pending else ('ok' if healthy else ('warning' if legacy else 'error')),
-                           'message': f'資料庫完整性：{integrity}；schema 版本：{version}。',
-                           'next_action': '仍有 WAL 寫入；待目前工作結束後重新檢查。' if wal_pending else
-                           (None if healthy else ('依 migration 指引先備份再升級。' if legacy else '停止寫入，依 migration 備份指引查核。'))})
-        except sqlite3.Error:
-            checks.append({'name': 'sqlite', 'status': 'error', 'message': '無法唯讀檢查資料庫。',
-                           'next_action': '確認資料庫權限與磁碟狀態，保留原檔。'})
+    checks.append(check('workspace_permissions', 'ok' if readable and writable else 'error',
+                        'WORKSPACE_ACCESS_OK' if readable and writable else 'WORKSPACE_ACCESS_LIMITED',
+                        '工作區可讀寫。' if readable and writable else '工作區不存在或權限不足。',
+                        None if readable and writable else '選擇可讀寫的本機工作區。', at))
+    sqlite, queue, worker = observe_database(runtime)
+    checks.append(sqlite)
     resources = runtime.home / 'resources'
     try:
         if resources.is_symlink() or (hasattr(resources, 'is_junction') and resources.is_junction()):
             raise OSError('resource cache is a link')
         count = sum(1 for item in resources.iterdir() if item.is_dir()) if resources.is_dir() else 0
-        checks.append({'name': 'resources', 'status': 'unknown',
-                       'message': f'本機快取資源目錄：{count} 個；尚未逐檔校驗。',
-                       'next_action': '選定流程後執行 verify 進行完整資源驗證。'})
+        checks.append(check('resources', 'unknown', 'RESOURCES_UNVERIFIED', f'本機快取資源目錄：{count} 個；尚未逐檔校驗。',
+                            '選定流程後執行 verify 進行完整資源驗證。', at))
     except OSError:
-        checks.append({'name': 'resources', 'status': 'warning', 'message': '無法讀取資源快取目錄。',
-                       'next_action': '檢查 share_states/resources 權限。'})
-    return {'status': 'needs_attention' if any(item['status'] in {'error','warning','unknown'} for item in checks) else 'ready',
-            'checks': checks}
+        checks.append(check('resources', 'warning', 'RESOURCES_UNREADABLE', '無法讀取資源快取目錄。',
+                            '檢查 share_states/resources 權限。', at))
+    versions = observe_versions()
+    observations = [queue, worker, versions, observe_product(root, versions)]
+    status = 'needs_attention' if any(item['status'] != 'ok' for item in [*checks, *observations]) else 'ready'
+    return {'status': status, 'checks': checks, 'observations': observations}
 
 
 def diagnose(runtime, run_id):
@@ -251,7 +237,8 @@ def human_text(command, result):
     if command == 'doctor':
         return '\n'.join([f'環境狀態：{statuses.get(result["status"], result["status"])}', *[
             f'[{statuses.get(item["status"], item["status"])}] {item["name"]}：{item["message"]}' +
-            (f' 下一步：{item["next_action"]}' if item['next_action'] else '') for item in result['checks']]])
+            (f' 下一步：{item["next_action"]}' if item['next_action'] else '')
+            for item in [*result['checks'], *result.get('observations', [])]]])
     if command == 'logs':
         return '\n'.join([f'Run：{result["run_id"]}', *[
             f'{item["name"]}（{item["size_bytes"]} bytes）：{item["path"]}' for item in result['files']],

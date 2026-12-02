@@ -323,6 +323,8 @@ def corrected_observations(graph, nodes, outputs):
 def assess(runtime, state, outputs):
     from routinekeel_contracts.base_steps import DESIGN_KEY
 
+    from .graph.production_provenance import production_checks
+
     graph = state["plan"]["graph"]
     if {"execution_review", DESIGN_KEY} & graph["quality_contract"].keys():
         from routinekeel_contracts.graph_validator import validate_blueprint
@@ -346,6 +348,7 @@ def assess(runtime, state, outputs):
                 state["nodes"],
                 runtime=runtime,
                 patterns=graph["provenance"].get("pattern_compositions", []),
+                extra_checks=production_checks(runtime, state, outputs),
             )
             body = {
                 "outputs": outputs,
@@ -420,6 +423,7 @@ def feedback(
     outputs=None,
     tags=(),
     scope="this_run",
+    host_review=None,
 ):
     require(
         decision in {"accept", "reject", "correct", "withdraw"}
@@ -448,6 +452,7 @@ def feedback(
             outputs,
             list(tags),
             scope,
+            *([host_review] if host_review else []),
         ]
     )
     with closing(runtime.connect()) as db:
@@ -483,6 +488,7 @@ def feedback(
             )
             from routinekeel_contracts.graph_validator import validate_blueprint
 
+            from .graph.production_provenance import production_checks
             from .graph.session import GraphSession
             from .runtime import read_json
 
@@ -492,6 +498,7 @@ def feedback(
             for token in set(refs(outputs)):
                 assets.resolve(token)
             observations, rechecks = corrected_observations(graph, session["nodes"], outputs)
+            after.pop("production_review", None)
             after.update(
                 outputs=outputs,
                 **evaluate(
@@ -500,10 +507,12 @@ def feedback(
                     observations,
                     runtime=runtime,
                     patterns=graph.provenance.get("pattern_compositions", []),
-                    extra_checks=rechecks,
+                    extra_checks=[*rechecks, *production_checks(runtime, session, outputs)],
                 ),
             )
         elif decision == "accept":
+            from .graph.production_provenance import validate_production_review
+
             require(
                 outputs is None
                 and not any(
@@ -517,9 +526,15 @@ def feedback(
                 ),
                 "目前缺少必要評估或違反硬性條件",
             )
+            reviewed = validate_production_review(before["quality_contract"], user_text, host_review)
+            if reviewed:
+                after["production_review"] = {
+                    "checks": list(reviewed), "outputs_sha256": digest(before["outputs"]), **host_review,
+                }
             after["result_status"] = "accepted"
         else:
             require(outputs is None, "拒絕請保留原成果；修改成果使用 correct")
+            after.pop("production_review", None)
             after["result_status"] = "rejected"
         after["revision"] = expected_revision + 1
         event = {
@@ -530,6 +545,7 @@ def feedback(
             "scope": scope,
             "tags": list(tags),
             "user_text": user_text,
+            **({"host_review": host_review} if host_review else {}),
             "before_hash": digest(before["outputs"]),
             "after_hash": digest(after["outputs"]),
             "before_ref": {

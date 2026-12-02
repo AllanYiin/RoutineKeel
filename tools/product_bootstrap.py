@@ -199,6 +199,7 @@ def launch(root, uv, arguments):
             result = helper["dispatch"](
                 root, digest, arguments[1:], mutation_lock=mutation_lock,
                 prepare_product=lambda: prepare(root, uv, data, digest, offline=offline, activate=False),
+                compatibility=data.get("compatibility"),
             )
         except helper["UpgradeScopeMismatch"] as error:
             print(json.dumps({"ok": False, "error": {

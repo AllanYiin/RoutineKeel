@@ -1,7 +1,7 @@
 """Ordered, transactional Studio schema migrations."""
 
 APPLICATION_ID = 0x53545544  # STUD; rejects accidentally selected Runtime databases.
-SCHEMA_VERSION = 19
+SCHEMA_VERSION = 21
 
 V001 = (
     """CREATE TABLE studio_projects (
@@ -322,6 +322,31 @@ V019 = (
 )
 
 
+V020 = (
+    """CREATE TABLE studio_handoff_receipts (
+        receipt_id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES studio_projects(project_id),
+        work_id TEXT NOT NULL, stage TEXT NOT NULL, operation_key TEXT NOT NULL, input_sha256 TEXT NOT NULL,
+        studio_input_sha256 TEXT NOT NULL, parent_receipt_id TEXT NOT NULL, created_at TEXT NOT NULL,
+        result_ref_json TEXT NOT NULL, result_sha256 TEXT NOT NULL, UNIQUE(work_id,operation_key))""",
+    """CREATE TRIGGER immutable_studio_handoff_receipt BEFORE UPDATE ON studio_handoff_receipts
+        BEGIN SELECT RAISE(ABORT,'immutable handoff receipt'); END""",
+)
+
+
+V021 = (
+    """CREATE TABLE studio_release_handoff_receipts (
+        receipt_id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES studio_projects(project_id),
+        release_id TEXT NOT NULL REFERENCES studio_releases(release_id), input_sha256 TEXT NOT NULL,
+        status TEXT NOT NULL CHECK(status IN ('intent','committed','superseded')),
+        parent_receipt_id TEXT, created_at TEXT NOT NULL, evidence_json TEXT NOT NULL,
+        UNIQUE(release_id,status))""",
+    """CREATE INDEX studio_release_handoff_scope
+        ON studio_release_handoff_receipts(project_id,input_sha256,status)""",
+    """CREATE TRIGGER immutable_studio_release_handoff_receipt BEFORE UPDATE ON studio_release_handoff_receipts
+        BEGIN SELECT RAISE(ABORT,'immutable release handoff receipt'); END""",
+)
+
+
 MIGRATIONS = {
     1: V001,
     2: V002,
@@ -342,4 +367,6 @@ MIGRATIONS = {
     17: V017,
     18: V018,
     19: V019,
+    20: V020,
+    21: V021,
 }

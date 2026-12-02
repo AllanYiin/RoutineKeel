@@ -13,6 +13,8 @@
 
 macOS／Linux 將命令開頭換成 `sh ./start.sh`。預覽會列出來源、目標、待匯入的舊工作流定義和衝突。核對範圍後再使用同一個 `scope_hash` 套用。舊工作區是外部來源時，原資料保留於原位置。若升級中斷，CLI、MCP 與 Studio 會暫停開啟該工作區。以原來源和同一範圍重送 `apply` 接續。成功後重新讀取就緒收據，再接回桌面宿主。
 
+舊版 `blueprints/adapters/<名稱>/` 內的 Adapter 原始碼、測試及 wheel 會一併保存到 `flow_base/share_states/legacy_adapter_sources/<名稱>/`。需要使用它時，仍由目前版本依該工作流的綁定、安裝和資格驗證流程處理。
+
 ```powershell
 & .\start.ps1 upgrade status --upgrade-id "<升級識別碼>"
 & .\start.ps1 upgrade rollback --upgrade-id "<升級識別碼>" --scope-hash "<狀態中的 rollback_scope_hash>"
@@ -41,13 +43,29 @@ macOS／Linux 將命令開頭換成 `sh ./start.sh`。預覽會列出來源、�
 
 關閉並重新開啟宿主後，說「接續這次工作」並提供先前的執行或工作編號。宿主會讀回已保存的節點與成果，從需要你回覆的地方繼續。[品質驗收與回饋](graph-quality.md)
 
+## 檢查本機工作區
+
+以就緒收據的 Python 執行 `python -I -B -m flow_base --workspace <工作區根目錄> doctor --format=json`，或請宿主呼叫 MCP 的 `doctor`。兩個入口都會列出 SQLite 的讀取結果、最舊待處理工作的排隊年齡、可觀測的 Worker 租約、底座和 Studio 版本及產品包摘要。最舊待處理工作達 300 秒時，回傳原執行編號和可查詢的入口。
+
+`live` 表示診斷讀到觀測當時可驗證的已提交資料，包含當時可見的 WAL。若資料庫持續變動、旁檔消失或權限不足，則回傳 `unavailable` 和問題代碼。此時 Plan 會暫停確認正式工作流身分。診斷使用暫存副本，不會啟動 Worker、初始化、修復或更動工作區。
+
+用 `workflow-timeline --work-id <工作 ID>` 查看設計至產物。搭配 `--version-reference <workflow_id@version>` 可縮小到定稿版次，也可改以 `--execution-id` 或 `--run-id` 查原執行。MCP 的同義入口是 `workflow_timeline`。回覆分別顯示安裝、執行、品質與交付；未能讀取的來源顯示對應問題。若有 `next_cursor`，以原識別碼和 `--cursor` 續讀同一範圍。復原待處理時可由回傳的證據索引及查詢入口查看原操作。
+
+### 攜帶 Run 證據
+
+`evidence-bundle preview --run-id <Run ID> --output evidence.json` 會列出實際分享欄位、證據內容和目的地。可重複指定 `--omit` 省略 `identifiers`、`workflow`、`inputs`、`artifacts`、`capabilities`、`approval`、`receipts` 或 `provenance`。要儲存，使用相同參數執行 `evidence-bundle export` 並帶上預覽的 `--scope-sha256`。目標須是既有資料夾中的新檔案。MCP 使用 `evidence_bundle` 的 `preview` 與 `export` 操作。
+
+`evidence-bundle verify --bundle evidence.json` 可在另一個環境查驗內容摘要。用 `--expected-sha256` 提供另行取得的內容指紋。若也取得成果，可用 `--artifact artifact_1=received-file` 明確選取本機檔案。收據會指出哪些成果未提供、摘要相符或不符。
+
+附上正式發行簽發時選 `--format zip`，並提供 `--proof-bundle`、`--proof-commit` 與 `--proof-asset-sha256`。接收者可另指定 `--release-asset` 和自行取得的 `--trusted-root`，透過本機 GitHub CLI 離線核對簽發者、提交與資產。證據包可能含工作識別與指紋，分享前請依預覽確認這次的範圍。
+
 ## 安裝已定稿的工作流
 
 要把只定稿的版本加入日常使用的工作流清單，可以說「安裝這一版」。核對宿主展示的版本和目標工作區，再回覆「確認安裝」。安裝前會重新檢查同一套件。若安裝位置被占用，宿主會顯示原因和續作入口，你仍可指定定稿版本執行。工作區已有同名舊版時，依既有版本比較與採用流程接續。
 
 ## 改善工作流
 
-說明是哪次工作的哪個結果需要修正。只調整這次交付，可以針對有問題的部分修正與重驗。想改變以後每次的處理方式，則建立修訂提案。候選版要經固定案例、這次暴露的缺陷案例與獨立驗收案例比較。你在桌面對話看過結果並確認後才切換正式版。更新收據可用來退回前版。[版本比較與回退](workflow-evolution.md)
+說明是哪次工作的哪個結果需要修正。只調整這次交付，可以針對有問題的部分修正與重驗。想改變以後每次的處理方式，則建立修訂提案。候選版要經固定案例、這次暴露的缺陷案例與獨立驗收案例比較。已有版本化案例集時，先請宿主預覽範圍，再以同一份素材和設定對照兩版。缺必要案例、環境不同或品質未過時，原版繼續使用。你在桌面對話看過結果並確認後才切換正式版。更新收據可用來退回前版。[版本比較與回退](workflow-evolution.md)
 
 要升級既有流程，可以請宿主「從目前正式版本建立新版」。宿主會列出已安裝版本及候選版本，沿同一筆新版工作完成比較，再呈現待採用版本。
 

@@ -20,6 +20,7 @@ from agent_guidance import (
     write_package_guide,
     write_workspace_guide,
 )
+from product_upgrade import COMPATIBILITY_READER_VERSION
 
 ROOT = Path(__file__).resolve().parents[1]
 DIST = ROOT / 'dist'
@@ -27,6 +28,29 @@ PRODUCT = ROOT
 BASE = PRODUCT / 'flow_base'
 STUDIO = PRODUCT / 'workflow_studio'
 RELEASE_CHANNELS = {'candidate': '開發候選', 'release': '正式發行資產'}
+PROVENANCE_FILES = {'provenance.json', 'provenance-trusted-root.jsonl'}
+
+
+def source_assignment(path, name):
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    value, = (node.value for node in tree.body if isinstance(node, ast.Assign)
+              and any(isinstance(target, ast.Name) and target.id == name for target in node.targets))
+    return value
+
+
+def product_compatibility():
+    runtime = BASE / "src/flow_base/storage/migrations"
+    final_migration = source_assignment(runtime / "__init__.py", "MIGRATIONS").elts[-1].id
+    studio = STUDIO / "src/workflow_studio/storage/migrations/__init__.py"
+    contracts = BASE / "components/workflow_contracts"
+    package = contracts / "src/routinekeel_contracts/runtime_environment.py"
+    return {
+        "runtime_schema": ast.literal_eval(source_assignment(runtime / f"{final_migration}.py", "VERSION")),
+        "studio_schema": ast.literal_eval(source_assignment(studio, "SCHEMA_VERSION")),
+        "contract_version": project_info(contracts)[1],
+        "workflow_package_format": ast.literal_eval(source_assignment(package, "WORKFLOW_PACKAGE_FORMAT")),
+        "min_reader_version": COMPATIBILITY_READER_VERSION,
+    }
 
 
 def sha(path):
@@ -260,6 +284,7 @@ def write_product_assets(workspace, version, channel):
         "version": version,
         "channel": channel,
         "components": versions,
+        "compatibility": product_compatibility(),
         "requirements": relative(requirements),
         "wheels": [relative(wheel) for wheel in wheels],
         "media": relative(media),
@@ -365,7 +390,7 @@ def check_wheel_metadata(data, filename, name, version):
             raise ValueError(f'Wheel name or version does not match pyproject.toml: {filename}')
 
 
-def verify_release_manifest(directory, *, expected_channel=None):
+def verify_release_manifest(directory, *, expected_channel=None, allow_provenance=False):
     """Validate public assets against their source projects and their actual archive bytes."""
     version = project_info(BASE)[1]
     if project_info(STUDIO)[1] != version:
@@ -383,8 +408,15 @@ def verify_release_manifest(directory, *, expected_channel=None):
     by_name = {row['file']: row for row in rows}
     sums = [tuple(line.split(maxsplit=1)) for line in (directory / 'SHA256SUMS').read_text(encoding='utf-8').splitlines()]
     expected = {(row['sha256'], filename) for filename, row in by_name.items()}
+    contents = {path.name for path in directory.iterdir()}
+    if allow_provenance:
+        for filename in PROVENANCE_FILES & contents:
+            path = directory / filename
+            if not path.is_file() or path.is_symlink():
+                raise ValueError(f'Invalid provenance file: {filename}')
+        contents -= PROVENANCE_FILES
     if (len(rows) != len(by_name) or set(by_name) != set(sources) or len(sums) != len(sources)
-            or set(sums) != expected or {p.name for p in directory.iterdir()} != {*sources, 'versions.json', 'SHA256SUMS'}):
+            or set(sums) != expected or contents != {*sources, 'versions.json', 'SHA256SUMS'}):
         raise ValueError('Public assets, versions.json and SHA256SUMS must list the same unique files')
     for filename, (folder, expected_version) in sources.items():
         row = by_name[filename]
@@ -409,6 +441,8 @@ def verify_release_manifest(directory, *, expected_channel=None):
             1, version, channel, dict.fromkeys(components, version),
         ):
             raise ValueError('Product manifest version, schema or channel mismatch')
+        if 'compatibility' in manifest and manifest['compatibility'] != product_compatibility():
+            raise ValueError('Product manifest compatibility does not match its source contracts')
         wheel_names = [*manifest['wheels'], manifest['media']]
         required_files = {manifest['requirements'], 'product-bootstrap.py', 'product-upgrade.py', *wheel_names}
         if not required_files <= manifest['files'].keys():

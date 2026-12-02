@@ -1,0 +1,196 @@
+{
+  "shortvideo.build_dialogue_timeline": {
+    "id": "shortvideo.build_dialogue_timeline",
+    "version": "0.1.1",
+    "capability": "audio.plan_dialogue_timeline",
+    "capability_version": "1.0.0",
+    "locus": "local_runtime",
+    "permissions": [
+      "workspace.write"
+    ],
+    "side_effect": "local_write",
+    "max_cost_micro_usd": 0,
+    "inputs": {
+      "dialogue_plan": {
+        "type": "object",
+        "required": true
+      },
+      "protagonist_tracks": {
+        "type": "array",
+        "required": true,
+        "items": {
+          "type": "object",
+          "required": true
+        }
+      },
+      "supporting_tracks": {
+        "type": "array",
+        "required": true,
+        "items": {
+          "type": "object",
+          "required": true
+        }
+      }
+    },
+    "outputs": {
+      "protagonist_audio": {
+        "type": "file",
+        "format": "audio/wav",
+        "required": true
+      },
+      "timeline": {
+        "type": "object",
+        "required": true
+      }
+    },
+    "provider_version": "0.1.1",
+    "tool": "shortvideo.build_dialogue_timeline",
+    "distribution": "routinekeel-short-video",
+    "network": false,
+    "platforms": [
+      "win32"
+    ]
+  },
+  "shortvideo.prepend_cover_and_mix": {
+    "id": "shortvideo.prepend_cover_and_mix",
+    "version": "0.1.1",
+    "capability": "video.compose_cover_and_voiceover",
+    "capability_version": "1.0.0",
+    "locus": "local_runtime",
+    "permissions": [
+      "workspace.write"
+    ],
+    "side_effect": "local_write",
+    "max_cost_micro_usd": 0,
+    "inputs": {
+      "cover_frame": {
+        "type": "file",
+        "format": "image/png",
+        "required": true
+      },
+      "supporting_tracks": {
+        "type": "array",
+        "required": true,
+        "items": {
+          "type": "object",
+          "required": true
+        }
+      },
+      "talking_video": {
+        "type": "file",
+        "format": "video/mp4",
+        "required": true
+      },
+      "timeline": {
+        "type": "object",
+        "required": true
+      }
+    },
+    "outputs": {
+      "final_timeline": {
+        "type": "object",
+        "required": true
+      },
+      "master_video": {
+        "type": "file",
+        "format": "video/mp4",
+        "required": true
+      }
+    },
+    "provider_version": "0.1.1",
+    "tool": "shortvideo.prepend_cover_and_mix",
+    "distribution": "routinekeel-short-video",
+    "network": false,
+    "platforms": [
+      "win32"
+    ]
+  },
+  "shortvideo.align_script_and_export_srt": {
+    "id": "shortvideo.align_script_and_export_srt",
+    "version": "0.1.1",
+    "capability": "subtitle.align_script_srt",
+    "capability_version": "1.0.0",
+    "locus": "local_runtime",
+    "permissions": [
+      "workspace.write"
+    ],
+    "side_effect": "local_write",
+    "max_cost_micro_usd": 0,
+    "inputs": {
+      "dialogue_plan": {
+        "type": "object",
+        "required": true
+      },
+      "final_timeline": {
+        "type": "object",
+        "required": true
+      },
+      "master_video": {
+        "type": "file",
+        "format": "video/mp4",
+        "required": true
+      }
+    },
+    "outputs": {
+      "subtitle_file": {
+        "type": "file",
+        "format": "application/x-subrip",
+        "required": true
+      }
+    },
+    "provider_version": "0.1.1",
+    "tool": "shortvideo.align_script_and_export_srt",
+    "distribution": "routinekeel-short-video",
+    "network": false,
+    "platforms": [
+      "win32"
+    ]
+  },
+  "shortvideo.verify_deliverables": {
+    "id": "shortvideo.verify_deliverables",
+    "version": "0.1.1",
+    "capability": "video.validate_mp4_srt_pair",
+    "capability_version": "1.0.0",
+    "locus": "local_runtime",
+    "permissions": [
+      "workspace.write"
+    ],
+    "side_effect": "local_write",
+    "max_cost_micro_usd": 0,
+    "inputs": {
+      "final_timeline": {
+        "type": "object",
+        "required": true
+      },
+      "master_video": {
+        "type": "file",
+        "format": "video/mp4",
+        "required": true
+      },
+      "subtitle_file": {
+        "type": "file",
+        "format": "application/x-subrip",
+        "required": true
+      }
+    },
+    "outputs": {
+      "subtitle_file": {
+        "type": "file",
+        "format": "application/x-subrip",
+        "required": true
+      },
+      "video_file": {
+        "type": "file",
+        "format": "video/mp4",
+        "required": true
+      }
+    },
+    "provider_version": "0.1.1",
+    "tool": "shortvideo.verify_deliverables",
+    "distribution": "routinekeel-short-video",
+    "network": false,
+    "platforms": [
+      "win32"
+    ]
+  }
+}

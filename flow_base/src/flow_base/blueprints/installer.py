@@ -10,6 +10,7 @@ import sys
 import tempfile
 import uuid
 import zipfile
+from datetime import UTC, datetime
 from pathlib import Path
 
 from ..execution.process import worker_environment
@@ -109,7 +110,7 @@ def unpack_workflow_source(path, raw):
             n.endswith("/workflow.definition.json") for n in archive.namelist()
         )
     if executable:
-        manifest, files, _, _ = _read_archive(path)
+        manifest, files, _, _ = _read_archive(path, raw=raw)
         with zipfile.ZipFile(io.BytesIO(files[manifest.package])) as wheel:
             item = wheel.getinfo(manifest.python_module + "/source.blueprint")
             require(item.file_size <= MAX_ZIP, "藍圖來源過大")
@@ -118,8 +119,11 @@ def unpack_workflow_source(path, raw):
     return raw, suggested
 
 
-def import_source(ws, path):
-    raw, suggested = unpack_workflow_source(path, read_archive(path))
+def import_source(ws, path, *, expected_sha=None):
+    raw = read_archive(path)
+    if expected_sha is not None and hashlib.sha256(raw).hexdigest() != expected_sha:
+        raise FlowError("PREFLIGHT_STALE", "套件已變更，請重新預檢。")
+    raw, suggested = unpack_workflow_source(path, raw)
     src = _draft_source(raw)
     folder = draft_dir(ws, src["source_hash"])
     with package_lock(ws):
@@ -283,7 +287,8 @@ def pack(directory, src, plan, raw, resolution, ir, registry):
 
 
 def verify(ws, key, resolution, cases, *, build_id=None, coverage=None, offline=False,
-           deferred_acceptance=None, plan_in_trial=False, deadline=None):
+           deferred_acceptance=None, plan_in_trial=False, deadline=None, collect_cases=False,
+           expected_cases_sha256=None):
     from time import monotonic
 
     require(deadline is None or monotonic() < deadline, "隔離試做已達時間上限。")
@@ -311,7 +316,7 @@ def verify(ws, key, resolution, cases, *, build_id=None, coverage=None, offline=
                 deferred_acceptance=deferred_acceptance,
             )
             if deferred_acceptance is None:
-                gaps = trial_case_gaps(cases, ir["outputs"])
+                gaps = trial_case_gaps(cases, ir["outputs"], allow_expected_error=collect_cases)
                 require(not gaps, "；".join(dict.fromkeys(gap["reason"] for gap in gaps)))
             capability_evidence = registry["bindings"]
             resolution = {**resolution, "bindings": capability_evidence}
@@ -328,10 +333,14 @@ def verify(ws, key, resolution, cases, *, build_id=None, coverage=None, offline=
         atomic_json(dest / "tool-signatures.json", registry)
         atomic_json(dest / "cases.json", cases)
         if coverage is not None and deferred_acceptance is None:
+            atomic_json(dest / "completion-cases.json", coverage)
+        case_input_hash = None
+        if deferred_acceptance is None and (coverage is not None or expected_cases_sha256 is not None):
             from ..evolution.comparison import case_content
 
-            atomic_json(dest / "completion-cases.json", coverage)
             case_input_hash = digest(case_content(ws.root, cases))
+            require(expected_cases_sha256 is None or expected_cases_sha256 == case_input_hash,
+                    "比較素材與已確認範圍不符。")
         path = pack(dest, src, plan, raw, resolution, ir, registry)
         if deferred_acceptance is None:
             require(isinstance(cases, list) and 1 <= len(cases) <= 20, "需要 1–20 組驗收案例")
@@ -353,7 +362,7 @@ def verify(ws, key, resolution, cases, *, build_id=None, coverage=None, offline=
                 "version": 1, "expires_at": "2099-01-01T00:00:00+00:00", "tools": {},
             })
             stage_fixtures(ws.root, trial, cases)
-            if coverage is not None and deferred_acceptance is None:
+            if case_input_hash is not None:
                 require(digest(case_content(trial, cases)) == case_input_hash, "試做素材在匯入期間已變更。")
             _, members, _modes, _ = _read_archive(path)
             task = trial / src["manifest"]["id"]
@@ -386,6 +395,7 @@ def verify(ws, key, resolution, cases, *, build_id=None, coverage=None, offline=
                 repeat=build_id is not None,
                 plan_in_trial=plan_in_trial and src.get("blueprint_schema_version") == 2,
                 deadline=deadline,
+                collect_cases=collect_cases,
             )
         record = {
             "status": "verified",
@@ -436,7 +446,7 @@ def _copy_trial_artifact(source, target):
 
 
 def _exercise_candidate(trial, workflow, dest, catalog, cases, deferred, *, repeat, plan_in_trial=False,
-                        deadline=None):
+                        deadline=None, collect_cases=False):
     from time import monotonic
 
     if deferred is None:
@@ -449,6 +459,8 @@ def _exercise_candidate(trial, workflow, dest, catalog, cases, deferred, *, repe
         args.append("--verify-load")
     elif plan_in_trial:
         args.append("--plan-in-trial")
+    if collect_cases:
+        args.append("--collect-cases")
     env = worker_environment() | {"ROUTINEKEEL_HOST_CATALOG": str(catalog)}
     if sys.platform == "win32" and len(str(trial.parent)) < len(tempfile.gettempdir()):
         env.update(TEMP=str(trial.parent), TMP=str(trial.parent))
@@ -575,12 +587,21 @@ def checked_candidate(ws, dest, expected, *, check_live=True, repair_evidence=Fa
     return record, manifest, files, modes, h, bindings
 
 
-def install(ws, key, build, expected):
+def install(ws, key, build, expected, *, approval=None):
     require(isinstance(build, str) and re.fullmatch("[a-f0-9]{32}", build), "建置識別碼無效")
     dest = draft_dir(ws, key) / "builds" / build
     reject_links(dest)
     with package_lock(ws):
         ensure_no_pending(ws)
+        intent_path = dest / "installation-intent.json"
+        receipt_path = dest / "installation.json"
+        reject_links(intent_path)
+        reject_links(receipt_path)
+        intent = read_json(intent_path) if intent_path.is_file() else None
+        if intent is not None and not isinstance(intent, dict):
+            raise FlowError("RETRY_UNSAFE", "無法讀取原安裝意圖")
+        if intent is not None and intent.get("install_hash") != expected:
+            raise FlowError("IDEMPOTENCY_CONFLICT", "相同安裝操作鍵的套件指紋不同")
         record, manifest, files, modes, h, bindings = checked_candidate(ws, dest, expected, repair_evidence=True)
         tasks = ws.discover(read_only=True)
         current = tasks.get(manifest.id)
@@ -623,7 +644,38 @@ def install(ws, key, build, expected):
                     file.is_file() and sha256(file) == hashlib.sha256(body).hexdigest(),
                     "既有套件內容不同",
                 )
-        atomic_json(binding_path, bindings)
+        installation = {"workflow_id": manifest.id, "version": manifest.version,
+                        "target": target.relative_to(ws.root).as_posix(), "build_id": build,
+                        "package_sha256": h, "qualification_sha256": digest(record["evidence"]),
+                        "install_hash": expected}
+        identity = {"schema_version": 1, "issuer": "runtime", "stage": "package.install",
+                    "operation_key": digest([key, build]), "input_sha256": digest(installation), **installation}
+        if intent is not None and any(intent.get(field) != value for field, value in identity.items()):
+            raise FlowError("IDEMPOTENCY_CONFLICT", "相同安裝操作鍵的範圍或目標不同")
+        existing_receipt = read_json(receipt_path) if receipt_path.is_file() else None
+        if existing_receipt is not None:
+            if (not isinstance(existing_receipt, dict) or not current or existing_receipt.get("archive_sha256") != h
+                    or existing_receipt.get("build_id") != build or existing_receipt.get("workflow_id") != manifest.id):
+                raise FlowError("RETRY_UNSAFE", "原安裝收據與現有流程資料無法對帳")
+            handoff = existing_receipt.get("handoff_receipt")
+            if handoff is not None and (not isinstance(handoff, dict) or intent is None
+                                        or handoff.get("parent_receipt_ids") != [intent.get("receipt_id")]
+                                        or any(handoff.get(field) != value for field, value in identity.items())):
+                raise FlowError("RETRY_UNSAFE", "原安裝收據與安裝意圖無法對帳")
+            if not binding_path.is_file() or read_json(binding_path) != bindings:
+                raise FlowError("RETRY_UNSAFE", "原安裝收據的執行綁定無法對帳")
+            return {**existing_receipt, "status": "already_installed", "folder": str(target)}
+        if intent is None:
+            intent = {**identity, "receipt_id": "receipt_" + uuid.uuid4().hex,
+                      "status": "intent", "created_at": datetime.now(UTC).isoformat(),
+                      "parent_receipt_ids": approval["receipt_ids"] if approval else [],
+                      "target_preexisted": bool(current)}
+            if approval:
+                intent["work_id"] = approval["work_id"]
+            atomic_json(intent_path, intent)
+
+        if not binding_path.is_file() or read_json(binding_path) != bindings:
+            atomic_json(binding_path, bindings)
         if not current:
             with tempfile.TemporaryDirectory(prefix=".install-", dir=ws.root) as tmp:
                 stage = Path(tmp) / "package"
@@ -638,14 +690,18 @@ def install(ws, key, build, expected):
                     )
                 stage.rename(target)
         receipt = {
-            "status": "already_installed" if current else "installed",
+            "status": "already_installed" if intent["target_preexisted"] else "installed",
             "workflow_id": manifest.id,
             "version": manifest.version,
             "folder": str(target),
             "build_id": build,
             "archive_sha256": h,
+            "handoff_receipt": {**identity, "receipt_id": "receipt_" + uuid.uuid4().hex,
+                                "status": "committed", "created_at": datetime.now(UTC).isoformat(),
+                                "parent_receipt_ids": [intent["receipt_id"]],
+                                **({"work_id": intent["work_id"]} if "work_id" in intent else {})},
         }
         if pending := record["evidence"].get("deferred_acceptance"):
             receipt["case_acceptance"] = {"status": "pending_real_runs", "cases": pending["cases"]}
-        atomic_json(dest / "installation.json", receipt)
-        return receipt
+        atomic_json(receipt_path, receipt)
+        return {**receipt, "status": "already_installed" if current else "installed"}

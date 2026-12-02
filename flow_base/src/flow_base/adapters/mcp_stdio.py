@@ -24,13 +24,13 @@ SUBMISSION_ERRORS = {
 }
 
 
-def create_server(workspace: Path | str):
+def create_server(workspace: Path | str, *, user_turn_source=None):
     try:
         from mcp.server import MCPServer
     except ImportError as exc:
         raise FlowError('DEPENDENCY_UNAVAILABLE', 'MCP 選配套件未安裝；請安裝 flow_base[mcp]') from exc
 
-    service = WorkflowService(workspace)
+    service = WorkflowService(workspace, user_turn_source=user_turn_source)
     studio = StudioBridge(service.workspace.root)
 
     @asynccontextmanager
@@ -49,8 +49,8 @@ def create_server(workspace: Path | str):
                        ),
                        lifespan=lifespan)
 
-    def result(call):
-        if error := product_upgrade_error(service.workspace.root):
+    def result(call, *, allow_pending=False):
+        if not allow_pending and (error := product_upgrade_error(service.workspace.root)):
             return {'ok': False, 'error': {**error, 'error_id': None}}
         try:
             with studio.activate():
@@ -58,9 +58,13 @@ def create_server(workspace: Path | str):
         except FlowError as exc:
             explanation = explain_exception(exc)
             message = SUBMISSION_ERRORS.get(exc.details.get('submission_error'), explanation['user_message'])
+            details = {}
+            if exc.code == "WORKFLOW_NOT_READY" and service.user_turn_source is not None:
+                from ..diagnostics import redact
+                details = {"details": redact(exc.details)}
             return {'ok': False, 'error': {'code': exc.code,
                     'message': message,
-                    'error_id': getattr(exc, 'error_id', None)}}
+                    'error_id': getattr(exc, 'error_id', None), **details}}
         except (ValidationError, ValueError, TypeError) as exc:
             LOG.info('MCP input rejected: %s', type(exc).__name__)
             return {'ok': False, 'error': {'code': 'INVALID_CONFIGURATION',
@@ -69,6 +73,38 @@ def create_server(workspace: Path | str):
             LOG.exception('MCP tool failed: %s', type(exc).__name__)
             return {'ok': False, 'error': {'code': 'UNEXPECTED_INTERNAL_ERROR',
                     'message': '本機工具發生未預期錯誤；請查看本機診斷紀錄。', 'error_id': None}}
+
+    @server.tool()
+    def doctor() -> dict:
+        """Inspect local runtime, Worker leases, queued age, SQLite visibility, and product integrity."""
+        return result(service.doctor, allow_pending=True)
+
+    @server.tool()
+    def workflow_timeline(work_id: str | None = None, execution_id: str | None = None, run_id: str | None = None,
+                          version_reference: str | None = None, cursor: str | None = None, limit: int = 50) -> dict:
+        """Read lifecycle evidence for exactly one work, execution, or Run ID."""
+        return result(lambda: service.workflow_timeline(work_id=work_id, execution_id=execution_id,
+                                                        run_id=run_id, version_reference=version_reference,
+                                                        cursor=cursor, limit=limit),
+                      allow_pending=True)
+
+    @server.tool()
+    def workflow_preflight(archive: str) -> dict:
+        """Read a local workflow ZIP's compatibility and permission declarations without executing it."""
+        return result(lambda: service.workflow_preflight(archive), allow_pending=True)
+
+    @server.tool()
+    def evidence_bundle(operation: str, run_id: str | None = None, format: str = 'json',
+                        omit: list[str] | None = None, destination: str | None = None,
+                        scope_sha256: str | None = None, proof: dict | None = None,
+                        bundle: str | None = None, artifacts: dict[str, str] | None = None,
+                        release_asset: str | None = None, trusted_root: str | None = None,
+                        expected_sha256: str | None = None) -> dict:
+        """Preview, export or verify a minimal local Run evidence bundle. Export requires the displayed scope hash."""
+        return result(lambda: service.evidence_bundle(operation, run_id=run_id, format=format, omit=omit or (),
+                      destination=destination, scope_sha256=scope_sha256, proof=proof, bundle=bundle,
+                      artifacts=artifacts, release_asset=release_asset, trusted_root=trusted_root,
+                      expected_sha256=expected_sha256), allow_pending=True)
 
     @server.tool()
     def list_workflows() -> dict:
@@ -84,11 +120,11 @@ def create_server(workspace: Path | str):
     def install_workflow(archive: str | None = None, draft_id: str | None = None,
                          resolution: dict | None = None, cases: list[dict] | None = None,
                          build_id: str | None = None, install_hash: str | None = None,
-                         member: str | None = None, offset: int = 0) -> dict:
+                         member: str | None = None, offset: int = 0, preflight_sha256: str | None = None) -> dict:
         """Import a local workflow package, trial its configuration, or install a verified build by hash."""
         return result(lambda: service.install_workflow(archive=archive, draft_id=draft_id,
             resolution=resolution, cases=cases, build_id=build_id, install_hash=install_hash,
-            member=member, offset=offset))
+            member=member, offset=offset, preflight_sha256=preflight_sha256))
 
     @server.tool()
     def workflow_design(operation: str, work_id: str | None = None, payload: dict | None = None) -> dict:
@@ -122,22 +158,22 @@ def create_server(workspace: Path | str):
 
     @server.tool()
     def plan_workflow(workflow_id: str, source: str | None = None, output: str | None = None,
-                      overrides: dict | None = None, offline: bool = False) -> dict:
+                      overrides: dict | None = None, offline: bool = False, case_id: str | None = None) -> dict:
         """Preview a workflow without modifying workspace state."""
         return result(lambda: service.plan_workflow(PlanRequest(
             task=workflow_id, source=source, output=output,
-            overrides=overrides or {}, offline=offline)).model_dump())
+            overrides=overrides or {}, offline=offline, case_id=case_id)).model_dump())
 
     @server.tool()
     def submit_workflow(workflow_id: str, source: str, output: str | None = None,
                         overrides: dict | None = None, offline: bool = False,
                         idempotency_key: str | None = None,
-                        execution_spec_hash: str | None = None) -> dict:
+                        execution_spec_hash: str | None = None, case_id: str | None = None) -> dict:
         """Persist a queued request and return execution_id before any Run exists."""
         return result(lambda: service.submit_workflow(SubmitRequest(
             task=workflow_id, source=source, output=output, overrides=overrides or {},
             offline=offline, idempotency_key=idempotency_key,
-            expected_spec_hash=execution_spec_hash)).model_dump())
+            expected_spec_hash=execution_spec_hash, case_id=case_id)).model_dump())
 
     @server.tool()
     def get_workflow_status(execution_id: str) -> dict:
@@ -170,9 +206,13 @@ def create_server(workspace: Path | str):
 
     from .studio_tools import register
     @server.tool()
-    def agent_workflow(execution_id:str|None=None,session_id:str|None=None,proposal_id:str|None=None)->dict:
+    def agent_workflow(execution_id:str|None=None,session_id:str|None=None,proposal_id:str|None=None,
+                       case_action:str|None=None,case_id:str|None=None,work_id:str|None=None,
+                       workflow_id:str|None=None)->dict:
         """Discover installed workflows or reconnect to a persisted execution, job or version proposal."""
-        return result(lambda:service.agent_workflow(execution_id=execution_id,session_id=session_id,proposal_id=proposal_id))
+        return result(lambda:service.agent_workflow(execution_id=execution_id,session_id=session_id,
+                                                    proposal_id=proposal_id,case_action=case_action,case_id=case_id,
+                                                    work_id=work_id,workflow_id=workflow_id))
 
     @server.tool()
     def workflow_evolution(session_id: str, operation: str, payload: dict) -> dict:
@@ -187,5 +227,5 @@ def create_server(workspace: Path | str):
     return server
 
 
-def run_stdio(workspace: Path | str) -> None:
-    create_server(workspace).run(transport='stdio')
+def run_stdio(workspace: Path | str, *, user_turn_source=None) -> None:
+    create_server(workspace, user_turn_source=user_turn_source).run(transport='stdio')

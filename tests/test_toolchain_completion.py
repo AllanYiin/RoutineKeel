@@ -98,7 +98,8 @@ def test_pinned_report_surfaces_gap_then_resolves_observed_exact_tool(observed_i
     assert ready["fingerprint"] != missing["fingerprint"]
 
 
-def test_abstract_report_keeps_rejections_and_resumes_the_same_completion(observed_inventory):  # noqa: F811
+def test_abstract_report_keeps_rejections_and_resumes_the_same_completion(observed_inventory, monkeypatch):  # noqa: F811
+    monkeypatch.setattr("flow_base.graph.portable.installed_local_tools", dict)
     graph = report_graph()
     graph["graph_contract_version"] = "2.3"
     node = graph["nodes"][0]

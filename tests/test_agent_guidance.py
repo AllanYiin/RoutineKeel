@@ -32,7 +32,12 @@ def test_guidance_keeps_domain_policy_out_of_base(tmp_path):
     assert '../../../flow_base' not in domain
     assert 'blueprint_completion host_contract' not in common
     assert 'skills/routinekeel-internal/SKILL.md' in common
-    assert 'flow_base/AGENTS.md' in (tmp_path/'AGENTS.md').read_text()
+    assert '~/.agents/skills/mermaid-diagram/SKILL.md' in common
+    assert 'workflow-design host_contract' in common
+    assert '必要步驟未就緒時回報受阻' in common
+    workspace_guide = (tmp_path/'AGENTS.md').read_text()
+    assert 'flow_base/AGENTS.md' in workspace_guide
+    assert '開啟或恢復' in workspace_guide and '兩個常駐技能' in workspace_guide
 
 
 def test_agent_rules_are_scoped_and_reference_authoritative_files():
@@ -49,6 +54,9 @@ def test_agent_rules_are_scoped_and_reference_authoritative_files():
             assert (path.parent / reference.split('#')[0]).exists(), (path, reference)
     assert 'host_contract' in candidates[0].read_text(encoding='utf-8')
     assert all('host_contract' not in path.read_text(encoding='utf-8') for path in candidates[1:])
+    root_guide = candidates[0].read_text(encoding='utf-8')
+    assert '~/.agents/skills/mermaid-diagram/SKILL.md' in root_guide
+    assert 'skills/routinekeel-internal/SKILL.md' in root_guide
 
 
 def test_generic_flow_gets_guide_without_domain_source(tmp_path):

@@ -205,6 +205,19 @@ class ReleaseRecovery:
         Catalog._reviewer(actor, reason, required=True)
         try:
             with self._lock(project_id, release_id), self.studio.repository.transaction() as db:
+                prior = db.execute(
+                    """SELECT outcome,actor,reason FROM studio_release_reconciliations
+                       WHERE project_id=? AND release_id=? AND observation_hash=?""",
+                    (project_id, release_id, expected_observation),
+                ).fetchone()
+                if prior:
+                    if (prior["actor"], prior["reason"]) != (actor.strip(), reason.strip()):
+                        raise StudioError("REVISION_CONFLICT", "同一核對收據已使用不同內容。")
+                    return {
+                        "release_id": release_id,
+                        "status": prior["outcome"],
+                        "files_preserved": True,
+                    }
                 observed, row, payload, records = self._observe(project_id, release_id)
                 if observed["observation_hash"] != expected_observation:
                     raise StudioError("REVISION_CONFLICT", "核對後狀態已變動，請重新檢查。")
@@ -229,6 +242,9 @@ class ReleaseRecovery:
                     "UPDATE studio_releases SET status=? WHERE project_id=? AND release_id=?",
                     (status, project_id, release_id),
                 )
+                from .release_receipts import record_outcome
+
+                record_outcome(db, payload, "committed" if outcome == "applied" else "superseded")
                 db.execute(
                     "INSERT INTO studio_release_reconciliations(project_id,release_id,observation_hash,observation_json,outcome,actor,reason,created_at) VALUES (?,?,?,?,?,?,?,?)",
                     (

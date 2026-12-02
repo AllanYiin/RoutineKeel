@@ -12,9 +12,12 @@ from pathlib import Path, PurePosixPath
 from flow_base.observability.recovery import SecondaryOperation
 
 from ..runtime import FlowError, digest
+from ..storage.handoff_receipts import append_receipt, committed_receipt, receipt
 
 TERMINAL = frozenset({'succeeded', 'failed', 'cancelled', 'interrupted'})
 ACTIVE = frozenset({'created', 'queued', 'preparing', 'running', 'publishing', 'cancelling'})
+DELIVERY_STAGE = 'delivery.publish'
+RUN_RESERVE_STAGE = 'run.reserve'
 TRANSITIONS = {
     'created': frozenset({'queued', 'failed', 'interrupted'}),
     'queued': frozenset({'preparing', 'cancelling', 'failed', 'interrupted'}),
@@ -116,6 +119,11 @@ class RunStore:
         if not job_id or not revision_id or not spec_hash:
             raise FlowError('RUN_SPEC_INVALID', 'Run 需要工作、流程版本與執行規格指紋')
         self.runtime.initialize()
+        inputs = {'job_id': job_id, 'revision_id': revision_id, 'execution_spec_hash': spec_hash,
+                  'flow_id': flow_id, 'source': str(source), 'output': str(output),
+                  'revision_fingerprint': revision_fingerprint, 'revision_version': revision_version}
+        input_sha256 = digest(inputs)
+        operation_key = digest(idempotency_key) if idempotency_key is not None else None
         with closing(self.runtime.connect()) as db, db:
             db.execute('BEGIN IMMEDIATE')
             if idempotency_key is not None:
@@ -123,12 +131,32 @@ class RunStore:
                                    (idempotency_key,)).fetchall()
                 if prior:
                     if len(prior) == 1 and prior[0]['job_id'] == job_id and prior[0]['execution_spec_hash'] == spec_hash:
+                        committed = committed_receipt(db, issuer='runtime', stage=RUN_RESERVE_STAGE,
+                                                      operation_key=operation_key)
+                        if committed is not None and committed['input_sha256'] != input_sha256:
+                            raise FlowError('IDEMPOTENCY_CONFLICT', '同一請求識別碼的 Run 輸入已改變', job_id=job_id)
                         return prior[0]['run_id']
                     raise FlowError('IDEMPOTENCY_CONFLICT', '同一工作區的請求識別碼對應不同工作或規格', job_id=job_id)
             busy = db.execute("SELECT run_id FROM run_executions WHERE execution_status IN ('created','queued','preparing','running','publishing','cancelling') LIMIT 1").fetchone()
             if busy:
                 raise FlowError('BUSY', '此工作區已有寫入型 Run', run_id=busy['run_id'])
             run_id = run_id or 'run_' + uuid.uuid4().hex
+            evidence = {'run_id': run_id, 'job_id': job_id, 'flow_id': flow_id,
+                        'revision_id': revision_id, 'execution_spec_hash': spec_hash}
+            parents = []
+            if idempotency_key and idempotency_key.startswith('execution:'):
+                from .queue import queue_claim_receipt, submission_receipt
+
+                execution_id = idempotency_key.removeprefix('execution:')
+                queued = db.execute('SELECT * FROM execution_queue WHERE execution_id=?', (execution_id,)).fetchone()
+                if queued:
+                    evidence['execution_id'] = execution_id
+                    parent = queue_claim_receipt(db, execution_id, queued['worker_token']) or submission_receipt(db, queued)
+                    if parent:
+                        parents.append(parent['receipt_id'])
+            fields = {'issuer': 'runtime', 'stage': RUN_RESERVE_STAGE, 'operation_key': operation_key or run_id,
+                      'input_sha256': input_sha256, 'evidence': evidence}
+            intent = append_receipt(db, status='intent', parent_receipt_ids=parents, **fields)
             if flow_id is not None:
                 now = utc_now()
                 db.execute('INSERT OR IGNORE INTO workflow_revisions VALUES(?,?,?,?,?,?)',
@@ -140,6 +168,7 @@ class RunStore:
                            (run_id, flow_id, job_id, 'starting', str(source), str(output), time.time(), None, None))
             db.execute('INSERT INTO run_executions(run_id,job_id,revision_id,execution_spec_hash,execution_status,started_at,idempotency_key) VALUES(?,?,?,?,?,?,?)',
                        (run_id, job_id, revision_id, spec_hash, 'created', utc_now(), idempotency_key))
+            append_receipt(db, status='committed', parent_receipt_ids=[intent], **fields)
             return run_id
 
     def transition(self, run_id, expected, target, *, version=None, result_status=None, delivery_status=None, error_id=None):
@@ -196,6 +225,38 @@ class RunStore:
                         hashlib.sha256(content).hexdigest(), utc_now(), attempt_id, cache_key))
         return identifier
 
+    def begin_delivery(self, run_id, output, checksum):
+        evidence = {'run_id': run_id, 'output': str(Path(output).resolve()), 'manifest_sha256': checksum}
+        with closing(self.runtime.connect()) as db, db:
+            db.execute('BEGIN IMMEDIATE')
+            run = db.execute('SELECT execution_status FROM run_executions WHERE run_id=?', (run_id,)).fetchone()
+            if not run or run['execution_status'] != 'publishing':
+                raise FlowError('STATE_CONFLICT', '只有 publishing 狀態可準備交付', run_id=run_id)
+            if receipt(db, issuer='runtime', stage=DELIVERY_STAGE, operation_key=run_id, status='superseded'):
+                raise FlowError('DELIVERY_RECOVERY_REQUIRED', '原交付已回復，請查閱原 Run 收據', run_id=run_id)
+            staged = committed_receipt(db, issuer='runtime', stage='delivery.prepare', operation_key=run_id)
+            return append_receipt(db, issuer='runtime', stage=DELIVERY_STAGE, operation_key=run_id,
+                                  input_sha256=digest(evidence), status='intent', evidence=evidence,
+                                  parent_receipt_ids=[staged['receipt_id']] if staged else ())
+
+    def receipt_delivery_staging(self, run_id, evidence, *, intent_id=None):
+        fields = {'issuer': 'runtime', 'stage': 'delivery.prepare', 'operation_key': run_id,
+                  'input_sha256': digest(evidence), 'evidence': evidence}
+        with closing(self.runtime.connect()) as db, db:
+            db.execute('BEGIN IMMEDIATE')
+            if intent_id:
+                return append_receipt(db, **fields, status='committed', parent_receipt_ids=[intent_id])
+            return append_receipt(db, **fields, status='intent')
+
+    def delivery_receipt(self, run_id, status):
+        with closing(self.runtime.connect()) as db:
+            row = receipt(db, issuer='runtime', stage=DELIVERY_STAGE, operation_key=run_id, status=status)
+        return {**json.loads(row['evidence_json']), 'receipt_id': row['receipt_id']} if row else None
+
+    @staticmethod
+    def _promotion_intent(db, run_id):
+        return receipt(db, issuer='runtime', stage=DELIVERY_STAGE, operation_key=run_id, status='intent')
+
     def stage_delivery(self, run_id, manifest_path):
         path = manifest_path.resolve()
         content = path.read_bytes()
@@ -217,6 +278,15 @@ class RunStore:
                        (artifact_set_id, run_id, json.dumps(manifest_reference(self.runtime, path), ensure_ascii=False), checksum, utc_now()))
             db.execute('INSERT INTO deliveries(delivery_id,job_id,run_id,artifact_set_id,status,published_at,superseded_by) VALUES(?,?,?,?,?,?,?)',
                        (delivery_id, run['job_id'], run_id, artifact_set_id, 'staged', None, None))
+            intent = self._promotion_intent(db, run_id)
+            if intent is not None:
+                scope = json.loads(intent['evidence_json'])
+                if scope['manifest_sha256'] != checksum:
+                    raise FlowError('DELIVERY_CONFLICT', '交付 staging 與原意圖指紋不符', run_id=run_id)
+                append_receipt(db, issuer='runtime', stage='delivery.stage', operation_key=run_id,
+                               input_sha256=intent['input_sha256'], status='committed',
+                               parent_receipt_ids=[intent['receipt_id']],
+                               evidence={**scope, 'delivery_id': delivery_id, 'artifact_set_id': artifact_set_id})
             return delivery_id
 
     def publish_delivery(self, delivery_id, *, complete_run=False, result_status=None,quality=None):
@@ -249,12 +319,56 @@ class RunStore:
                 if updated.rowcount != 1:
                     raise FlowError('STATE_CONFLICT', 'Run 終態更新競爭失敗', run_id=row['run_id'])
                 db.execute("UPDATE runs SET status='complete',finished=? WHERE run_id=?", (time.time(), row['run_id']))
+            intent = self._promotion_intent(db, row['run_id'])
+            if intent is not None:
+                staged = receipt(db, issuer='runtime', stage='delivery.stage', operation_key=row['run_id'], status='committed')
+                scope = json.loads(intent['evidence_json'])
+                if (not staged or staged['input_sha256'] != intent['input_sha256']
+                        or json.loads(staged['evidence_json'])['delivery_id'] != delivery_id
+                        or scope['manifest_sha256'] != row['manifest_sha256']):
+                    raise FlowError('DELIVERY_CONFLICT', '正式交付與原 staging 收據不符', run_id=row['run_id'])
+                append_receipt(db, issuer='runtime', stage=DELIVERY_STAGE, operation_key=row['run_id'],
+                               input_sha256=intent['input_sha256'], status='committed',
+                               parent_receipt_ids=[intent['receipt_id'], staged['receipt_id']],
+                               evidence={**scope, 'delivery_id': delivery_id})
             return row['run_id']
 
     def abort_delivery(self, delivery_id):
         with closing(self.runtime.connect()) as db, db:
             db.execute("UPDATE deliveries SET status='aborted' WHERE delivery_id=? AND status='staged'",
                        (delivery_id,))
+            row = db.execute("SELECT run_id FROM deliveries WHERE delivery_id=? AND status='aborted'",
+                             (delivery_id,)).fetchone()
+            if row is not None:
+                self._supersede_promotion(db, row['run_id'])
+
+    def recover_delivery_intents(self, output):
+        """Close undispatched versions after the old mirror is known to be intact."""
+        with closing(self.runtime.connect()) as db, db:
+            db.execute('BEGIN IMMEDIATE')
+            rows = db.execute(
+                """SELECT h.operation_key FROM handoff_receipts h
+                   JOIN run_executions x ON x.run_id=h.operation_key
+                   WHERE h.issuer='runtime' AND h.stage=? AND h.status='intent'
+                     AND json_extract(h.evidence_json,'$.output')=?
+                     AND x.execution_status NOT IN ('created','queued','preparing','running','publishing','cancelling')
+                     AND NOT EXISTS(SELECT 1 FROM handoff_receipts terminal WHERE terminal.issuer=h.issuer
+                                    AND terminal.stage=h.stage AND terminal.operation_key=h.operation_key
+                                    AND terminal.status IN ('committed','superseded'))""",
+                (DELIVERY_STAGE, str(Path(output).resolve())),
+            ).fetchall()
+            for (run_id,) in rows:
+                db.execute("UPDATE deliveries SET status='aborted' WHERE run_id=? AND status='staged'", (run_id,))
+                self._supersede_promotion(db, run_id)
+        return [row[0] for row in rows]
+
+    def _supersede_promotion(self, db, run_id):
+        intent = self._promotion_intent(db, run_id)
+        if intent is None or committed_receipt(db, issuer='runtime', stage=DELIVERY_STAGE, operation_key=run_id):
+            return
+        append_receipt(db, issuer='runtime', stage=DELIVERY_STAGE, operation_key=run_id,
+                       input_sha256=intent['input_sha256'], status='superseded', parent_receipt_ids=[intent['receipt_id']],
+                       evidence={**json.loads(intent['evidence_json']), 'reason': 'DELIVERY_ABORTED'})
 
     def relocate_published_manifests(self, job_id, output, snapshot):
         """Keep pre-Stage7 DB delivery hashes valid when legacy root becomes a mirror."""
@@ -296,14 +410,30 @@ class RunStore:
             raise FlowError('SUPERVISOR_IDENTITY', '認領需要 token、PID 與程序起始時間')
         with closing(self.runtime.connect()) as db, db:
             db.execute('BEGIN IMMEDIATE')
-            row = db.execute('SELECT execution_status,state_version FROM run_executions WHERE run_id=?', (run_id,)).fetchone()
+            row = db.execute('SELECT execution_status,state_version,idempotency_key,supervisor_token FROM run_executions WHERE run_id=?', (run_id,)).fetchone()
+            scope = {'issuer': 'runtime', 'stage': 'run.claim', 'operation_key': digest([run_id, token])}
+            evidence = {'run_id': run_id, 'pid': pid, 'process_started_at': str(started_at), 'lease_seconds': lease_seconds}
+            input_sha256 = digest(evidence)
+            if row and row['execution_status'] == 'preparing' and row['supervisor_token'] == token:
+                recorded = receipt(db, **scope, status='committed')
+                if recorded:
+                    if recorded['input_sha256'] != input_sha256:
+                        raise FlowError('IDEMPOTENCY_CONFLICT', '同一 Run 認領的程序身分已改變', run_id=run_id)
+                    return json.loads(recorded['evidence_json'])['state_version']
             if row is None or row['execution_status'] != 'queued':
                 raise FlowError('STATE_CONFLICT', '只有 queued Run 可被認領', run_id=run_id)
+            operation_key = digest(row['idempotency_key']) if row['idempotency_key'] is not None else run_id
+            parent = committed_receipt(db, issuer='runtime', stage=RUN_RESERVE_STAGE, operation_key=operation_key)
+            intent = append_receipt(db, **scope, input_sha256=input_sha256, status='intent', evidence=evidence,
+                                    parent_receipt_ids=[parent['receipt_id']] if parent else ())
             updated = db.execute("UPDATE run_executions SET execution_status='preparing',state_version=state_version+1,supervisor_token=?,supervisor_pid=?,supervisor_started_at=?,heartbeat_at=?,lease_expires_at=? WHERE run_id=? AND execution_status='queued' AND state_version=?",
                                  (token, pid, str(started_at), utc_now(), str(time.time()+lease_seconds), run_id, row['state_version']))
             if updated.rowcount != 1:
                 raise FlowError('STATE_CONFLICT', 'Run 已被其他程序認領', run_id=run_id)
-            return row['state_version'] + 1
+            version = row['state_version'] + 1
+            append_receipt(db, **scope, input_sha256=input_sha256, status='committed',
+                           evidence={**evidence, 'state_version': version}, parent_receipt_ids=[intent])
+            return version
 
     def heartbeat(self, run_id, token, *, lease_seconds=20):
         with closing(self.runtime.connect()) as db, db:

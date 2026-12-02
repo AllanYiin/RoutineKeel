@@ -17,13 +17,14 @@ from pathlib import Path
 from filelock import FileLock, Timeout
 from pydantic import ValidationError
 
+from .observability.recovery import SecondaryOperation
 from .runtime import FlowError, atomic_bytes, atomic_json, digest, read_json, sha256
 from .workspace import Manifest
 
 MAX_ZIP = 128 * 1024**2
 DOCUMENTS = {'flow.json', 'README.md', 'LICENSE', 'AGENTS.md', 'source.zip',
              'settings.example.json', 'WORKFLOW_AUDIT.md', 'PROVENANCE.md',
-             'workflow.ir.json', 'generated-handler-tests.json',
+             'workflow.ir.json', 'workflow.preflight.json', 'generated-handler-tests.json',
              'run_app.bat', 'run_app.sh', 'run_app.command'}
 UPDATE_ID = re.compile(r'update_[a-f0-9]{32}')
 
@@ -118,11 +119,15 @@ def _package_file(name):
     )
 
 
-def _read_archive(path):
+def _read_archive(path, *, raw=None):
     try:
-        if not path.is_file() or path.stat().st_size > MAX_ZIP:
+        if raw is None:
+            if not path.is_file() or path.stat().st_size > MAX_ZIP:
+                raise FlowError('WORKFLOW_UPDATE_INVALID', '請提供不超過 128 MiB 的流程 ZIP')
+            with path.open('rb') as stream:
+                raw = stream.read(MAX_ZIP + 1)
+        if len(raw) > MAX_ZIP:
             raise FlowError('WORKFLOW_UPDATE_INVALID', '請提供不超過 128 MiB 的流程 ZIP')
-        raw = path.read_bytes()
         files, modes, roots = {}, {}, set()
         with zipfile.ZipFile(io.BytesIO(raw)) as archive:
             for info, parts in _members(archive, limit=MAX_ZIP, count=256):
@@ -179,6 +184,23 @@ def _file_state(workspace, path):
     return {'sha256': sha256(path), 'mode': stat.S_IMODE(path.stat().st_mode)} if path.exists() else None
 
 
+def _rollback_epoch(workspace, workflow_id):
+    records = []
+    for path in update_root(workspace).glob('update_*/record.json'):
+        try:
+            record = read_json(safe_path(workspace, path))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(record, dict):
+            continue
+        reversal = record.get('rollback_receipt')
+        if (record.get('workflow_id') == workflow_id and record.get('status') == 'rolled_back'
+                and record.get('applied_receipt') and isinstance(reversal, dict)
+                and isinstance(reversal.get('created_at'), str) and isinstance(reversal.get('receipt_id'), str)):
+            records.append((reversal['created_at'], reversal['receipt_id']))
+    return max(records)[1] if records else None
+
+
 def _prepare(workspace, path, task_id=None):
     manifest, files, modes, archive_hash = _read_archive(path)
     tasks = workspace.discover(read_only=True)
@@ -211,6 +233,8 @@ def _prepare(workspace, path, task_id=None):
         raise FlowError('WORKFLOW_UPDATE_CONFLICT', '相同版本的內容不同；請提供新版本號的流程包')
     basis = {'archive_sha256': archive_hash, 'folder': task.folder.name,
              'workflow_id': old.id, 'before': states, 'installed': installed}
+    if epoch := _rollback_epoch(workspace, old.id):
+        basis['previous_rollback'] = epoch
     plan = {'status': 'already_current' if same_version else 'ready',
             'workflow_id': old.id, 'flow_id': task.flow_id, 'title': manifest.title,
             'folder': task.folder.name, 'from_version': old.version, 'to_version': manifest.version,
@@ -284,6 +308,32 @@ def rolled_back_receipt(workspace, update_id):
     return record.get('update_id') == update_id and record.get('status') == 'rolled_back'
 
 
+def _update_handoff(record, stage, status, *, parents=()):
+    return {'schema_version': 1, 'receipt_id': 'receipt_' + uuid.uuid4().hex, 'issuer': 'runtime',
+            'stage': stage, 'operation_key': record['plan_hash'], 'input_sha256': record['plan_hash'],
+            'status': status, 'created_at': datetime.now(UTC).isoformat(),
+            'parent_receipt_ids': list(parents), 'update_id': record['update_id'],
+            'workflow_id': record['workflow_id'], 'package_sha256': record['archive_sha256']}
+
+
+def _rollback_result(folder, record):
+    result = {'status': 'rolled_back', 'update_id': record['update_id'], 'workflow_id': record['workflow_id'],
+              'version': record['from_version'], 'backup_path': str(folder), 'restart_required': True}
+    if record.get('rollback_receipt'):
+        result['handoff_receipt'] = record['rollback_receipt']
+    return result
+
+
+def _applied_result(folder, record):
+    internals = {'schema_version', 'created_at', 'files', 'apply_intent', 'applied_receipt',
+                 'rollback_intent', 'rollback_receipt', 'restart_required'}
+    result = {key: value for key, value in record.items() if key not in internals}
+    result.update(status='updated', backup_path=str(folder), restart_required=record.get('restart_required', True))
+    if record.get('applied_receipt'):
+        result['handoff_receipt'] = record['applied_receipt']
+    return result
+
+
 def _restore(workspace, update_id):
     folder, record = _receipt(workspace, update_id)
     target = safe_path(workspace, workspace.workflows_root / record['folder'])
@@ -298,7 +348,14 @@ def _restore(workspace, update_id):
     pending = update_root(workspace) / 'pending.json'
     if pending.exists() and read_json(pending).get('update_id') != update_id:
         raise FlowError('WORKFLOW_UPDATE_CONFLICT', '另一筆更新尚未結束，不能回復此版本')
-    atomic_json(pending, {'update_id': update_id})
+    if record['status'] == 'rolled_back':
+        pending.unlink(missing_ok=True)
+        return _rollback_result(folder, record)
+    atomic_json(pending, {'update_id': update_id, 'operation': 'rollback'})
+    if 'rollback_intent' not in record:
+        parent = record.get('applied_receipt') or record.get('apply_intent')
+        record['rollback_intent'] = _update_handoff(record, 'workflow_update.rollback', 'intent',
+                                                   parents=[parent['receipt_id']] if parent else ())
     record['status'] = 'restoring'
     atomic_json(folder / 'record.json', record)
     # Restore manifest last, just as when applying an update.
@@ -315,10 +372,11 @@ def _restore(workspace, update_id):
         if (observed or {}).get('sha256') != (entry['before'] or {}).get('sha256'):
             raise FlowError('WORKFLOW_UPDATE_INVALID', '回復後檔案驗證失敗；保留紀錄供重試')
     record['status'] = 'rolled_back'
+    record['rollback_receipt'] = _update_handoff(record, 'workflow_update.rollback', 'committed',
+                                                parents=[record['rollback_intent']['receipt_id']])
     atomic_json(folder / 'record.json', record)
     pending.unlink()
-    return {'status': 'rolled_back', 'update_id': update_id, 'workflow_id': record['workflow_id'],
-            'version': record['from_version'], 'backup_path': str(folder), 'restart_required': True}
+    return _rollback_result(folder, record)
 
 
 def _recover(workspace):
@@ -326,9 +384,18 @@ def _recover(workspace):
     if not pending.exists():
         return {'status': 'no_pending_update'}
     try:
-        update_id = read_json(pending)['update_id']
+        marker = read_json(pending)
+        update_id = marker['update_id']
     except (OSError, ValueError, KeyError, TypeError) as exc:
         raise FlowError('WORKFLOW_UPDATE_INVALID', '未完成更新的索引損壞') from exc
+    folder, record = _receipt(workspace, update_id)
+    if marker.get('operation') != 'rollback' and record['status'] == 'applied' and record.get('applied_receipt'):
+        target = safe_path(workspace, workspace.workflows_root / record['folder'])
+        if any((_file_state(workspace, target / name) or {}).get('sha256') != entry['after']['sha256']
+               for name, entry in record['files'].items()):
+            raise FlowError('WORKFLOW_UPDATE_CONFLICT', '已提交的更新內容已變更；保留原收據')
+        pending.unlink()
+        return _applied_result(folder, record)
     return _restore(workspace, update_id)
 
 
@@ -350,8 +417,22 @@ def apply_update(workspace, path, plan_hash, task_id=None):
     with package_lock(workspace):
         _ensure_no_rollback_chain(workspace)
         _idle(workspace)
-        # Retrying an interrupted update first restores the recorded old version.
+        # Resolve pending filesystem changes before using the original approved key.
         _recover(workspace)
+        if not isinstance(plan_hash, str) or not re.fullmatch(r'[a-f0-9]{64}', plan_hash):
+            raise FlowError('WORKFLOW_UPDATE_CONFLICT', '更新預覽指紋無效')
+        update_id = 'update_' + plan_hash[:32]
+        folder = safe_path(workspace, update_root(workspace) / update_id)
+        previous = None
+        if safe_path(workspace, folder / 'record.json').is_file():
+            _, previous = _receipt(workspace, update_id)
+            manifest, _, _, archive_hash = _read_archive(path)
+            target_ids = {previous['workflow_id'], previous['folder'], previous.get('flow_id'), previous['title']}
+            if (previous['plan_hash'] != plan_hash or previous['archive_sha256'] != archive_hash
+                    or manifest.version != previous['to_version'] or (task_id and task_id not in target_ids)):
+                raise FlowError('WORKFLOW_UPDATE_CONFLICT', '更新鍵與原套件或目標不符')
+            if previous.get('applied_receipt'):
+                return _applied_result(folder, previous)
         plan, files, modes, states = _prepare(workspace, path, task_id)
         if plan['plan_hash'] != plan_hash:
             raise FlowError('WORKFLOW_UPDATE_CONFLICT', '附件或已安裝內容已變更；請重新預覽更新')
@@ -362,8 +443,6 @@ def apply_update(workspace, path, plan_hash, task_id=None):
         if module.startswith('rk_bp_') or 'workflow.ir.json' in files or installed_ir.is_file():
             from .evolution import check_promotion
             check_promotion(workspace, plan, files)
-        update_id = 'update_' + uuid.uuid4().hex
-        folder = safe_path(workspace, update_root(workspace) / update_id)
         target = safe_path(workspace, workspace.workflows_root / plan['folder'])
         entries = {}
         # All backup/staging writes complete before publishing the pending pointer.
@@ -375,13 +454,14 @@ def apply_update(workspace, path, plan_hash, task_id=None):
             _write_file(folder / 'after' / name, body, modes[name])
         record = {**plan, 'schema_version': 1, 'update_id': update_id, 'status': 'prepared',
                   'created_at': datetime.now(UTC).isoformat(), 'files': entries}
+        record['apply_intent'] = previous['apply_intent'] if previous else _update_handoff(record, 'workflow_update.apply', 'intent')
         atomic_json(folder / 'record.json', record)
         _receipt(workspace, update_id)
         # Detect non-cooperating local edits while backups were being written.
         if _prepare(workspace, path, task_id)[0]['plan_hash'] != plan_hash:
             raise FlowError('WORKFLOW_UPDATE_CONFLICT', '備份期間附件或流程已變更；請重新預覽')
         pending = update_root(workspace) / 'pending.json'
-        atomic_json(pending, {'update_id': update_id})
+        atomic_json(pending, {'update_id': update_id, 'operation': 'apply'})
         try:
             for name in sorted(files, key=lambda n: (n == 'flow.json', n)):
                 _write_file(target / name, files[name], modes[name])
@@ -389,12 +469,13 @@ def apply_update(workspace, path, plan_hash, task_id=None):
                 if sha256(target / name) != entry['after']['sha256']:
                     raise FlowError('WORKFLOW_UPDATE_INVALID', '更新後檔案驗證失敗')
             record['status'] = 'applied'
+            record['restart_required'] = module in sys.modules
+            record['applied_receipt'] = _update_handoff(record, 'workflow_update.apply', 'committed',
+                                                        parents=[record['apply_intent']['receipt_id']])
             atomic_json(folder / 'record.json', record)
-            pending.unlink()
         except BaseException:
-            # A kill or another write failure leaves pending intact for recovery.
-            _restore(workspace, update_id)
+            with SecondaryOperation('reconcile workflow update', catch=BaseException):
+                _recover(workspace)
             raise
-        manifest = Manifest.model_validate_json(files['flow.json'])
-        return {**plan, 'status': 'updated', 'update_id': update_id, 'backup_path': str(folder),
-                'restart_required': manifest.python_module in sys.modules}
+        pending.unlink()
+        return _applied_result(folder, record)

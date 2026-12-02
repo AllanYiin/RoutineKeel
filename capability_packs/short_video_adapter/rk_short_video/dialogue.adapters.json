@@ -1,0 +1,67 @@
+{
+  "shortvideo.parse_dialogue": {
+    "id": "shortvideo.parse_dialogue",
+    "version": "0.1.1",
+    "capability": "script.parse_character_dialogue",
+    "capability_version": "1.0.0",
+    "locus": "local_runtime",
+    "permissions": [],
+    "side_effect": "none",
+    "max_cost_micro_usd": 0,
+    "inputs": {
+      "character_bible": {
+        "type": "string",
+        "required": true
+      },
+      "script": {
+        "type": "string",
+        "required": true
+      }
+    },
+    "outputs": {
+      "dialogue_plan": {
+        "type": "object",
+        "required": true
+      },
+      "has_supporting_dialogue": {
+        "type": "boolean",
+        "required": true
+      }
+    },
+    "provider_version": "0.1.1",
+    "tool": "shortvideo.parse_dialogue",
+    "distribution": "routinekeel-short-video",
+    "network": false,
+    "platforms": [
+      "win32"
+    ]
+  },
+  "shortvideo.empty_supporting_tracks": {
+    "id": "shortvideo.empty_supporting_tracks",
+    "version": "0.1.1",
+    "capability": "audio.empty_dialogue_tracks",
+    "capability_version": "1.0.0",
+    "locus": "local_runtime",
+    "permissions": [],
+    "side_effect": "none",
+    "max_cost_micro_usd": 0,
+    "inputs": {},
+    "outputs": {
+      "supporting_tracks": {
+        "type": "array",
+        "required": true,
+        "items": {
+          "type": "object",
+          "required": true
+        }
+      }
+    },
+    "provider_version": "0.1.1",
+    "tool": "shortvideo.empty_supporting_tracks",
+    "distribution": "routinekeel-short-video",
+    "network": false,
+    "platforms": [
+      "win32"
+    ]
+  }
+}

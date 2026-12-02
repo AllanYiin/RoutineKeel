@@ -55,6 +55,18 @@ def change(service, identity, expected_revision, action, params):
                 "請提供拒絕理由",
             )
             return append(folder, {**updated, "user_decision": params["user_text"]}, "rejected")
+        if action == "note_exception":
+            report = state.get("comparison", {})
+            note, case = params.get("user_text"), params.get("case_sha256")
+            require(state["phase"] == "comparison_failed" and report.get("case_set")
+                    and params.get("comparison_hash") == state.get("comparison_hash")
+                    and isinstance(note, str) and 0 < len(note.strip()) <= 4000
+                    and any(row["case_sha256"] == case and row["candidate"]["status"] != "passed"
+                            for row in report["cases"]), "請確認尚未通過的案例與當次比較範圍。")
+            observation = {"comparison_hash": state["comparison_hash"], "case_sha256": case, "user_text": note,
+                           "case_set_sha256": report["case_set"]["sha256"], "request_id": request}
+            return append(folder, {**updated, "case_exceptions": [*state.get("case_exceptions", []), observation]},
+                          "comparison_failed")
         if action == "prepare":
             require(
                 state["phase"] in {"proposed", "prepared", "design_reviewed", "comparison_failed"}
@@ -229,6 +241,10 @@ def change(service, identity, expected_revision, action, params):
                 "正式版本或比較來源已變更",
             )
             return compare(service, folder, updated, baseline, params)
+        if action == "recheck_cases":
+            require(state["phase"] in {"active", "rolled_back", "rejected"} and state.get("comparison")
+                    and "case_set_file" in params, "已結案的比較須指定一份具版本案例集來重驗。")
+            return compare(service, folder, updated, baseline, params, historical=True)
         if action == "activate":
             require(task is not None, "初次工作流須沿原設計確認與安裝流程採用。")
             require(

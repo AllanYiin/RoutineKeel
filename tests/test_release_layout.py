@@ -5,6 +5,7 @@ import json
 import shutil
 import subprocess
 import sys
+import tomllib
 import zipfile
 from pathlib import Path
 
@@ -14,6 +15,24 @@ from package_paths import RELEASE, ROOT
 
 def full_archive():
     return next(RELEASE.glob('RoutineKeel-workspace-*.zip'))
+
+
+def test_shipped_subtitle_profiles_keep_filelock_aligned_with_product():
+    with zipfile.ZipFile(full_archive()) as product:
+        requirements = product.read('RoutineKeel/product-requirements.txt').decode('utf-8')
+        locked = next(line.split('==', 1)[1].split()[0] for line in requirements.splitlines()
+                      if line.startswith('filelock=='))
+        example, = [name for name in product.namelist() if name.startswith('RoutineKeel/examples/workflows/flow_subtitles-')
+                    and name.endswith('.zip')]
+        exported = product.read(example)
+    with zipfile.ZipFile(io.BytesIO(exported)) as workflow:
+        wheel, = [name for name in workflow.namelist() if name.endswith('.whl')]
+        bundled = workflow.read(wheel)
+    with zipfile.ZipFile(io.BytesIO(bundled)) as package:
+        for profile in ('asr-cpu', 'asr-cuda', 'demucs-cpu'):
+            lock = tomllib.loads(package.read(f'ai_flow01/profiles/{profile}/uv.lock').decode('utf-8'))
+            item, = [row for row in lock['package'] if row['name'] == 'filelock']
+            assert item['version'] == locked, profile
 
 
 @pytest.fixture

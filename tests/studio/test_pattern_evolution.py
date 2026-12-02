@@ -302,6 +302,10 @@ def test_pattern_upgrade_replays_all_dependents_and_preserves_active_workflows(
         },
     )
     assert failed["status"] == "regression_failed"
+    failed_rows = {row["workflow_ref"]: row for row in failed["comparison"]["comparisons"]}
+    assert set(failed_rows) == set(negatives)
+    assert all(row["baseline"]["passed"] for row in failed_rows.values())
+    assert not failed_rows["weekly_b@1.0.0"]["candidate"]["passed"]
     with StudioService.open_workspace(tmp_path) as studio:
         registry = studio.tools.packs
         pending = registry.pattern_status(newref)
@@ -330,6 +334,10 @@ def test_pattern_upgrade_replays_all_dependents_and_preserves_active_workflows(
     )
     assert passed["status"] == "eligible"
     assert len(passed["comparison_hash"]) == 64
+    for row in passed["comparison"]["comparisons"]:
+        prior = failed_rows[row["workflow_ref"]]
+        assert row["baseline_case_hash"] == prior["baseline_case_hash"]
+        assert row["negative_case_hash"] == prior["negative_case_hash"]
     compare = passed["comparison"]["comparisons"][0]
     with pytest.raises(FlowError, match="僅供試做"):
         runtime.install_workflow(

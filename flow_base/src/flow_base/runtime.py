@@ -267,11 +267,21 @@ class Runtime:
             store.reconcile(identity_matches)
             from .storage.delivery import delivery_root, recover_transactions
             with closing(self.connect()) as db:
-                outputs = [row[0] for row in db.execute('SELECT DISTINCT r.output FROM runs r JOIN deliveries d ON d.run_id=r.run_id WHERE r.output IS NOT NULL')]
-            for name in outputs:
+                outputs = {row[0] for row in db.execute(
+                    'SELECT DISTINCT r.output FROM runs r JOIN deliveries d ON d.run_id=r.run_id WHERE r.output IS NOT NULL'
+                )}
+                if db.execute("SELECT 1 FROM sqlite_master WHERE name='handoff_receipts' AND type='table'").fetchone():
+                    outputs.update(row[0] for row in db.execute(
+                        """SELECT json_extract(h.evidence_json,'$.output') FROM handoff_receipts h
+                           WHERE h.issuer='runtime' AND h.stage='delivery.publish' AND h.status='intent'
+                           AND NOT EXISTS (SELECT 1 FROM handoff_receipts done WHERE done.issuer=h.issuer
+                                           AND done.stage=h.stage AND done.operation_key=h.operation_key
+                                           AND done.status IN ('committed','superseded'))"""
+                    ) if row[0])
+            for name in sorted(outputs):
                 try:
                     output = Path(name).resolve()
-                    if not (delivery_root(output) / 'transactions').is_dir():
+                    if not delivery_root(output).is_dir():
                         continue
                     path = self.home / 'locks' / (digest('output:' + str(output)) + '.lock')
                     path.parent.mkdir(parents=True, exist_ok=True)
@@ -296,6 +306,11 @@ class Runtime:
                 if trial_database == trial_root / "share_states" / "state.sqlite3":
                     db.execute("PRAGMA synchronous=NORMAL")
         return db
+
+    def read_state(self, query):
+        from .storage.readonly import read_state
+
+        return read_state(self.home / 'state.sqlite3', query)
 
     def register_flow(self, task_id, version, fingerprint, title, *, preserve_existing=False):
         self.initialize()

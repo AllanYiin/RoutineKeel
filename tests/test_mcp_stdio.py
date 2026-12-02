@@ -5,7 +5,8 @@ import os
 import shutil
 import subprocess
 import sys
-from contextlib import suppress
+import zipfile
+from contextlib import closing, suppress
 from pathlib import Path
 
 import pytest
@@ -17,6 +18,7 @@ from flow_base.core.service import WorkflowService
 from flow_base.core.types import SubmitRequest
 from flow_base.runtime import atomic_json
 from mcp import Client, StdioServerParameters
+from test_readonly_state import file_evidence
 from test_workspace import cli
 
 
@@ -24,6 +26,32 @@ def client_for(root, *, mode='auto'):
     host_env = {name:os.environ[name] for name in ("ROUTINEKEEL_HOST_CATALOG","ROUTINEKEEL_STUDIO_PYTHON") if name in os.environ}
     return Client(StdioServerParameters(command=sys.executable,
         args=['-m', 'flow_base', '--workspace', str(root), 'mcp-stdio'],env=host_env), mode=mode)
+
+
+def test_workflow_preflight_matches_cli_and_keeps_workspace_read_only(tmp_path):
+    from test_blueprint_install import blueprint
+
+    archive = blueprint(tmp_path / 'workflow.zip')
+    with zipfile.ZipFile(archive, 'a') as package:
+        package.writestr('sample/workflow.preflight.json', '{"network":["example.invalid"]}')
+    invalid = tmp_path / 'invalid.zip'
+    invalid.write_bytes(b'incomplete archive fixture')
+    before = file_evidence(tmp_path)
+    local = cli(tmp_path, 'workflow-preflight', '--archive', archive.name)
+    invalid_local = cli(tmp_path, 'workflow-preflight', '--archive', invalid.name, ok=False)
+
+    async def do_check():
+        async with client_for(tmp_path) as client:
+            remote = await call(client, 'workflow_preflight', archive=archive.name)
+            assert remote == local
+            invalid_remote = await call(client, 'workflow_preflight', archive=invalid.name)
+            assert invalid_remote == invalid_local
+            outside = await call(client, 'workflow_preflight', archive=str(tmp_path.parent / archive.name))
+            assert outside['error']['code'] == 'PERMISSION_DENIED'
+
+    asyncio.run(do_check())
+    assert local['result']['requires_confirmation'] is True
+    assert file_evidence(tmp_path) == before
 
 
 def test_stdio_reuses_and_reaps_one_studio_child_per_connection(tmp_path):
@@ -65,6 +93,7 @@ raise SystemExit(main())
                 call(client, "studio_create_project", name="甲", task="第一份報表"),
                 call(client, "studio_create_project", name="乙", task="第二份報表"),
             )
+            assert first['ok'] and second['ok'], (first, second)
             assert first["result"]["project_id"] != second["result"]["project_id"]
             project = first["result"]["project_id"]
             assert (await call(client, "studio_get_project", project_id=project))["ok"]
@@ -194,6 +223,38 @@ async def call(client, tool_name, **arguments):
     return json.loads(response.content[0].text)
 
 
+def test_mcp_doctor_matches_cli_and_does_not_write_to_live_workspace(tmp_path):
+    service = WorkflowService(tmp_path)
+    runtime = service.workspace.runtime
+    runtime.initialize()
+
+    async def observe():
+        async with client_for(tmp_path) as client:
+            return (await call(client, 'doctor'))['result']
+
+    with closing(runtime.connect()) as writer:
+        writer.execute('PRAGMA wal_autocheckpoint=0')
+        writer.execute('CREATE TABLE doctor_probe(value TEXT)')
+        writer.commit()
+        before = file_evidence(tmp_path)
+        mcp = asyncio.run(observe())
+        process = subprocess.run([sys.executable, '-B', '-m', 'flow_base', '--workspace', str(tmp_path),
+                                  'doctor', '--format=json'], check=False, capture_output=True, text=True,
+                                 encoding='utf-8', timeout=30, env={**os.environ, 'PYTHONIOENCODING': 'utf-8'})
+        assert process.returncode == 1 and process.stderr == ''
+        cli_result = json.loads(process.stdout)['result']
+        assert file_evidence(tmp_path) == before
+
+    def remove_times(result):
+        for check in result['checks'] + result['observations']:
+            assert check.pop('observed_at')
+            if 'source' in check:
+                assert check['source'].pop('observed_at')
+        return result
+
+    assert remove_times(mcp) == remove_times(cli_result)
+
+
 def test_product_upgrade_blocks_direct_cli_and_connected_mcp(tmp_path):
     (tmp_path / "workflows").mkdir()
     atomic_json(tmp_path / "routinekeel-product.json", {})
@@ -271,7 +332,8 @@ def test_stdio_negotiation_queue_tool_set_and_path_boundary(workspace):
     async def exercise(mode):
         async with client_for(workspace, mode=mode) as client:
             names = {tool.name for tool in (await client.list_tools()).tools}
-            assert names == {'list_workflows', 'describe_workflow', 'plan_workflow',
+            assert names == {'doctor', 'workflow_timeline', 'workflow_preflight', 'evidence_bundle', 'list_workflows',
+                             'describe_workflow', 'plan_workflow',
                              'submit_workflow', 'get_workflow_status',
                              'get_workflow_result', 'cancel_workflow', 'preview_workflow_update',
                              'update_workflow', 'rollback_workflow_update', 'recover_workflow_update',

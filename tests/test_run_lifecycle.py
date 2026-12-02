@@ -42,7 +42,11 @@ def test_legal_transitions_require_delivery_for_success(tmp_path):
     store = _store(tmp_path)
     run_id = store.create(job_id='job', revision_id='rev', spec_hash='spec')
     assert store.transition(run_id, 'created', 'queued', version=0) == 1
-    store.claim(run_id, token='token', pid=123, started_at=1.0)
+    assert store.claim(run_id, token='token', pid=123, started_at=1.0) == 2
+    assert store.claim(run_id, token='token', pid=123, started_at=1.0) == 2
+    with pytest.raises(FlowError) as claim_conflict:
+        store.claim(run_id, token='token', pid=124, started_at=1.0)
+    assert claim_conflict.value.code == 'IDEMPOTENCY_CONFLICT'
     assert store.transition(run_id, 'preparing', 'running') == 3
     assert store.transition(run_id, 'running', 'publishing') == 4
     with pytest.raises(FlowError) as error:

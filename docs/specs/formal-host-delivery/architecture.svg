@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="445" viewBox="0 0 1080 445" role="img" aria-labelledby="title desc">
+  <title id="title">正式影片交付的系統邊界</title>
+  <desc id="desc">宿主送出使用者事件，底座核對執行前提，配接器執行指定工具，最後由底座根據收據與成片判定正式交付。</desc>
+  <rect width="1080" height="445" rx="16" fill="#f5f8fa"/>
+  <g font-family="Noto Sans TC, Microsoft JhengHei, PingFang TC, sans-serif" fill="#172c40">
+    <text x="38" y="55" font-size="28" font-weight="700">正式影片交付的系統邊界</text>
+    <text x="38" y="91" font-size="17">正式狀態由底座的同一次執行與驗收產生</text>
+    <g stroke="#a9bbcc" fill="#fff">
+      <rect x="38" y="138" width="214" height="102" rx="12"/>
+      <rect x="292" y="138" width="224" height="102" rx="12"/>
+      <rect x="556" y="138" width="224" height="102" rx="12"/>
+      <rect x="820" y="138" width="222" height="102" rx="12"/>
+    </g>
+    <g font-size="20" font-weight="700">
+      <text x="57" y="175">使用者與宿主</text>
+      <text x="310" y="175">底座核對開工</text>
+      <text x="575" y="175">指定工具與合成</text>
+      <text x="839" y="175">底座驗收成片</text>
+    </g>
+    <g font-size="15">
+      <text x="57" y="210">可信事件、原案件</text>
+      <text x="310" y="210">版次、綁定、授權</text>
+      <text x="575" y="210">回執、實際取用的素材</text>
+      <text x="839" y="210">來源相符、逐段審看</text>
+    </g>
+    <g stroke="#36516a" stroke-width="2" fill="none">
+      <path d="M252 189 H286"/>
+      <path d="M516 189 H550"/>
+      <path d="M780 189 H814"/>
+      <path d="M403 240 V310"/>
+      <path d="M868 240 V275 H514 V310"/>
+      <path d="M973 240 V310"/>
+    </g>
+    <g fill="#36516a">
+      <path d="M281 184 L290 189 L281 194 Z M545 184 L554 189 L545 194 Z M809 184 L818 189 L809 194 Z"/>
+      <path d="M398 306 L403 315 L408 306 Z M509 306 L514 315 L519 306 Z M968 306 L973 315 L978 306 Z"/>
+    </g>
+    <g font-size="15">
+      <text x="421" y="269">缺前提</text>
+      <text x="677" y="268">缺證據或品質未過</text>
+      <text x="982" y="273">通過</text>
+    </g>
+    <rect x="292" y="318" width="300" height="81" rx="12" fill="#fff3d5" stroke="#c18a3a"/>
+    <rect x="748" y="318" width="294" height="81" rx="12" fill="#e2f5ec" stroke="#4e987d"/>
+    <text x="311" y="349" font-size="19" font-weight="700">受阻或待驗</text>
+    <text x="311" y="377" font-size="15">保留卡點與進度，正式連結為零</text>
+    <text x="767" y="349" font-size="19" font-weight="700">正式交付</text>
+    <text x="767" y="377" font-size="15">底座提交同次版本，原對話提供下載</text>
+  </g>
+</svg>

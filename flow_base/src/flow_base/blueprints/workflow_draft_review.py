@@ -38,7 +38,8 @@ def confirmed_draft(state, body):
             or body["shown_sections"] != shown_sections):
         raise FlowError("REVISION_CONFLICT", "初稿校閱範圍已更新，請重新展示目前 Mermaid 與校閱章節。")
     user_text = body["user_text"]
-    require(isinstance(user_text, str) and user_text.strip().rstrip("。！.!").strip().casefold() in DRAFT_APPROVALS,
+    approvals = DRAFT_APPROVALS | {f"確認 studio 第 {state['revision']} 版草稿"}
+    require(isinstance(user_text, str) and user_text.strip().rstrip("。！.!").strip().casefold() in approvals,
             "請轉交使用者明確同意本版初稿的回覆，例如「確認流程」。")
     return {**body, "revision": state["revision"], "scope_hash": draft_scope(proposal)}
 

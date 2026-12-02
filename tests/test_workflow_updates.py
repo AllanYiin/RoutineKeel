@@ -91,6 +91,7 @@ def test_preview_update_and_rollback_keep_identity_private_data_and_history(inst
     cache.write_bytes(b'MODEL_CACHE')
     result = service.update_workflow(archive, plan_hash=planned['plan_hash'])
     assert result['status'] == 'updated' and Path(result['backup_path']).is_dir()
+    assert service.update_workflow(archive, plan_hash=planned['plan_hash']) == result
     assert not result['restart_required']
     assert service.workspace.task(task.name).flow_id == flow_id
     assert service.workspace.task(task.name).manifest.version == '1.1.0'
@@ -101,9 +102,18 @@ def test_preview_update_and_rollback_keep_identity_private_data_and_history(inst
     again = service.preview_workflow_update(archive)
     assert again['status'] == 'already_current'
     assert service.update_workflow(archive, plan_hash=again['plan_hash'])['status'] == 'already_current'
-    assert service.rollback_workflow_update(result['update_id'])['status'] == 'rolled_back'
+    rollback = service.rollback_workflow_update(result['update_id'])
+    assert rollback['status'] == 'rolled_back'
+    assert service.rollback_workflow_update(result['update_id']) == rollback
     assert snapshot(task) == before
     assert service.recover_workflow_update()['status'] == 'no_pending_update'
+    assert service.update_workflow(archive, plan_hash=planned['plan_hash']) == result
+    assert snapshot(task) == before
+    reapplied_plan = service.preview_workflow_update(archive)
+    assert reapplied_plan['plan_hash'] != planned['plan_hash']
+    reapplied = service.update_workflow(archive, plan_hash=reapplied_plan['plan_hash'])
+    assert reapplied['update_id'] != result['update_id']
+    assert reapplied['handoff_receipt']['receipt_id'] != result['handoff_receipt']['receipt_id']
 
 
 @pytest.mark.parametrize('kind', ['identity', 'module', 'downgrade', 'same_version', 'private', 'outputs', 'nested', 'base', 'wheel_hash'])
@@ -247,12 +257,22 @@ WorkflowService(root).update_workflow(archive, plan_hash=plan_hash)
     result = subprocess.run([sys.executable, '-c', script, str(service.workspace.root), str(archive),
                              str(task), plan['plan_hash'], crash_at], env=env, capture_output=True, timeout=20, check=False)
     assert result.returncode == 77, result.stderr
+    archived_bytes = archive.read_bytes()
     archive.unlink()
     with pytest.raises(FlowError) as blocked:
         service.run_workflow_sync(StartRequest(task='updatable', source='input'))
     assert blocked.value.code == 'WORKFLOW_UPDATE_PENDING'
-    assert service.recover_workflow_update()['status'] == 'rolled_back'
-    assert snapshot(task) == before
+    recovered = service.recover_workflow_update()
+    if crash_at == 'receipt':
+        assert recovered['status'] == 'updated'
+        assert json.loads((task / 'flow.json').read_text())['version'] == plan['to_version']
+        archive.write_bytes(archived_bytes)
+        assert service.update_workflow(archive, plan_hash=plan['plan_hash']) == recovered
+    else:
+        assert recovered['status'] == 'rolled_back'
+        assert snapshot(task) == before
+        archive.write_bytes(archived_bytes)
+        assert service.update_workflow(archive, plan_hash=plan['plan_hash'])['update_id'] == recovered['update_id']
 
 
 def test_rollback_protects_later_changes_and_corrupt_backup(installed):

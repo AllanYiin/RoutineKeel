@@ -31,21 +31,29 @@ def staging_path(output, run_id):
     return target
 
 
-def prepare_staging(output, run_id):
+def prepare_staging(output, run_id, *, store=None):
     """Clone the old result so Adapter checks still see human edits, without modifying it."""
     output = Path(output).absolute()
     validate_tree(output)
     target = staging_path(output, run_id)
     if target.exists():
         raise FlowError('DELIVERY_STAGE_EXISTS', '此 Run 的 staging 已存在', run_id=run_id)
+    if output.exists() and not output.is_dir():
+        raise FlowError('OUTPUT_EXISTS', '正式輸出位置不是資料夾')
+    intent = None
+    if store is not None:
+        pointer = delivery_root(output) / 'current.json'
+        evidence = {'run_id': run_id, 'output': str(output), 'stage_path': str(target),
+                    'previous_pointer_sha256': sha256(pointer) if pointer.is_file() else None}
+        intent = store.receipt_delivery_staging(run_id, evidence)
     target.parent.mkdir(parents=True, exist_ok=True)
     if output.exists():
-        if not output.is_dir():
-            raise FlowError('OUTPUT_EXISTS', '正式輸出位置不是資料夾')
         shutil.copytree(output, target, symlinks=False)
     else:
         target.mkdir()
     validate_tree(target)
+    if intent:
+        store.receipt_delivery_staging(run_id, evidence, intent_id=intent)
     return target
 
 
@@ -65,7 +73,7 @@ def _child(root, relative):
     return target
 
 
-def write_version_manifest(stage, run_id):
+def _version_manifest(stage, run_id):
     stage = Path(stage)
     validate_tree(stage)
     report = stage / 'report.json'
@@ -82,8 +90,12 @@ def write_version_manifest(stage, run_id):
         rows.append({'path': name, 'size_bytes': path.stat().st_size, 'sha256': sha256(path)})
     if not any(row['path'] == 'report.json' for row in rows):
         raise FlowError('DELIVERY_INVALID', 'staging 缺少 report.json')
-    manifest = {'schema_version': 1, 'run_id': run_id, 'files': rows}
-    atomic_json(stage / VERSION_MANIFEST, manifest)
+    return {'schema_version': 1, 'run_id': run_id, 'files': rows}
+
+
+def write_version_manifest(stage, run_id):
+    stage = Path(stage)
+    atomic_json(stage / VERSION_MANIFEST, _version_manifest(stage, run_id))
     return stage / VERSION_MANIFEST
 
 
@@ -203,10 +215,8 @@ def recover_transactions(output, store):
     output = Path(output).absolute()
     root = delivery_root(output)
     transactions = root / 'transactions'
-    if not transactions.is_dir():
-        return []
     recovered = []
-    for transaction in sorted(transactions.iterdir()):
+    for transaction in sorted(transactions.iterdir()) if transactions.is_dir() else ():
         if not transaction.is_dir() or transaction.is_symlink():
             continue
         marker_path = transaction / 'transaction.json'
@@ -217,9 +227,9 @@ def recover_transactions(output, store):
         run = store.get(marker['run_id'])
         if run and run['execution_status'] in ACTIVE:
             continue
-        with store.runtime.connect() as db:
+        with closing(store.runtime.connect()) as db:
             row = db.execute('SELECT status FROM deliveries WHERE delivery_id=?', (marker['delivery_id'],)).fetchone()
-        if row and row['status'] == 'published':
+        if row and row['status'] in {'published', 'superseded'}:
             _safe_remove_generated(transaction, root)
             continue
         _rollback_mirror(output, transaction, marker)
@@ -227,7 +237,7 @@ def recover_transactions(output, store):
             store.abort_delivery(marker['delivery_id'])
         _safe_remove_generated(transaction, root)
         recovered.append(marker['run_id'])
-    return recovered
+    return recovered + store.recover_delivery_intents(output)
 
 
 def promote_staging(output, stage, run_id, store, *, checkpoint=None):
@@ -239,17 +249,32 @@ def promote_staging(output, stage, run_id, store, *, checkpoint=None):
         raise FlowError('DELIVERY_PATH', 'staging 路徑與本次 Run 不符')
     if checkpoint is None:
         checkpoint = lambda name: None
-    write_version_manifest(stage, run_id)
-    if not verify_version(stage):
-        raise FlowError('DELIVERY_INVALID', 'staging 產物未通過完整性檢查')
-    checkpoint('staging_verified')
     versions = root / 'versions'
-    versions.mkdir(parents=True, exist_ok=True)
     version = versions / run_id
+    pointer = root / 'current.json'
+    transaction = root / 'transactions' / run_id
+    reject_links(version)
+    committed = store.delivery_receipt(run_id, 'committed')
+    if committed is not None:
+        _check_versioned_promotion(output, version, stage, run_id, committed)
+        return {'delivery_id': committed['delivery_id'], 'version': str(version), 'pointer': str(pointer)}
     if version.exists():
-        raise FlowError('DELIVERY_VERSION_EXISTS', '本次 Run 的版本目錄已存在')
-    os.replace(stage, version)
-    checkpoint('version_renamed')
+        intent = store.delivery_receipt(run_id, 'intent')
+        if intent is None:
+            raise FlowError('DELIVERY_VERSION_EXISTS', '本次 Run 的版本目錄已存在')
+        if transaction.exists() or store.delivery_receipt(run_id, 'superseded') is not None:
+            raise FlowError('DELIVERY_RECOVERY_REQUIRED', '請先依原 Run 查核交付復原狀態', run_id=run_id)
+        _check_versioned_promotion(output, version, stage, run_id, intent)
+    else:
+        manifest = write_version_manifest(stage, run_id)
+        if not verify_version(stage):
+            raise FlowError('DELIVERY_INVALID', 'staging 產物未通過完整性檢查')
+        checkpoint('staging_verified')
+        store.begin_delivery(run_id, output, sha256(manifest))
+        checkpoint('promotion_intent')
+        versions.mkdir(parents=True, exist_ok=True)
+        os.replace(stage, version)
+        checkpoint('version_renamed')
     if not verify_version(version):
         raise FlowError('DELIVERY_INVALID', '版本化後產物不完整')
     delivery_id = store.stage_delivery(run_id, version / VERSION_MANIFEST)
@@ -257,7 +282,6 @@ def promote_staging(output, stage, run_id, store, *, checkpoint=None):
     existing_transaction = False
     try:
         checkpoint('db_staged')
-        pointer = root / 'current.json'
         previous_pointer = read_json(pointer) if pointer.is_file() else None
         legacy_snapshot = None
         if previous_pointer is None:
@@ -265,7 +289,6 @@ def promote_staging(output, stage, run_id, store, *, checkpoint=None):
             if legacy_snapshot:
                 store.relocate_published_manifests(store.get(run_id)['job_id'], output, legacy_snapshot)
         checkpoint('previous_version_saved')
-        transaction = root / 'transactions' / run_id
         if transaction.exists():
             existing_transaction = True
             raise FlowError('DELIVERY_TRANSACTION_EXISTS', '此 Run 的交付交易已存在')
@@ -321,6 +344,10 @@ def promote_staging(output, stage, run_id, store, *, checkpoint=None):
         else:
             store.publish_delivery(delivery_id, complete_run=True, result_status=report_status)
     except BaseException as original:
+        with SecondaryOperation('check durable delivery receipt', catch=BaseException) as receipt_read:
+            committed = store.delivery_receipt(run_id, 'committed')
+        if receipt_read.error is not None or committed is not None:
+            raise
         restored = False
         with SecondaryOperation('_rollback_mirror', catch=BaseException) as rollback_mirror_outcome:
             _rollback_mirror(output, transaction, marker)
@@ -339,9 +366,19 @@ def promote_staging(output, stage, run_id, store, *, checkpoint=None):
             except OSError:
                 pass
         raise
+    checkpoint('after_db_publish')
     with SecondaryOperation('_safe_remove_generated', catch=BaseException):
         _safe_remove_generated(transaction, root)
     return {'delivery_id': delivery_id, 'version': str(version), 'pointer': str(pointer)}
+
+
+def _check_versioned_promotion(output, version, stage, run_id, receipt):
+    manifest_path = version / VERSION_MANIFEST
+    if (receipt['output'] != str(output.resolve()) or not verify_version(version)
+            or sha256(manifest_path) != receipt['manifest_sha256']):
+        raise FlowError('DELIVERY_RECOVERY_REQUIRED', '交付版本與原收據無法對帳', run_id=run_id)
+    if stage.exists() and _version_manifest(stage, run_id) != read_json(manifest_path):
+        raise FlowError('DELIVERY_CONFLICT', '同一 Run 的 staging manifest 已變更', run_id=run_id)
 
 
 def delivery_gc_preview(runtime, output):

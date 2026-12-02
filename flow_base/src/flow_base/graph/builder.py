@@ -8,6 +8,11 @@ from routinekeel_contracts.skill_files import SKILL_BUNDLE
 from ..blueprints.source import require
 from ..runtime import FlowError, digest
 from .capabilities import resolve_graph
+from .production_provenance import (
+    production_binding_gaps,
+    require_production_binding,
+    requires_design_review,
+)
 from .runtime_environment import binding_environment, runtime_mismatch
 
 
@@ -35,6 +40,10 @@ def preflight_graph(graph, workspace, *, offline=False, planning_search=None):
                              require_model_measurement=True)
     cases = graph["quality_contract"].get("golden_cases")
     build_gaps = trial_case_gaps(cases, graph["outputs"])
+    if requires_design_review(graph):
+        build_gaps.append({"code": "PRODUCTION_DESIGN_REVIEW_REQUIRED",
+                           "reason": "正式製作的來源與成片審查條件須隨本版工作流重新確認。"})
+    build_gaps.extend(production_binding_gaps(graph, resolved["bindings"]))
     admission_failed = False
     try:
         verify_pattern_admission(graph, workspace)
@@ -63,6 +72,8 @@ def preflight_graph(graph, workspace, *, offline=False, planning_search=None):
 def build_graph(source, requested, cases, workspace, *, attachments=None, coverage=None, offline=False,
                 deferred_acceptance=None):
     graph = source["graph"]
+    if requires_design_review(graph):
+        raise FlowError("PRODUCTION_DESIGN_REVIEW_REQUIRED", "正式製作的來源與成片審查條件尚未由本版設計核准。")
     environment = binding_environment(workspace)
     if environment["status"] == "mismatch":
         gap = runtime_mismatch(environment)
@@ -125,6 +136,8 @@ def build_graph(source, requested, cases, workspace, *, attachments=None, covera
 
 
 def compile_plan_tree(graph, source_hash, workspace, resolved, *, documents=None):
+    bindings = resolved["bindings"]
+    require_production_binding(graph, bindings)
     if any(
         n["kind"] not in {"task", "human_review", "switch", "join", "foreach", "repeat_until"}
         or (
@@ -135,7 +148,6 @@ def compile_plan_tree(graph, source_hash, workspace, resolved, *, documents=None
         for n in graph["nodes"]
     ):
         raise FlowError("GRAPH_UNSUPPORTED", "此執行版本尚不支援所選控制節點或工具。")
-    bindings = resolved["bindings"]
     dependencies = {}
     _, order = validate_blueprint(graph, dependencies=dependencies)
     plan = {

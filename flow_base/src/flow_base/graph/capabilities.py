@@ -25,26 +25,31 @@ def unavailable(message, **details):
     raise FlowError("CAPABILITY_UNAVAILABLE", message, **details)
 
 
-def _host_path(workspace, configured):
+def _host_path(workspace, configured, *, local_files_only=False):
     if not configured:
         return None
     path = Path(configured)
+    if local_files_only and path.is_absolute():
+        from ..workflow_sources import checked_package_path
+
+        path = checked_package_path(path)
     if not path.is_absolute() or path.resolve().is_relative_to(Path(workspace).resolve()):
         unavailable("宿主能力目錄須來自資料工作區外的宿主設定。")
     return path
 
 
-def host_inventory_path(workspace):
+def host_inventory_path(workspace, *, local_files_only=False):
     # Only launcher configuration may name host-owned paths.
-    path = _host_path(workspace, os.environ.get("ROUTINEKEEL_HOST_CATALOG"))
+    path = _host_path(workspace, os.environ.get("ROUTINEKEEL_HOST_CATALOG"), local_files_only=local_files_only)
     if path is not None:
         return path
-    source = _host_path(workspace, os.environ.get("ROUTINEKEEL_HOST_SOURCES"))
-    return _host_path(workspace, source.with_name(source.name + ".catalog.json")) if source else None
+    source = _host_path(workspace, os.environ.get("ROUTINEKEEL_HOST_SOURCES"), local_files_only=local_files_only)
+    return (_host_path(workspace, source.with_name(source.name + ".catalog.json"), local_files_only=local_files_only)
+            if source else None)
 
 
-def read_host_inventory(workspace, *, refresh=True):
-    path = host_inventory_path(workspace)
+def read_host_inventory(workspace, *, refresh=True, local_files_only=False):
+    path = host_inventory_path(workspace, local_files_only=local_files_only)
     if path is None:
         return None
     try:
@@ -60,7 +65,11 @@ def read_host_inventory(workspace, *, refresh=True):
                 return None
             if path.stat().st_size > 2 * 1024**2:
                 unavailable("宿主能力目錄超過大小限制。")
-            data = json.loads(path.read_bytes())
+            with path.open('rb') as stream:
+                raw = stream.read(2 * 1024**2 + 1)
+            if len(raw) > 2 * 1024**2:
+                unavailable("宿主能力目錄超過大小限制。")
+            data = json.loads(raw)
         if data["version"] != 1 or not isinstance(data["tools"], dict):
             unavailable("宿主能力目錄格式無效。")
         expires = datetime.fromisoformat(data["expires_at"])

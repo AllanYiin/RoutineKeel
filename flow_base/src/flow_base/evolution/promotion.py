@@ -23,6 +23,10 @@ def activate(service, folder, state, params):
     task = service.workspace.task(state["workflow_id"], read_only=True)
     if state.get("efficiency_repair") and task.manifest.sha256 == state["base_wheel_hash"]:
         check_efficiency_comparison(service.workspace, state)
+    if state["comparison"].get("case_set") and task.manifest.sha256 == state["base_wheel_hash"]:
+        from .versioned_comparison import verify_acceptance
+
+        verify_acceptance(service, state)
     if state["phase"] != "activating":
         require(task.manifest.sha256 == state["base_wheel_hash"], "正式版本已變更")
         state = append(folder, {**state, "user_decision": params["user_text"]}, "activating")
@@ -117,6 +121,11 @@ def check_promotion(workspace, plan, files):
                 "工作流定稿確認與待採用的候選不符。")
     if state.get("efficiency_repair"):
         check_efficiency_comparison(workspace, state)
+    if report.get("case_set"):
+        from ..core.service import WorkflowService
+        from .versioned_comparison import verify_acceptance
+
+        verify_acceptance(WorkflowService(workspace), state)
     with closing(workspace.runtime.connect()) as db:
         for evidence in state["evidence"]:
             row = db.execute(

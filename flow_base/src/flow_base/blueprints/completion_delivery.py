@@ -253,10 +253,16 @@ def _deliver(service, store, state, candidate):
 
 def _install(service, store, state, candidate):
     try:
+        origin = state.get("origin") or {}
+        parent = state.get("installation_approval_receipt_id") or origin.get("finalization_receipt_id")
+        parents = [identifier for identifier in (parent, state.get("build_receipt_id")) if identifier]
+        approval = ({"work_id": origin.get("workflow_design_id") or state["work_id"], "receipt_ids": parents}
+                    if parents else None)
         result = service.install_workflow(
             draft_id=state["draft_id"],
             build_id=candidate["build_id"],
             install_hash=candidate["install_hash"],
+            _approval=approval,
         )
         if result["status"] == "update_required":
             from .completion_update import update_details
@@ -312,7 +318,9 @@ def install_workflow_design(service, store, design):
             state["status"] == "needs_input" and state.get("trial", {}).get("phase") == "install"
         ):
             raise FlowError("REVISION_CONFLICT", "目前的候選無法接續安裝。")
+        approval_receipt = design.get("approval_receipts", {}).get("installation_approval")
         state = _record(store, state, intent="install", status="installing", gaps=[],
+                        **({"installation_approval_receipt_id": approval_receipt} if approval_receipt else {}),
                         trial={**state["trial"], "outcome": "verified"},
                         installation={"status": "installing", "build_id": candidate["build_id"]})
         _install(service, store, state, candidate)

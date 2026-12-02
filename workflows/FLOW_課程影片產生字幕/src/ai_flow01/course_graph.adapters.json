@@ -4,7 +4,7 @@
     "version": "0.5.2",
     "capability": "course.speech.transcribe",
     "capability_version": "1.0.0",
-    "provider_version": "0.5.2",
+    "provider_version": "0.5.3",
     "model_version": "edaa852ec7e145841d8ffdb056a99866b5f0a478",
     "locus": "local_runtime",
     "tool": "course.local.transcribe_faster_whisper",

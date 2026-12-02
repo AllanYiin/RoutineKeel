@@ -1,8 +1,14 @@
 """First install and host continuation using the public Service and real wheel loader."""
 
 import json
+import os
+import platform
+import socket
+import subprocess
 import sys
 import zipfile
+from datetime import UTC, datetime, timedelta
+from importlib.metadata import version as installed_version
 from pathlib import Path
 
 import pytest
@@ -63,6 +69,130 @@ def write_source(path, manifest, definition):
         for name, data in docs.items():
             z.writestr("sample/" + name, json.dumps(data))
     return path
+
+
+def test_preflight_reports_local_observations_without_external_actions(tmp_path, monkeypatch):
+    archive = blueprint(tmp_path / "example.zip")
+    metadata = {
+        "os": [platform.system()], "architecture": [platform.machine()],
+        "python": {"minimum": "3.99", "below": "4.0"},
+        "tools": [{"distribution": "routinekeel-contracts", "version": installed_version("routinekeel-contracts")},
+                  {"distribution": "absent-routinekeel-tool"}],
+        "models": [{"name": "local-model", "file": "example-model"}, {"name": "remote-model"}],
+        "network": ["example.invalid"],
+        "paths": [{"access": "read", "path": "../private"}, {"access": "write", "path": "output"}],
+        "credentials": ["PREFLIGHT_PRESENT", "PREFLIGHT_MISSING"],
+    }
+    with zipfile.ZipFile(archive, "a") as package:
+        package.writestr("sample/workflow.preflight.json", json.dumps(metadata))
+    (tmp_path / "example-model").write_bytes(b"local artifact fixture")
+    monkeypatch.setenv("PREFLIGHT_PRESENT", "not-for-output")
+    monkeypatch.delenv("PREFLIGHT_MISSING", raising=False)
+    lookup = type(os.environ).__getitem__
+
+    def prevent_secret_read(env, name):
+        assert name not in {"PREFLIGHT_PRESENT", "PREFLIGHT_MISSING"}
+        return lookup(env, name)
+
+    def forbid(*_args, **_kwargs):
+        pytest.fail("Preflight attempted a network connection or execution")
+
+    before = {p.relative_to(tmp_path): p.read_bytes() for p in tmp_path.iterdir()}
+    with monkeypatch.context() as guard:
+        guard.setattr(type(os.environ), "__getitem__", prevent_secret_read)
+        guard.setattr(socket.socket, "connect", forbid)
+        guard.setattr(socket, "getaddrinfo", forbid)
+        guard.setattr(subprocess, "Popen", forbid)
+        guard.setattr(zipfile.ZipFile, "extract", forbid)
+        report = WorkflowService(tmp_path).workflow_preflight(archive.name)
+    assert {p.relative_to(tmp_path): p.read_bytes() for p in tmp_path.iterdir()} == before
+    assert report["status"] == "blocked" and report["requires_confirmation"]
+    checks = report["checks"]
+    assert checks["os"][0]["status"] == checks["architecture"][0]["status"] == "supported"
+    assert checks["python"][0]["code"] == "PYTHON_UNAVAILABLE"
+    assert [item["code"] for item in checks["tools"]] == ["MATCH", "TOOL_UNAVAILABLE"]
+    assert [item["code"] for item in checks["models"]] == ["FILE_PRESENT", "MODEL_NOT_LOCALLY_OBSERVABLE"]
+    assert [item["code"] for item in checks["paths"]] == ["PATH_OUTSIDE_SCOPE", "CONFIRM_PERMISSION"]
+    assert checks["network"][0]["requires_confirmation"]
+    assert [item["present"] for item in checks["credentials"]] == [True, False]
+    assert all(value not in json.dumps(report) for value in ("not-for-output", "../private", str(tmp_path)))
+
+
+def test_preflight_rechecks_legacy_packages_and_environment_before_import(tmp_path, monkeypatch):
+    service = WorkflowService(tmp_path)
+    archive = blueprint(tmp_path / "old.zip")
+    legacy = service.workflow_preflight(archive.name)
+    assert legacy["status"] == "unknown"
+    assert legacy["checks"]["tools"][0]["code"] == "NOT_DECLARED"
+    assert not service.workspace.runtime.home.exists()
+    blueprint(archive, version="2.0.0")
+    with pytest.raises(FlowError) as rejected:
+        service.install_workflow(archive=archive.name, preflight_sha256=legacy["preflight_sha256"])
+    assert rejected.value.code == "PREFLIGHT_STALE"
+    with zipfile.ZipFile(archive, "a") as package:
+        package.writestr("sample/workflow.preflight.json", '{"credentials":["PREFLIGHT_NEEDED"]}')
+    monkeypatch.setenv("PREFLIGHT_NEEDED", "fixture")
+    observed = service.workflow_preflight(archive.name)
+    monkeypatch.delenv("PREFLIGHT_NEEDED")
+    with pytest.raises(FlowError) as rejected:
+        service.install_workflow(archive=archive.name, preflight_sha256=observed["preflight_sha256"])
+    assert rejected.value.code == "PREFLIGHT_STALE"
+    assert not service.workspace.runtime.home.exists()
+    monkeypatch.setenv("PREFLIGHT_NEEDED", "other-fixture-value")
+    resumed = service.install_workflow(archive=archive.name, preflight_sha256=observed["preflight_sha256"])
+    assert resumed["status"] == "draft" and resumed["version"] == "2.0.0"
+
+
+def test_preflight_supports_complete_static_declaration_and_rejects_expired_receipt(tmp_path, monkeypatch):
+    from flow_base.core import package_preflight
+
+    archive = blueprint(tmp_path / "complete.zip")
+    with zipfile.ZipFile(archive, "a") as package:
+        package.writestr("sample/workflow.preflight.json", json.dumps({
+            "os": [platform.system()], "architecture": [platform.machine()],
+            "python": {"minimum": "3.11", "below": "3.14"}, "tools": [], "models": [],
+            "credentials": [], "network": [], "paths": [],
+        }))
+    monkeypatch.setattr(package_preflight, "time", lambda: 1)
+    service = WorkflowService(tmp_path)
+    initial = service.workflow_preflight(archive.name)
+    assert initial["status"] == "supported" and initial["requires_confirmation"] is False
+    monkeypatch.setattr(package_preflight, "time", lambda: initial["expires_at_epoch_seconds"])
+    with pytest.raises(FlowError) as stale:
+        service.install_workflow(archive=archive.name, preflight_sha256=initial["preflight_sha256"])
+    assert stale.value.code == "PREFLIGHT_STALE"
+    assert not service.workspace.runtime.home.exists()
+
+
+def test_preflight_reads_cached_host_grants_without_refreshing(tmp_path, monkeypatch):
+    from flow_base.adapters import host_inventory
+
+    workspace = tmp_path / "work"
+    workspace.mkdir()
+    archive = blueprint(workspace / "host.zip")
+    with zipfile.ZipFile(archive, "a") as package:
+        package.writestr("sample/workflow.preflight.json", json.dumps({
+            "tools": [{"host_tool": "catalog-tool", "version": "1"}, {"host_tool": "other-tool"}],
+            "models": [{"name": "catalog-model"}],
+        }))
+    catalog = tmp_path / "catalog.json"
+    catalog.write_text(json.dumps({
+        "version": 1, "expires_at": (datetime.now(UTC) + timedelta(minutes=5)).isoformat(),
+        "tools": {"catalog-tool": {"available": True, "version": "1", "receipt_id": "fixture",
+                                   "model_profile": {"model": "catalog-model", "digest": "fixture-model-digest"}}},
+    }), encoding="utf-8")
+    monkeypatch.delenv("ROUTINEKEEL_HOST_CATALOG")
+    monkeypatch.setenv("ROUTINEKEEL_HOST_SOURCES", str(tmp_path / "source"))
+    catalog.rename(tmp_path / "source.catalog.json")
+
+    def forbid(*_args, **_kwargs):
+        pytest.fail("Preflight must only read the existing host catalog")
+
+    monkeypatch.setattr(host_inventory, "refresh_configured_inventory", forbid)
+    checks = WorkflowService(workspace).workflow_preflight(archive.name)["checks"]
+    assert [row["code"] for row in checks["tools"]] == ["HOST_TOOL_OBSERVED", "HOST_TOOL_NOT_OBSERVED"]
+    assert checks["models"][0]["code"] == "HOST_MODEL_OBSERVED"
+    assert list(workspace.iterdir()) == [archive]
 
 
 def resolution():

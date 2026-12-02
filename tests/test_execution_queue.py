@@ -1,14 +1,20 @@
 """Durable execution ID precedes Run ID and survives independent worker restart."""
+import json
+import os
 import subprocess
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
+from queue import Empty, Queue
+from threading import Barrier, Thread
 
 import pytest
-from flow_base.core.queue import QueueStore
+from flow_base.core.queue import QueueStore, queue_claim_receipt
 from flow_base.core.service import WorkflowService
 from flow_base.core.types import StartRequest, SubmitRequest
 from flow_base.execution.queue_worker import run_queue_worker
-from flow_base.runtime import FlowError
+from flow_base.runtime import FlowError, Runtime
 
 
 def test_submit_idempotency_then_independent_worker_completes(workspace):
@@ -20,7 +26,9 @@ def test_submit_idempotency_then_independent_worker_completes(workspace):
     submitted = service.submit_workflow(request)
     assert submitted.status == 'queued' and submitted.execution_id.startswith('execution_')
     assert submitted.run_id is None
-    assert service.submit_workflow(request).execution_id == submitted.execution_id
+    replay = service.submit_workflow(request)
+    assert replay.execution_id == submitted.execution_id
+    assert replay.receipt_id == submitted.receipt_id and replay.receipt_id.startswith('receipt_')
     assert service.get_workflow_status(submitted.execution_id)['status'] == 'queued'
     with pytest.raises(FlowError) as mismatch:
         service.submit_workflow(SubmitRequest(task='ai_flow02', source=source,
@@ -38,6 +46,172 @@ def test_submit_idempotency_then_independent_worker_completes(workspace):
     assert evidence['execution_id'] == submitted.execution_id and evidence['queue_wait_ms'] >= 0
     assert evidence['idempotent_run_link'] and evidence['queue_status'] == evidence['run_status'] == 'succeeded'
     assert evidence['recovery_events'] == [] and 'worker_token' not in evidence
+
+
+def terminate_at_queue_boundary(tmp_path, home, operation, boundary, inputs):
+    script = """
+import json
+import os
+import sys
+import time
+from pathlib import Path
+from flow_base.core import queue
+from flow_base.runtime import Runtime
+
+home, operation, boundary, body = sys.argv[1:]
+def pause(evidence):
+    print(json.dumps({'pid': os.getpid(), **evidence}), flush=True)
+    time.sleep(30)
+
+append = queue.append_receipt
+def before_return(db, **receipt):
+    receipt_id = append(db, **receipt)
+    if boundary == 'before_commit' and receipt['status'] == 'committed':
+        pause({**receipt['evidence'], 'receipt_id': receipt_id})
+    return receipt_id
+
+queue.append_receipt = before_return
+store = queue.QueueStore(Runtime(Path(home)))
+inputs = json.loads(body)
+if operation == 'submit':
+    row = store.submit(**inputs)
+    pause({'execution_id': row['execution_id'], 'receipt_id': row['receipt_id']})
+else:
+    receipt_id = store.mark_running(**inputs)
+    pause({'execution_id': inputs['execution_id'], 'run_id': inputs['run_id'], 'receipt_id': receipt_id})
+"""
+    # The Windows virtualenv redirector can start another process. Use the
+    # interpreter itself so the PID we terminate is the SQLite writer.
+    command = [sys._base_executable, '-B', '-c', script, str(home), operation, boundary, json.dumps(inputs)]
+    environment = {**os.environ, 'PYTHONPATH': os.pathsep.join(filter(None, sys.path))}
+    process = subprocess.Popen(command, env=environment, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    evidence = Queue(maxsize=1)
+    reader = Thread(target=lambda: evidence.put(process.stdout.readline()), daemon=True)
+    reader.start()
+    try:
+        try:
+            line = evidence.get(timeout=25)
+        except Empty:
+            pytest.fail('Submission process did not reach the durable boundary')
+        if not line:
+            pytest.fail(process.communicate(timeout=5)[1])
+        first = json.loads(line)
+        assert first['pid'] == process.pid and process.poll() is None
+    finally:
+        if process.poll() is None:
+            process.kill()
+        reader.join(timeout=5)
+        process.communicate(timeout=5)
+    assert process.returncode != 0
+    (tmp_path / 'boundary.json').write_text(json.dumps(first, indent=2) + '\n', encoding='utf-8')
+    return first, process.returncode
+
+
+@pytest.mark.parametrize('boundary', ['before_commit', 'after_commit'])
+def test_submission_receipts_survive_process_death_without_duplicate_enqueue(tmp_path, boundary):
+    home = tmp_path / 'state'
+    inputs = {'workflow_id': 'fixture', 'flow_id': 'flow_fixture', 'source': 'source', 'output': 'output',
+              'overrides': {}, 'offline': True, 'spec_hash': 'fixture_hash', 'idempotency_key': 'same_request'}
+    first, returncode = terminate_at_queue_boundary(tmp_path, home, 'submit', boundary, inputs)
+
+    runtime = Runtime(home)
+    with closing(runtime.connect()) as db:
+        assert db.execute('SELECT count(*) FROM execution_queue').fetchone()[0] == int(boundary == 'after_commit')
+        assert db.execute('SELECT count(*) FROM handoff_receipts').fetchone()[0] == (2 if boundary == 'after_commit' else 0)
+
+    replayed = QueueStore(runtime).submit(**inputs)
+    repeated = QueueStore(Runtime(home)).submit(**inputs)
+    assert replayed['execution_id'] == repeated['execution_id']
+    assert replayed['receipt_id'] == repeated['receipt_id']
+    if boundary == 'after_commit':
+        assert repeated['execution_id'] == first['execution_id'] and repeated['receipt_id'] == first['receipt_id']
+    with pytest.raises(FlowError) as changed:
+        QueueStore(runtime).submit(**{**inputs, 'flow_id': 'different_formal_flow'})
+    assert changed.value.code == 'IDEMPOTENCY_CONFLICT'
+    with closing(runtime.connect()) as db:
+        assert db.execute('SELECT count(*) FROM execution_queue').fetchone()[0] == 1
+        rows = {row['status']: row for row in db.execute('SELECT * FROM handoff_receipts')}
+        assert set(rows) == {'intent', 'committed'}
+        assert rows['intent']['input_sha256'] == rows['committed']['input_sha256']
+        assert json.loads(rows['committed']['parent_receipt_ids_json']) == [rows['intent']['receipt_id']]
+        assert json.loads(rows['committed']['evidence_json'])['execution_id'] == repeated['execution_id']
+    (tmp_path / 'replay.json').write_text(json.dumps({
+        'boundary': boundary, 'first': first, 'returncode': returncode,
+        'first_replay': {key: replayed[key] for key in ('execution_id', 'receipt_id')},
+        'second_replay': {key: repeated[key] for key in ('execution_id', 'receipt_id')},
+        'enqueue_count': 1, 'committed_receipts': 1, 'conflict_code': changed.value.code,
+    }, indent=2) + '\n', encoding='utf-8')
+
+
+@pytest.mark.parametrize('boundary', ['before_commit', 'after_commit'])
+def test_run_link_receipt_survives_process_death_with_original_run(tmp_path, boundary):
+    home = tmp_path / 'state'
+    runtime = Runtime(home)
+    flow_id = runtime.register_flow('fixture', '1.0.0', 'fixture', 'Fixture')
+    store = QueueStore(runtime)
+    submitted = store.submit(workflow_id='fixture', flow_id=flow_id, source='source', output=tmp_path / 'out',
+                             overrides={}, offline=True, spec_hash='fixture_hash', idempotency_key='original')
+    execution_id = submitted['execution_id']
+    assert store.claim(execution_id, 'worker')
+    run_id = runtime.start_run(flow_id, 'source', tmp_path / 'out', idempotency_key='execution:' + execution_id)
+    inputs = {'execution_id': execution_id, 'token': 'worker', 'run_id': run_id}
+    first, returncode = terminate_at_queue_boundary(tmp_path, home, 'run_link', boundary, inputs)
+    assert first['run_id'] == run_id
+
+    recovered = QueueStore(Runtime(home))
+    assert recovered.get(execution_id)['run_id'] == (run_id if boundary == 'after_commit' else None)
+    receipt_id = recovered.mark_running(**inputs)
+    assert QueueStore(Runtime(home)).mark_running(**inputs) == receipt_id
+    if boundary == 'after_commit':
+        assert receipt_id == first['receipt_id']
+    with closing(Runtime(home).connect()) as db:
+        assert db.execute('SELECT count(*) FROM runs').fetchone()[0] == 1
+        rows = {row['status']: row for row in db.execute("SELECT * FROM handoff_receipts WHERE stage='queue.run_link'")}
+        assert set(rows) == {'intent', 'committed'} and rows['committed']['receipt_id'] == receipt_id
+        reserve = db.execute("SELECT receipt_id FROM handoff_receipts WHERE stage='run.reserve' AND status='committed'").fetchone()
+        claim = queue_claim_receipt(db, execution_id, 'worker')
+        assert json.loads(rows['intent']['parent_receipt_ids_json']) == [reserve['receipt_id'], claim['receipt_id']]
+    (tmp_path / 'replay.json').write_text(json.dumps({
+        'boundary': boundary, 'first': first, 'returncode': returncode, 'execution_id': execution_id,
+        'run_id': run_id, 'receipt_id': receipt_id, 'run_count': 1, 'committed_receipts': 1,
+    }, indent=2) + '\n', encoding='utf-8')
+
+
+def test_two_clients_share_one_committed_submission_receipt(tmp_path):
+    home = tmp_path / 'state'
+    Runtime(home).initialize()
+    barrier = Barrier(2, timeout=10)
+
+    def submit():
+        client = QueueStore(Runtime(home))
+        barrier.wait()
+        return client.submit(workflow_id='fixture', flow_id='flow_fixture', source='source', output='output',
+                             overrides={}, offline=True, spec_hash='fixture_hash', idempotency_key='shared_request')
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        requests = [pool.submit(submit) for _ in range(2)]
+        first, second = (request.result(timeout=15) for request in requests)
+    assert first['execution_id'] == second['execution_id']
+    assert first['receipt_id'] == second['receipt_id']
+    with closing(Runtime(home).connect()) as db:
+        assert db.execute('SELECT count(*) FROM execution_queue').fetchone()[0] == 1
+        assert db.execute("SELECT count(*) FROM handoff_receipts WHERE status='committed'").fetchone()[0] == 1
+
+
+def test_worker_claim_replay_and_requeue_keep_distinct_receipts(tmp_path):
+    runtime = Runtime(tmp_path / 'state')
+    store = QueueStore(runtime)
+    execution_id = store.submit(workflow_id='fixture', flow_id='flow_fixture', source='source', output='output',
+                                overrides={}, offline=True, spec_hash='spec')['execution_id']
+    first = store.claim(execution_id, 'same-worker')['receipt_id']
+    assert store.claim(execution_id, 'same-worker')['receipt_id'] == first
+    store.requeue(execution_id, 'same-worker')
+    second = store.claim(execution_id, 'same-worker')['receipt_id']
+    assert first != second
+    with closing(runtime.connect()) as db:
+        successor = db.execute("SELECT parent_receipt_ids_json FROM handoff_receipts "
+                               "WHERE stage='queue.claim' AND status='superseded'").fetchone()
+        assert json.loads(successor[0]) == [first]
 
 
 def test_queued_cancel_has_no_run_and_reclaim_dispatch_after_worker_crash(workspace):
@@ -76,6 +250,21 @@ def test_worker_reconnects_run_reserved_before_queue_link_is_saved(workspace):
     status = service.get_workflow_status(submitted.execution_id)
     assert status['status'] == 'succeeded' and status['run_id'] == reserved.run_id
     assert len([row for row in service.history() if row['run_id'] == reserved.run_id]) == 1
+    worker_token = store.get(submitted.execution_id)['worker_token']
+    link_receipt = store.mark_running(submitted.execution_id, worker_token, reserved.run_id)
+    with closing(service.workspace.runtime.connect()) as database:
+        links = {row['status']: row for row in database.execute(
+            "SELECT * FROM handoff_receipts WHERE stage='queue.run_link' AND operation_key=?", (submitted.execution_id,))}
+        assert set(links) == {'intent', 'committed'}
+        assert links['committed']['receipt_id'] == link_receipt
+        assert json.loads(links['committed']['evidence_json'])['run_id'] == reserved.run_id
+        reserve = database.execute("SELECT receipt_id FROM handoff_receipts WHERE stage='run.reserve' AND status='committed'").fetchone()
+        claim = queue_claim_receipt(database, submitted.execution_id, worker_token)
+        assert json.loads(links['intent']['parent_receipt_ids_json']) == [reserve['receipt_id'], claim['receipt_id']]
+        assert json.loads(links['committed']['parent_receipt_ids_json']) == [links['intent']['receipt_id']]
+    with pytest.raises(FlowError) as changed:
+        store.mark_running(submitted.execution_id, worker_token, 'run_' + 'e' * 32)
+    assert changed.value.code == 'STATE_CONFLICT'
     efficiency = service.inspect_efficiency(reserved.run_id)
     observed = efficiency['queue_observation']
     assert observed['idempotent_run_link'] is True and len(observed['recovery_events']) == 1

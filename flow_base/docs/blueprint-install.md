@@ -2,6 +2,14 @@
 
 底座依使用者已確認的工作流版本和工具綁定建置 `workflow.zip`，再於臨時工作區驗證套件。依已確認的案例策略進行隔離試做，或在允許的首次安裝案例中記錄待實跑驗收。安裝前再核對同一份候選包和對應收據。
 
+## 匯入前的唯讀預檢
+
+使用 `flow_base --workspace . workflow-preflight --archive shares/workflow.zip`，或呼叫 MCP 的 `workflow_preflight` 並傳入工作區內的 `archive`。報告列出套件指紋、已觀測的本機條件，以及每項的 `supported`、`blocked` 或 `unknown`。網路目的地與寫入路徑會標記需確認。憑證只回報宣告的名稱是否存在，未宣告的舊包欄位顯示 `unknown`。
+
+套件可在工作流目錄的 `flow.json` 或 `blueprint.json` 旁提供 `workflow.preflight.json`。內容包含 `os`、`architecture`、`python` 的 `minimum` 和 `below`，以及 `tools` 的 Python 套件名稱 `distribution` 或宿主清冊名稱 `host_tool`，兩者都可指定 `version`。`models` 可提供 `name` 和工作區相對 `file`，`paths` 提供 `access` 和工作區相對 `path`，`network` 提供主機名稱及選用連接埠，`credentials` 提供環境變數名稱。空清單表示該類無需求。Python 以目前 Runtime 的解譯器作觀測。宿主工具與模型只引用現有有效清冊，模型也可核對已指定的本機檔案。
+
+CLI 的 `install-workflow` 可帶上 `--preflight-sha256`，MCP 的 `install_workflow` 可帶上 `preflight_sha256`，將匯入綁到這次預檢。收據列出 UTC Unix 秒的 `expires_at_epoch_seconds`，每個有效時段最長 15 分鐘。套件、本機觀測或有效時段變更時，需重跑預檢。正式安裝仍會依原流程核對權限、候選包指紋及資格。
+
 ## 沿工作流接續
 
 先用 `workflow_design host_contract` 取得內建交付指引，再用 `skill_section` 讀取 `delivery`。既有工作使用原 `work_id` 查 `status`。收到舊版工作流來源 ZIP 時，使用 `import_workflow` 建立工作，展示 `preview_import_bindings`，再以 `confirm_import_bindings` 保存實際確認。接收定稿工作流分享包時使用 `import_share`。
@@ -102,7 +110,7 @@ Graph 2.3 的一般或巢狀節點可用 `capability_requirement` 宣告相容�
 
 合格的工具鏈會在環境鎖與候選中保存同一份編譯圖。純本機工具鏈以獨立程序比對已確認案例。宿主工具鏈須從受信清冊提供與目前資格範圍相符的 `portable_qualification`，含 `toolchain_graph_hash` 及每案各步驟的綁定指紋、成本與實際回執。候選試做中的宿主替身仍標為模擬，正式執行各子步驟依原權限逐次派送。
 
-本機與宿主 Adapter 缺少資格案例時，由宿主準備至少兩組不同的輸入與獨立預期值，用 `submit` 的 `complete_adapter_cases` 帶上原工作、目前修訂、`gap_id`、`scope_hash` 與 `cases`。案例保存在同一工作，可直接進入資格驗證。宿主 Adapter 接著依新的 `qualification_scope` 執行測試，把實際回執寫入受信清冊並 `recheck`。若執行本身需授權，沿用該工具的授權流程。工作流來源已確認的 Adapter 案例要透過設計修訂更新。
+本機與宿主 Adapter 缺少資格案例時，由宿主準備至少兩組不同的輸入與獨立預期值，用 `submit` 的 `complete_adapter_cases` 帶上原工作、目前修訂、`gap_id`、`scope_hash` 與 `cases`。無輸入、無額外權限且無副作用的離線本機 Adapter，可用一個涵蓋所有輸出埠的確切預期值重驗。案例保存在同一工作，可直接進入資格驗證。宿主 Adapter 接著依新的 `qualification_scope` 執行測試，把實際回執寫入受信清冊並 `recheck`。若執行本身需授權，沿用該工具的授權流程。工作流來源已確認的 Adapter 案例要透過設計修訂更新。
 
 每組案例提供 `expected`、`expected_schema` 或 `expected_error` 其中一項。`expected_schema` 限本機 Adapter，按宣告的具名輸出逐一提供 JSON Schema，可檢查轉錄文字、語言與時間範圍。資格驗證仍會檢查 Adapter 本身的輸出契約。僅有輸出雜湊的宿主回執使用逐值預期 `expected`。
 

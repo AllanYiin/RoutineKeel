@@ -6,6 +6,7 @@ from hashlib import sha256
 from importlib.metadata import entry_points
 
 from pydantic import TypeAdapter, ValidationError
+from routinekeel_contracts.adapter_sdk import ENTRY_POINT_GROUP, supports_sdk_version
 from routinekeel_contracts.bindings import ImplementationAdapter
 from routinekeel_contracts.domain_assets import CapabilityRequirement, content_hash
 from routinekeel_contracts.graph import GraphPort
@@ -14,7 +15,7 @@ from routinekeel_contracts.pattern_composition import graph_requirements  # noqa
 
 from ..runtime import FlowError
 
-ADAPTER_GROUP = "routinekeel.portable_adapters"
+ADAPTER_GROUP = ENTRY_POINT_GROUP
 GRAPH_PORT = TypeAdapter(GraphPort)
 
 
@@ -145,6 +146,9 @@ def _catalog_adapters(node, workspace, inventory, *, include_pending=False):
             rejected.append({**identity, "code": "INVALID_ADAPTER_DESCRIPTOR", "field": "portable"})
             continue
         identity["adapter"] = adapter.ref
+        if not supports_sdk_version(adapter.sdk_version):
+            rejected.append({**identity, "code": "ADAPTER_SDK_UNSUPPORTED", "field": "sdk_version"})
+            continue
         permissions = record.get("permissions", [])
         platforms = record.get("platforms", [])
         if (

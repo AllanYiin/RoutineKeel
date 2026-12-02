@@ -8,6 +8,7 @@ from pathlib import Path
 PRODUCT_MANIFEST = "routinekeel-product.json"
 PRODUCT_STATE = Path("flow_base/share_states/product")
 PRODUCT_ENVIRONMENT_MARKER = ".routinekeel-product"
+WORKFLOW_PACKAGE_FORMAT = 1
 
 
 def python_in(environment):

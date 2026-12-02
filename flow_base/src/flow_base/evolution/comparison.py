@@ -23,14 +23,15 @@ def case_id(case):
     return digest([case.get("inputs"), case.get("config", {}), case.get("replies", [])])
 
 
-def unique(cases):
+def unique(cases, *, allow_expected_error=False):
     by_key = {}
     require(isinstance(cases, list), "比較案例須為清單")
     for case in cases:
         require(
             isinstance(case, dict)
             and isinstance(case.get("inputs"), dict)
-            and isinstance(case.get("expected"), dict),
+            and (isinstance(case.get("expected"), dict)
+                 or allow_expected_error and isinstance(case.get("expected_error"), str)),
             "比較案例需要輸入與獨立預期結果",
         )
         key = case_id(case)
@@ -39,36 +40,42 @@ def unique(cases):
     return list(by_key.values())
 
 
-def replay(service, key, cases, *, coverage=None, offline=False, deadline=None, output_hashes=False):
+def replay(service, key, cases, *, coverage=None, offline=False, deadline=None, output_hashes=False,
+           collect_cases=False, expected_binding=None, expected_cases_sha256=None):
     from ..runtime import FlowError
 
     try:
         binding = (service.resolve_blueprint_capabilities(key, offline=True) if offline
                    else service.resolve_blueprint_capabilities(key))
         require(binding["status"] == "ready", "比較所需工具有缺口")
-        if offline:
+        require(expected_binding is None or binding["fingerprint"] == expected_binding, "比較時綁定已變更。")
+        if offline and not collect_cases:
             from ..efficiency.paired_trial import isolated_bindings
 
             require(isolated_bindings(binding["bindings"]), "自動比較只執行可隔離的本機無副作用綁定。")
         resolution = {"capability_fingerprint": binding["fingerprint"]}
-        if coverage is None and not offline:
+        if coverage is None and not offline and not collect_cases:
             build = service.install_workflow(draft_id=key, resolution=resolution, cases=cases)
         else:
             from ..blueprints.installer import verify
 
             build = verify(service.workspace, key, resolution, cases, coverage=coverage, offline=offline,
-                           deadline=deadline)
+                           deadline=deadline, collect_cases=collect_cases, plan_in_trial=collect_cases,
+                           expected_cases_sha256=expected_cases_sha256)
     except FlowError as exc:
         from ..blueprints.installer import draft_dir
 
         failed_id = exc.details.get("build_id")
         observations = []
+        outcomes = []
         if failed_id:
             artifact = (
                 draft_dir(service.workspace, key) / "builds" / failed_id / "trial-failure.json"
             )
             if artifact.is_file():
-                observations = read_json(artifact).get("measurements", [])
+                evidence = read_json(artifact)
+                observations = evidence.get("measurements", [])
+                outcomes = evidence.get("case_observations", [])
         return {
             "passed": False,
             "error": exc.code,
@@ -78,11 +85,13 @@ def replay(service, key, cases, *, coverage=None, offline=False, deadline=None, 
             "observed_case_count": len(observations),
             "measurement": "local_trial" if observations else "not_available",
             **{
-                field: sum(row[field] for row in observations) if observations else None
+                field: _total([row.get(field) for row in observations]) if observations else None
                 for field in ("review_count", "cost_micro_usd", "model_calls")
             },
+            **({"case_observations": outcomes} if collect_cases else {}),
         }
     trials = build["evidence"]["cases"]
+    outcomes = build["evidence"].get("case_observations", [])
     return {
         "passed": True,
         "archive": build["archive"],
@@ -99,11 +108,16 @@ def replay(service, key, cases, *, coverage=None, offline=False, deadline=None, 
             )
             for r in trials
         ),
-        "model_calls": sum(r["usage"]["model_calls"] for r in trials),
-        "cost_micro_usd": sum(r["usage"]["cost_micro_usd"] for r in trials),
+        "model_calls": _total([r["usage"]["model_calls"] for r in outcomes or trials]),
+        "cost_micro_usd": _total([r["usage"]["cost_micro_usd"] for r in outcomes or trials]),
         "measurement": "local_trial",
+        **({"case_observations": outcomes} if collect_cases else {}),
         **({"output_hashes": [r.get("observed_outputs_hash") for r in trials]} if output_hashes else {}),
     }
+
+
+def _total(values):
+    return sum(values) if all(value is not None for value in values) else None
 
 
 def _candidate_coverage(service, key, work_id):
@@ -153,7 +167,7 @@ def _regression_cases(root, graph, coverage):
     return unique(trial_cases(root, graph, coverage))
 
 
-def compare(service, folder, state, baseline, params):
+def compare(service, folder, state, baseline, params, *, historical=False):
     source = service.install_workflow(draft_id=state["candidate_key"])["source"]
     local_import = False
     if state.get("design_work_id"):
@@ -198,6 +212,11 @@ def compare(service, folder, state, baseline, params):
             [{k: v for k, v in case.items() if k != "feedback_id"} for case in defect_cases]
         )
         require(defects, "請提供對應本次回饋的新缺陷案例")
+    if "case_set_file" in params:
+        from .versioned_comparison import compare_case_set
+
+        return compare_case_set(service, folder, state, params, old, new, defects, old_coverage, new_coverage,
+                                historical=historical)
     selected = service._path(params["holdout_file"], allow_external=False)
     reject_links(selected)
     require(

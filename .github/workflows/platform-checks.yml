@@ -7,6 +7,9 @@ permissions:
   contents: read
 
 jobs:
+  wheel-acceptance:
+    uses: ./.github/workflows/wheel-acceptance.yml
+
   studio-acceptance:
     uses: ./.github/workflows/studio-acceptance.yml
 

@@ -136,6 +136,33 @@ def test_failed_required_qualification_cannot_write_current_lock(tmp_path, fault
     assert not service.workspace.discover(read_only=True)
 
 
+def test_inputless_local_qualification_requires_an_exact_output():
+    from flow_base.graph.qualification import _adapter_cases
+
+    requirement = {"id": "constant", "capability": "audio.empty_tracks", "required": True,
+                   "portability": "flexible", "execution_loci": ["local_runtime"],
+                   "constraints": {"offline_only": True}}
+    task = {"id": "constant", "kind": "task", "capability": "audio.empty_tracks", "capability_version": "1.0.0",
+            "inputs": {}, "outputs": {"tracks": {"type": "array", "items": {"type": "object"}}},
+            "permissions": [], "side_effect": "none", "capability_requirement": requirement}
+    cases = [{"id": "empty", "inputs": {}, "expected": {"tracks": []}}]
+    assert _adapter_cases(Task.model_validate(task), cases)[0].expected == {"tracks": []}
+
+    for override in (
+        {"permissions": ["workspace.write"], "side_effect": "local_write"},
+        {"capability_requirement": {**requirement, "execution_loci": ["host_mediated"]}},
+        {"capability_requirement": {**requirement, "constraints": {"offline_only": False}}},
+        {"inputs": {"source": {"source": "input://text", "port": {"type": "string"}}}},
+    ):
+        with pytest.raises(ValueError, match="invalid suite"):
+            _adapter_cases(Task.model_validate({**task, **override}), cases)
+
+    with pytest.raises(ValueError, match="invalid suite"):
+        _adapter_cases(Task.model_validate(task), [
+            {"id": "shape_only", "inputs": {}, "expected_schema": {"tracks": {"type": "array"}}},
+        ])
+
+
 @pytest.mark.parametrize(
     "code,wrong_output", [
         ("ENV_MISSING", False), ("OFFLINE_RESOURCE_MISSING", False), ("ENV_MISSING", True),

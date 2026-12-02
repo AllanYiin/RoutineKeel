@@ -7,7 +7,7 @@ Pack 是設計及驗收案例的發行單位。可重用 Pattern 會在 Studio �
 1. 核對 ZIP 的 SHA-256。Studio 以 `pack register` 登錄檔案，檢查內容、來源與相依。候選在本機互動終端核准後，Pack 才能供採用。
 2. 使用 `pack qualify` 試做指定 Pattern，查閱「介面」、「行為」、「模擬回執」與「實際模型」的證據，再核准該版本。模型替換若欠缺已取得授權的實際觀察，底座顯示 NOT_RUN。
 3. 在訪談中查閱 L1 簡介及 L2 契約。若同意採用，宿主記錄這次答覆，再顯示 L3 子圖、資料對照與合成差異。使用原有 Blueprint 預覽及確認入口匯出。
-4. 用 `flow_base resolve-blueprint --draft-id <識別碼>` 核對目標環境，選擇願意試做的 Adapter。以 `flow_base qualify-blueprint --draft-id <識別碼> --selections <本機 JSON>` 預覽。選擇檔以節點 ID 對應具版本的 Adapter 參照。確認後加上 `--execute`，在本機終端核准此份試做。完成後再走原有候選建置與安裝。
+4. 在同一工作使用 `workflow-design plan_tools` 或 `preview_import_bindings` 核對環境、Adapter 候選及權限。以 `resolve` 送回該版實際選擇與資格證據，再接續候選建置及安裝。Python 整合可沿 `WorkflowService` 的 `preview_binding_qualification` 與 `qualify_blueprint_bindings` 查驗同一範圍。
 
 暫緩、拒絕或停用設計建議都保留歷史。無可比較資料時，Studio 會略過數據勾稽建議。若新環境只觀測到同類 Adapter，會先顯示 `needs_qualification`。宿主離線時留存具名待辦。環境、權限或模型版本改變時，重新查核必要收據。
 
@@ -22,6 +22,18 @@ Pack 是設計及驗收案例的發行單位。可重用 Pattern 會在 Studio �
 | Translation Review Loop 1.0.0 | 修訂後交回批評者複審，最多兩輪。達上限仍未通過時等待人工處理。 |
 
 可選 Pack 與 Data Adapter 位於具名候選的 `domain-packs/` 並附獨立 `SHA256SUMS`。只有要在實際環境執行讀取與勾稽時，才準備需要的 Adapter。舊底座及原有範例沿用 `release/` 的套件和校驗清單。
+
+## 公開 Adapter SDK
+
+`routinekeel_contracts.adapter_sdk` 是獨立 Adapter 的公開匯入位置。`ImplementationAdapter` 宣告能力 ID 與版本、Provider 版本、具名輸入／輸出和允許的副作用。`CapabilityRequirement` 描述工作流所需的能力與版本，`BindingReview` 綁定已展示的資格請求，`EnvironmentBinding` 與 `EnvironmentLock` 表達通過資格的環境及收據。
+
+於 wheel 的 `routinekeel.portable_adapters` entry point 登錄 `模組:函式`，在同模組旁交付 `.adapters.json`。宣告的 `tool`、`distribution` 和 `provider_version` 須對應實際安裝的 wheel。函式以 `handler(inputs, parameters)` 接收具名 JSON，回傳符合輸出埠的字典。若宣告需要已授權的本機素材，函式可選用 keyword-only `assets` 並用 `AssetStore` 的 `resolve` 與 `store` 存取。`AdapterError` 只接受已宣告的 `input_rejected` 或 `execution_failed`，Runtime 轉譯為公開錯誤碼。
+
+本機自動發現的 wheel 需聲明離線、零費用、無額外權限，且只允許純運算或受控本機寫入。宿主操作仍經既有清冊與授權。發現 wheel 後，先預覽 `request_hash`，將實際確認用 `BindingReview` 回傳，通過合約與試做才建立可安裝的鎖定。更換 wheel、能力、Provider 或目標環境後重驗。
+
+共享套件從 `routinekeel-contracts 1.1.0` 提供 SDK `1.0.0`。`sdk_version` 採 SemVer，同主版本且要求版本不高於 Runtime 支援版時接納。未宣告版本的舊 wheel 沿用原 callable 契約。版本不符回 `ADAPTER_SDK_UNSUPPORTED`，保留舊版本或更新底座後重驗。相容新增使用次版本，移除或不相容變更須提升主版本，並先在發行說明公告相容期與可回退的 wheel。Pack manifest、信任登錄與安裝校驗沿用既有契約。
+
+[獨立文字 Adapter 範例](../../examples/adapter-sdk/README.md)可獨立建置 wheel，並在安裝後用公開服務跑資格與執行。
 
 ### 翻譯子代理試做
 

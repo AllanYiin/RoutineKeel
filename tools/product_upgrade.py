@@ -12,6 +12,7 @@ import subprocess
 import sys
 import zipfile
 from contextlib import ExitStack, closing, contextmanager, nullcontext
+from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from queue import Empty, Queue
 from threading import Thread
@@ -36,6 +37,10 @@ VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
 ACTIVE_RUNS = {"created", "queued", "preparing", "running", "publishing", "cancelling"}
 FINAL_QUEUE = {"succeeded", "failed", "cancelled", "interrupted"}
 ACTIVE_WORK = {"preparing", "qualifying", "trial_queued", "trialing", "installing"}
+COMPATIBILITY_READER_VERSION = 1
+COMPATIBILITY_FIELDS = {
+    "runtime_schema", "studio_schema", "contract_version", "workflow_package_format", "min_reader_version",
+}
 
 
 class UpgradeScopeMismatch(ValueError):
@@ -47,6 +52,14 @@ class UpgradeScopeMismatch(ValueError):
 def digest(value):
     canonical = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def upgrade_receipt(plan, stage, status, *, input_sha256=None, parent=None):
+    return {"schema_version": 1, "receipt_id": "receipt_" + uuid4().hex,
+            "issuer": "product", "stage": stage, "status": status, "operation_key": plan["upgrade_id"],
+            "input_sha256": input_sha256 or plan["scope_hash"], "created_at": datetime.now(UTC).isoformat(),
+            "parent_receipt_ids": [parent["receipt_id"]] if parent else [],
+            "upgrade_id": plan["upgrade_id"], "package_sha256": plan["product_sha256"]}
 
 
 def safe_path(root, relative):
@@ -219,6 +232,14 @@ def legacy_sources(source):
         relative = group.relative_to(source)
         if recognized_archive(source, relative):
             archives.append(relative)
+        elif group.name == "adapters" and safe_path(source, relative).is_dir():
+            for member in sorted(group.iterdir()):
+                origin = member.relative_to(source)
+                if WORKFLOW_ID.fullmatch(member.name) and safe_path(source, origin).is_dir():
+                    # Preserve development material without importing it as a workflow or installing wheels.
+                    mappings.append((origin, TARGET_STATE / "legacy_adapter_sources" / member.name))
+                else:
+                    unknown.append(origin.as_posix())
         elif group.name == "binding-guides" and safe_path(source, relative).is_dir():
             for member in sorted(group.iterdir()):
                 origin = member.relative_to(source)
@@ -249,12 +270,69 @@ def legacy_sources(source):
     return mappings, archives, unknown
 
 
-def preview(target, source, bundle_digest):
+def compatibility_fields(value):
+    if value is None:
+        return None
+    if (not isinstance(value, dict) or set(value) != COMPATIBILITY_FIELDS
+            or any(type(value[name]) is not int or value[name] < 1
+                   for name in COMPATIBILITY_FIELDS - {"contract_version"})
+            or not isinstance(value["contract_version"], str) or len(value["contract_version"]) > 48
+            or not VERSION.fullmatch(value["contract_version"])):
+        raise ValueError("Invalid product compatibility declaration")
+    return value
+
+
+def source_compatibility(source):
+    manifest = safe_path(source, "routinekeel-product.json")
+    if not manifest.exists():
+        return None
+    if not manifest.is_file():
+        raise ValueError("Product manifest must be a regular file")
+    with manifest.open("rb") as stream:
+        raw = stream.read(512 * 1024 + 1)
+    if len(raw) > 512 * 1024:
+        raise ValueError("Product manifest exceeds its size limit")
+    data = json.loads(raw)
+    if not isinstance(data, dict):
+        raise TypeError("Expected a product manifest object")
+    return compatibility_fields(data.get("compatibility"))
+
+
+def version_parts(value):
+    return tuple(map(int, value.split(".")))
+
+
+def compatibility_issues(source, target):
+    issues = []
+    for role, info in (("source", source), ("target", target)):
+        if info is not None and info["min_reader_version"] > COMPATIBILITY_READER_VERSION:
+            issues.append({"code": "UPGRADE_READER_TOO_OLD", "role": role, "field": "min_reader_version",
+                           "observed": info["min_reader_version"], "supported": COMPATIBILITY_READER_VERSION,
+                           "next_action": "upgrade with a newer RoutineKeel package"})
+    if source is not None and target is not None:
+        for field in sorted(COMPATIBILITY_FIELDS - {"min_reader_version"}):
+            ordering = version_parts if field == "contract_version" else int
+            if ordering(source[field]) > ordering(target[field]):
+                issues.append({"code": "UPGRADE_COMPATIBILITY_MISMATCH", "role": "source", "field": field,
+                               "observed": source[field], "supported": target[field],
+                               "next_action": "upgrade with a same or newer RoutineKeel package"})
+    return issues
+
+
+def preview(target, source, bundle_digest, *, compatibility=None):
     source, target = workspace_root(source), workspace_root(target)
     if source != target and (source.is_relative_to(target) or target.is_relative_to(source)):
         raise ValueError("Use separate workspaces or upgrade the current workspace in place")
+    supported, observed = compatibility_fields(compatibility), source_compatibility(source)
+    issues = compatibility_issues(observed, supported)
+    if issues:
+        report = {"schema_version": 1, "source_workspace": str(source), "target_workspace": str(target),
+                  "product_sha256": bundle_digest, "compatibility": {"source": observed, "target": supported},
+                  "mappings": [], "definitions": [], "issues": issues}
+        scope_hash = digest(report)
+        return {"upgrade_id": "upgrade_" + scope_hash[:24], "scope_hash": scope_hash, "status": "blocked", **report}
     maps, archives, unknown = legacy_sources(source)
-    issues = [{"code": "UNRECOGNIZED_SOURCE", "source": name} for name in unknown]
+    issues.extend({"code": "UNRECOGNIZED_SOURCE", "source": name} for name in unknown)
     mappings = []
     seen = {}
     for old, new in sorted([*state_entries(source), *workspace_entries(source), *maps]):
@@ -265,6 +343,15 @@ def preview(target, source, bundle_digest):
         current = before if same else inspect_path(target, new)
         if before is None:
             continue
+        if supported is not None and old.name in SQLITE_FILES:
+            field = "studio_schema" if old.name == "studio.sqlite3" else "runtime_schema"
+            observations = ((before, old),) if same else ((before, old), (current, new))
+            for state, relative in observations:
+                if state and state["kind"] == "sqlite" and state["version"] > supported[field]:
+                    issues.append({"code": "UPGRADE_COMPATIBILITY_MISMATCH", "field": field,
+                                   "path": relative.as_posix(), "observed": state["version"],
+                                   "supported": supported[field],
+                                   "next_action": "upgrade with a same or newer RoutineKeel package"})
         if any(record and record.get("busy") for record in (before, current)):
             issues.append({"code": "WORKSPACE_BUSY", "source": old.as_posix(), "target": new.as_posix()})
         existing = seen.setdefault(new, before["sha256"])
@@ -295,6 +382,8 @@ def preview(target, source, bundle_digest):
                                for path in DEFINITION_TARGETS} if definitions else {},
         "issues": issues,
     }
+    if supported is not None or observed is not None:
+        plan["compatibility"] = {"source": observed, "target": supported}
     while True:
         scope_hash = digest(plan)
         upgrade_id = "upgrade_" + scope_hash[:24]
@@ -367,7 +456,9 @@ def prepare_data(root, plan, *, import_definitions=None):
         if saved["status"] != "staging":
             return saved
     else:
-        write_json(journal, {"status": "staging", "plan": plan})
+        saved = {"status": "staging", "plan": plan,
+                 "apply_intent": upgrade_receipt(plan, "product_upgrade.apply", "intent")}
+        write_json(journal, saved)
 
     # A resumed, incomplete copy uses a separate shadow. Keep any previous
     # partial copy for diagnostics without touching current user data.
@@ -420,7 +511,7 @@ def prepare_data(root, plan, *, import_definitions=None):
     if source == root and safe_path(source, "blueprints").is_dir():
         retirements["blueprints"] = plan["legacy_root"]
     completed = {
-        "plan": plan, "status": "staged", "shadow": shadow.name,
+        **saved, "status": "staged", "shadow": shadow.name,
         "publications": [{**entry, "after": inspect_path(shadow, name)}
                          for name, entry in sorted(publications.items())],
         "retirements": dict(sorted(retirements.items())), "definitions": definitions,
@@ -636,7 +727,7 @@ def ready_python(root, environment):
     return python
 
 
-def apply_upgrade(root, source, bundle_digest, scope_hash, prepare_product):
+def apply_upgrade(root, source, bundle_digest, scope_hash, prepare_product, *, compatibility=None):
     if not re.fullmatch(r"[a-f0-9]{64}", scope_hash):
         raise UpgradeScopeMismatch("Apply requires the scope hash from the upgrade preview", "upgrade preview")
     upgrade_id = "upgrade_" + scope_hash[:24]
@@ -646,8 +737,12 @@ def apply_upgrade(root, source, bundle_digest, scope_hash, prepare_product):
     pending_record = read_optional(pending)
     if pending_record and pending_record.get("upgrade_id") != upgrade_id:
         raise ValueError("Another upgrade is pending")
+    if pending_record and pending_record.get("operation") == "rollback":
+        raise ValueError("Resume the approved rollback before applying an upgrade")
     record = read_optional(journal)
-    plan = record["plan"] if record else preview(root, source, bundle_digest)
+    if compatibility_issues(source_compatibility(workspace_root(source)), compatibility_fields(compatibility)):
+        raise UpgradeScopeMismatch("Incompatible product metadata; review the upgrade preview", "upgrade preview")
+    plan = record["plan"] if record else preview(root, source, bundle_digest, compatibility=compatibility)
     if (plan["scope_hash"] != scope_hash or plan["product_sha256"] != bundle_digest
             or plan["source_workspace"] != str(workspace_root(source))):
         raise UpgradeScopeMismatch("Upgrade scope changed; prepare a new preview", "upgrade preview")
@@ -660,8 +755,9 @@ def apply_upgrade(root, source, bundle_digest, scope_hash, prepare_product):
         raise ValueError("A rolled back upgrade requires a new preview")
     folder.mkdir(parents=True, exist_ok=True)
     if record is None:
-        write_json(journal, {"status": "staging", "plan": plan})
-    write_json(pending, {"upgrade_id": upgrade_id})
+        write_json(journal, {"status": "staging", "plan": plan,
+                             "apply_intent": upgrade_receipt(plan, "product_upgrade.apply", "intent")})
+    write_json(pending, {"upgrade_id": upgrade_id, "operation": "apply"})
     environment_path = folder / "environment.json"
     environment = read_optional(environment_path)
     if environment is None:
@@ -671,16 +767,21 @@ def apply_upgrade(root, source, bundle_digest, scope_hash, prepare_product):
         write_json(environment_path, environment)
     python = ready_python(root, environment)
     with workspace_lock(python, root):
-        if read_optional(journal)["status"] == "staging" and preview(root, source, bundle_digest) != plan:
+        if (read_optional(journal)["status"] == "staging"
+                and preview(root, source, bundle_digest, compatibility=compatibility) != plan):
             raise ValueError("Workspace data changed before applying the upgrade")
         staged = prepare_data(root, plan, import_definitions=lambda shadow, archive, row:
                               import_definition(python, shadow, archive, row))
         published = publish_data(root, staged)
         verification = verify_workspace(python, root)
-        write_json(safe_path(root, ACTIVE_PRODUCT), environment["ready"])
+        active = safe_path(root, ACTIVE_PRODUCT)
+        if read_optional(active) != environment["ready"]:
+            write_json(active, environment["ready"])
         applied = {
             **published, "status": "applied", "environment": environment["ready"],
             "verification": verification,
+            "applied_receipt": upgrade_receipt(plan, "product_upgrade.apply", "committed",
+                                               parent=published.get("apply_intent")),
         }
         write_json(journal, applied)
         pending.unlink(missing_ok=True)
@@ -723,20 +824,34 @@ def rollback_upgrade(root, upgrade_id, scope_hash):
             raise UpgradeScopeMismatch("Review current upgrade status and confirm the rollback scope", "upgrade status")
         if current.get("rollback_blockers"):
             raise ValueError("Stop the active workspace runs before rolling back")
-        write_json(pending, {"upgrade_id": upgrade_id})
+        if record.get("rollback_receipt") and record["status"] == "rolled_back":
+            pending.unlink(missing_ok=True)
+            return record
+        write_json(pending, {"upgrade_id": upgrade_id, "operation": "rollback"})
         record = {**record, "approved_rollback_scope": approved}
+        if "rollback_intent" not in record:
+            record["rollback_intent"] = upgrade_receipt(
+                record["plan"], "product_upgrade.rollback", "intent", input_sha256=approved,
+                parent=record.get("applied_receipt") or record.get("apply_intent"),
+            )
         write_json(journal, record)
         result = rollback_data(root, record)
         active = safe_path(root, ACTIVE_PRODUCT)
         if environment.get("before") is not None:
-            write_json(active, environment["before"])
+            if read_optional(active) != environment["before"]:
+                write_json(active, environment["before"])
         elif environment and active.exists():
             move(active, folder / "after-product.json")
+        result = {**result, "rollback_receipt": upgrade_receipt(
+            record["plan"], "product_upgrade.rollback", "committed", input_sha256=approved,
+            parent=record["rollback_intent"],
+        )}
+        write_json(journal, result)
         pending.unlink(missing_ok=True)
         return result
 
 
-def dispatch(root, bundle_digest, arguments, *, prepare_product=None, mutation_lock=None):
+def dispatch(root, bundle_digest, arguments, *, prepare_product=None, mutation_lock=None, compatibility=None):
     parser = argparse.ArgumentParser(prog="RoutineKeel upgrade")
     commands = parser.add_subparsers(dest="operation", required=True)
     inspect = commands.add_parser("preview")
@@ -751,14 +866,15 @@ def dispatch(root, bundle_digest, arguments, *, prepare_product=None, mutation_l
     rollback.add_argument("--scope-hash", required=True)
     args = parser.parse_args(arguments)
     if args.operation == "preview":
-        return preview(root, args.source, bundle_digest)
+        return preview(root, args.source, bundle_digest, compatibility=compatibility)
     if args.operation == "status":
         return upgrade_status(root, args.upgrade_id)
     if prepare_product is None or mutation_lock is None:
         raise ValueError("Use the product launcher to apply or roll back an upgrade")
     with mutation_lock():
         if args.operation == "apply":
-            return apply_upgrade(root, args.source, bundle_digest, args.scope_hash, prepare_product)
+            return apply_upgrade(root, args.source, bundle_digest, args.scope_hash, prepare_product,
+                                 compatibility=compatibility)
         return rollback_upgrade(root, args.upgrade_id, args.scope_hash)
 
 

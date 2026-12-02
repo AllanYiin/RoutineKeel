@@ -2,6 +2,7 @@
 import hashlib
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 
 import pytest
 from flow_base.runtime import FlowError, Runtime
@@ -27,6 +28,38 @@ def test_empty_database_initializes_once(tmp_path):
         assert db.execute('PRAGMA user_version').fetchone()[0] == MIGRATIONS[-1].VERSION
         assert db.execute('SELECT version,checksum FROM schema_migrations').fetchall()[0]['checksum'] == v001.CHECKSUM
         assert db.execute('PRAGMA integrity_check').fetchone()[0] == 'ok'
+
+
+def test_v010_preserves_legacy_queue_row_without_inventing_receipts(tmp_path, monkeypatch):
+    from flow_base.core.queue import QueueStore
+    from flow_base.storage import migrations
+
+    runtime = Runtime(tmp_path / 'share_states')
+    execution_id = 'execution_' + '1' * 32
+    with monkeypatch.context() as earlier:
+        earlier.setattr(migrations, 'MIGRATIONS', MIGRATIONS[:9])
+        runtime.initialize()
+        with closing(runtime.connect()) as db, db:
+            db.execute("INSERT INTO execution_queue(execution_id,workflow_id,flow_id,source,output,overrides_json,offline,"
+                       "execution_spec_hash,idempotency_key,status,submitted_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                       (execution_id, 'fixture', 'flow_fixture', 'source', 'output', '{}', 1, 'spec', 'prior',
+                        'queued', '2026-01-01T00:00:00+00:00'))
+
+    runtime.initialize()
+    backup = runtime.home / 'state.sqlite3.before-v010.sqlite3'
+    assert backup.with_name(backup.name + '.sha256').read_text().strip() == hashlib.sha256(backup.read_bytes()).hexdigest()
+    with (closing(sqlite3.connect(backup.as_uri() + '?mode=ro', uri=True)) as original,
+          closing(sqlite3.connect(tmp_path / 'v9-restored.sqlite3')) as restored):
+        original.backup(restored)
+        assert restored.execute('PRAGMA integrity_check').fetchone()[0] == 'ok'
+        assert restored.execute('PRAGMA user_version').fetchone()[0] == 9
+        assert restored.execute('SELECT execution_id FROM execution_queue').fetchone()[0] == execution_id
+
+    replay = QueueStore(runtime).submit(workflow_id='fixture', flow_id='flow_fixture', source='source',
+                                        output='output', overrides={}, offline=True, spec_hash='spec', idempotency_key='prior')
+    assert replay['execution_id'] == execution_id and replay['receipt_id'] is None
+    with closing(runtime.connect()) as db:
+        assert db.execute('SELECT count(*) FROM handoff_receipts').fetchone()[0] == 0
 
 
 def test_completion_migration_preserves_prior_database_and_restores(tmp_path, monkeypatch):

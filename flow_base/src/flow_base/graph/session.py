@@ -22,6 +22,7 @@ from ..efficiency import collection_enabled
 from ..runtime import FlowError, atomic_json, digest, read_json
 from .capabilities import resolve_graph
 from .controls import gate_map, predicate_value, readiness
+from .production_provenance import require_production_binding
 
 
 def checked_value(value, port):
@@ -440,6 +441,13 @@ class GraphSession(Session):
             if node.get("parameters")
             else digest([values, tested]),
         )
+        provenance = state["plan"]["graph"]["quality_contract"].get("production_provenance")
+        consumers = provenance.get("consumers") if isinstance(provenance, dict) else None
+        if isinstance(consumers, dict) and key in consumers:
+            record["consumed_inputs"] = {
+                name: {"source": bindings[name]["source"], "sha256": digest(value)}
+                for name, value in values.items()
+            }
         self.checkpoint(
             state, key, "running", attempt=record["attempt"], inputs_hash=record["inputs_hash"]
         )
@@ -493,6 +501,7 @@ class GraphSession(Session):
             return
         tool = node["capability"]
         binding = state["bindings"][key]
+        require_production_binding(state["plan"]["graph"], state["bindings"], node_id=key)
         from .base_steps import LOCAL_STEPS, execute_local_step
 
         if tool in LOCAL_STEPS and binding["provider"] == "builtin":
@@ -909,7 +918,9 @@ class GraphSession(Session):
                 state["requests"][request_id] = stamp
                 del state["pending_tasks"][task["id"]]
                 self.complete_node(
-                    state, node, outputs, {"kind": "review", "user_text": evidence["user_text"]}
+                    state, node, outputs, {"kind": "review", "user_text": evidence["user_text"],
+                                           **({"host_review": evidence["host_review"]}
+                                              if "host_review" in evidence else {})}
                 )
                 return self.advance(state)
             else:
@@ -955,7 +966,8 @@ class GraphSession(Session):
         task = state["pending_tasks"].get(payload.get("task_id"))
         require(task is not None, "待辦不存在或已完成")
         key = task["step"]
-        node = next(n for n in state["plan"]["graph"]["nodes"] if n["id"] == key)
+        graph = state["plan"]["graph"]
+        node = next(n for n in graph["nodes"] if n["id"] == key)
         record = state["nodes"][key]
         if operation in {"authorize", "decline"}:
             allowed_kind = task["kind"] == "authorize_external" or (
@@ -974,6 +986,8 @@ class GraphSession(Session):
                     and payload.get("payload_hash") == task["payload_hash"],
                     "核准資料或範圍不符",
                 )
+            if operation == "authorize":
+                require_production_binding(graph, state["bindings"], node_id=key)
             record["decision"] = {
                 "origin": "desktop_conversation",
                 "task_id": task["id"],
@@ -984,6 +998,7 @@ class GraphSession(Session):
                 "user_text": payload["user_text"],
                 "decision": operation,
                 "timestamp_utc": datetime.now(UTC).isoformat(),
+                **({"host_approval": payload["host_approval"]} if "host_approval" in payload else {}),
             }
             del state["pending_tasks"][task["id"]]
             state["requests"][request_id] = stamp
@@ -998,6 +1013,7 @@ class GraphSession(Session):
             require(not (self.folder / "cancel-request.json").exists(), "工作已要求取消")
             if task.get("claimed"):
                 return self.view(state)
+            require_production_binding(graph, state["bindings"], node_id=key)
             from .model_budget import require_verified_budget
 
             try:
@@ -1204,7 +1220,9 @@ class GraphSession(Session):
                 state,
                 node,
                 outputs,
-                {"kind": "host_receipt", "receipt": receipt["provider_receipt"]},
+                {"kind": "host_receipt", "receipt": receipt["provider_receipt"],
+                 "observation_key": task["idempotency_key"], "scope_hash": task["scope_hash"],
+                 "simulation": simulation},
             )
         else:
             del state["pending_tasks"][task["id"]]

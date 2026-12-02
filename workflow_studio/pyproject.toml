@@ -10,8 +10,8 @@ requires-python = ">=3.11,<3.14"
 readme = "README.md"
 license = "MIT"
 dependencies = [
-    "routinekeel-contracts==1.0.0",
-    "filelock==3.32.7",
+    "routinekeel-contracts==1.1.0",
+    "filelock==4.3.2",
     "pillow>=13.0.0",
     "pydantic==2.14.3",
 ]

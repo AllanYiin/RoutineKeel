@@ -57,6 +57,8 @@ RoutineKeel 想解決的是這段「從作者的方法到他人能穩定使用�
 
 整包啟動器依包內的 `product-requirements.txt` 準備鎖定相依。首次下載需要連線，已有齊備快取的工作區可以離線準備。
 
+0.4.6 整合候選內含字幕工作流 0.5.3。這份候選已完成 Windows 與 WSL 的整包安裝及本機黑箱走查。最新候選的原生 Linux、macOS 與正式發行證明各有獨立驗收。要升級舊工作區，先用啟動器取得預覽及當次範圍。 [支援範圍](flow_base/docs/known-issues.md) · [升級與回復](flow_base/docs/user-guide.md#升級舊工作區)
+
 ### 快速開始
 
 1. 在 `RoutineKeel/` 根目錄開啟下表入口，準備 Studio 與底座共用的 Python 環境。

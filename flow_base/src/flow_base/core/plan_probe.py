@@ -10,28 +10,42 @@ from pathlib import Path
 from pydantic import ValidationError
 
 from ..runtime import FlowError, Runtime, atomic_json, read_json
+from ..storage.readonly import capture_state, connect_state, query_state
 from ..workspace import Workspace
 
 
 class ReadOnlyRuntime(Runtime):
+    def __init__(self, home, temporary):
+        super().__init__(home)
+        self._state_copy = Path(temporary) / 'state.sqlite3'
+        self._state_observation = None
+
     def initialize(self):
         return None
 
-    def connect(self):
-        database = self.home / 'state.sqlite3'
-        if not database.is_file():
-            raise FlowError('PLAN_NO_STATE', '尚無狀態資料庫；plan 不會建立資料庫')
-        db = sqlite3.connect(database.as_uri() + '?mode=ro&immutable=1', uri=True)
-        db.row_factory = sqlite3.Row
-        return db
+    def _observe(self):
+        if self._state_observation is None:
+            self._state_observation = capture_state(self.home / 'state.sqlite3', self._state_copy)
+        return self._state_observation
 
-    def cached(self, key):
-        if not (self.home / 'state.sqlite3').is_file():
-            return None
+    def read_state(self, query):
+        return query_state(self._state_copy, self._observe(), query)
+
+    def connect(self):
+        observation = self._observe()
+        if observation.code == 'DB_NOT_INITIALIZED':
+            raise FlowError('PLAN_NO_STATE', '尚無狀態資料庫；plan 不會建立資料庫')
+        if observation.code:
+            raise FlowError(observation.code, '無法唯讀取得狀態資料庫', source=observation.source())
+        return connect_state(self._state_copy)
+
+    def lookup_cache(self, key):
+        if self._observe().code is not None:
+            return None, 'unknown'
         try:
-            return super().cached(key)
+            return super().lookup_cache(key)
         except sqlite3.Error:
-            return None
+            return None, 'unknown'
 
     def _blocked(self, *_args, **_kwargs):
         raise FlowError('PLAN_SIDE_EFFECT', 'plan 只允許唯讀查詢，不可準備環境或執行 Worker')
@@ -44,7 +58,7 @@ def probe(request, temporary, *, include_submission=True):
     from ..outputs import choose_output
 
     workspace = Workspace(Path(request['workspace']))
-    workspace.runtime = ReadOnlyRuntime(workspace.runtime.home)
+    workspace.runtime = ReadOnlyRuntime(workspace.runtime.home, temporary)
     workspace.runtime.logs = Path(temporary) / 'logs'
     task = workspace.task(request['task'], read_only=True)
     cache_root = Path(temporary) / 'plugins'
@@ -54,13 +68,17 @@ def probe(request, temporary, *, include_submission=True):
     source = Path(request['source']) if request.get('source') else None
     output = Path(request['output']) if request.get('output') else None
     result = plan(workspace.runtime, task, workflow, source, output)
+    result['flow_id_source'] = task.flow_id_source
+    if task.flow_id_status == 'unavailable':
+        result['blocked'].append({'code': task.flow_id_source['code'], 'message': '無法確認工作流的正式身分。'})
+        result['ready_to_prepare'] = False
     if not include_submission:
         return {'plan': result}
     from .agent import describe
     result["invocation"]=describe(task)
     resolved_output = choose_output(workspace.runtime, task, source, output)
     fingerprint = None
-    if source is not None and source.is_file() and resolved_output is not None:
+    if task.flow_id is not None and source is not None and source.is_file() and resolved_output is not None:
         _, input_hash, _ = _execution_identity(workspace.runtime, task, source, resolved_output)
         fingerprint = _execution_spec_hash(workspace.runtime, task, workflow, input_hash,
                                            resolved_output, bool(request.get('offline')))
