@@ -24,7 +24,7 @@ SUBMISSION_ERRORS = {
 }
 
 
-def create_server(workspace: Path | str, *, user_turn_source=None):
+def create_server(workspace: Path | str, *, user_turn_source=None, workflow_tools=False, named_workflow_tools=False):
     try:
         from mcp.server import MCPServer
     except ImportError as exc:
@@ -34,20 +34,21 @@ def create_server(workspace: Path | str, *, user_turn_source=None):
     studio = StudioBridge(service.workspace.root)
 
     @asynccontextmanager
-    async def lifespan(_server):
+    async def lifespan(server):
         try:
-            yield
+            if named_workflow_tools:
+                from anyio import create_task_group
+
+                async with create_task_group() as group:
+                    group.start_soon(server.watch_catalog)
+                    try:
+                        yield
+                    finally:
+                        group.cancel_scope.cancel()
+            else:
+                yield
         finally:
             studio.close()
-
-    server = MCPServer('RoutineKeel', version=__version__,
-                       instructions=(
-                           ENTRY_INSTRUCTION + ' '
-                           'Relay actual user replies through native questions or the same chat as text. '
-                           'Run a finalized workflow by workflow_id@version or use the installed workflow ID. '
-                           'Use authorized paths inside this local workspace.'
-                       ),
-                       lifespan=lifespan)
 
     def result(call, *, allow_pending=False):
         if not allow_pending and (error := product_upgrade_error(service.workspace.root)):
@@ -74,6 +75,19 @@ def create_server(workspace: Path | str, *, user_turn_source=None):
             return {'ok': False, 'error': {'code': 'UNEXPECTED_INTERNAL_ERROR',
                     'message': '本機工具發生未預期錯誤；請查看本機診斷紀錄。', 'error_id': None}}
 
+    options = {}
+    server_type = MCPServer
+    if named_workflow_tools:
+        from .mcp_workflow_tools import NamedWorkflowServer
+
+        server_type = NamedWorkflowServer
+        options = {'service': service, 'envelope': result}
+    server = server_type('RoutineKeel', version=__version__, instructions=(
+        ENTRY_INSTRUCTION + ' '
+        'Relay actual user replies through native questions or the same chat as text. '
+        'Run a finalized workflow by workflow_id@version or use the installed workflow ID. '
+        'Use authorized paths inside this local workspace.'
+    ), lifespan=lifespan, **options)
     @server.tool()
     def doctor() -> dict:
         """Inspect local runtime, Worker leases, queued age, SQLite visibility, and product integrity."""
@@ -115,6 +129,29 @@ def create_server(workspace: Path | str, *, user_turn_source=None):
     def describe_workflow(workflow_id: str) -> dict:
         """Describe one installed workflow and its declared capabilities."""
         return result(lambda: service.describe_workflow(workflow_id))
+
+    if workflow_tools or named_workflow_tools:
+        @server.tool()
+        def search_workflow_tools(query: str | None = None, cursor: str | None = None, limit: int = 10) -> dict:
+            """Find enabled workflow tool versions in this workspace without preparing or starting a Run."""
+            return result(lambda: service.workflow_tools.search(query, cursor, limit))
+
+        @server.tool()
+        def describe_workflow_tool(tool_ref: str) -> dict:
+            """Read the pinned input contract of one enabled workflow tool before preflight."""
+            return result(lambda: service.workflow_tools.describe(tool_ref))
+
+        @server.tool()
+        def plan_workflow_tool(tool_ref: str, contract_sha256: str, arguments: dict, case_id: str | None = None) -> dict:
+            """Preflight a pinned workflow tool using authorized workspace source and output paths."""
+            return result(lambda: service.plan_workflow_tool(tool_ref, contract_sha256, arguments, case_id=case_id))
+
+        @server.tool()
+        def submit_workflow_tool(tool_ref: str, contract_sha256: str, execution_spec_hash: str, scope_sha256: str,
+                                 arguments: dict, case_id: str | None = None, repeat: bool = False) -> dict:
+            """Queue a verified workflow tool plan. Returns a durable execution and receipt ID."""
+            return result(lambda: service.submit_workflow_tool(tool_ref, contract_sha256, execution_spec_hash,
+                                                               scope_sha256, arguments, case_id=case_id, repeat=repeat))
 
     @server.tool()
     def install_workflow(archive: str | None = None, draft_id: str | None = None,
@@ -227,5 +264,6 @@ def create_server(workspace: Path | str, *, user_turn_source=None):
     return server
 
 
-def run_stdio(workspace: Path | str, *, user_turn_source=None) -> None:
-    create_server(workspace, user_turn_source=user_turn_source).run(transport='stdio')
+def run_stdio(workspace: Path | str, *, user_turn_source=None, workflow_tools=False, named_workflow_tools=False) -> None:
+    create_server(workspace, user_turn_source=user_turn_source, workflow_tools=workflow_tools,
+                  named_workflow_tools=named_workflow_tools).run(transport='stdio')

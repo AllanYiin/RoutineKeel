@@ -28,7 +28,34 @@ def parser():
     commands = p.add_subparsers(dest='command')
     commands.add_parser('list', help='列出同層含 flow.json 的流程，不載入任務程式')
     commands.add_parser('ui', help='開啟本機圖形工作台；無圖形環境時仍可用 CLI')
-    commands.add_parser('mcp-stdio', help='啟動可選的本機 MCP stdio 工具入口')
+    c = commands.add_parser('mcp-stdio', help='啟動可選的本機 MCP stdio 工具入口')
+    c.add_argument('--workflow-tools', action='store_true', help='啟用工作流工具探索入口')
+    c.add_argument('--named-workflow-tools', action='store_true', help='啟用可更新的具名工作流工具清單')
+    c = commands.add_parser('workflow-tools', help='管理工作區的工作流工具登錄')
+    controls = c.add_subparsers(dest='tool_operation', required=True)
+    controls.add_parser('list', help='列出已登錄工具及可用狀態')
+    action = controls.add_parser('preview', help='預覽已安裝的精確工作流版本')
+    action.add_argument('workflow_reference')
+    action = controls.add_parser('enable', help='啟用已預覽的工作流工具契約')
+    action.add_argument('workflow_reference')
+    action.add_argument('--contract-sha256', required=True)
+    action.add_argument('--record-version', required=True, type=int)
+    for name, help_text in (('disable', '停用指定工具'), ('remove', '封存指定工具登錄')):
+        action = controls.add_parser(name, help=help_text)
+        action.add_argument('tool_ref')
+        action.add_argument('--record-version', required=True, type=int)
+    for name, help_text in (('plan', '預檢指定工作流工具'), ('submit', '依已查證的計畫入列')):
+        action = controls.add_parser(name, help=help_text)
+        action.add_argument('tool_ref')
+        action.add_argument('--contract-sha256', required=True)
+        action.add_argument('--input', required=True)
+        action.add_argument('--output')
+        action.add_argument('--case-id')
+        action.add_argument('--online', action='store_true')
+        if name == 'submit':
+            action.add_argument('--execution-spec-hash', required=True)
+            action.add_argument('--scope-sha256', required=True)
+            action.add_argument('--repeat', action='store_true', help='沿可信的使用者重做指示開啟新操作')
     c = commands.add_parser('studio', help='桌面對話訪談、實際答覆與續編')
     c.add_argument('operation')
     c.add_argument('--payload', default='{}', help='操作參數 JSON')
@@ -532,7 +559,8 @@ def main(argv=None, *, user_turn_source=None):
         if command == 'mcp-stdio':
             from .adapters.mcp_stdio import run_stdio
             try:
-                run_stdio(workspace.root, user_turn_source=user_turn_source)
+                run_stdio(workspace.root, user_turn_source=user_turn_source, workflow_tools=args.workflow_tools,
+                          named_workflow_tools=args.named_workflow_tools)
                 return 0
             except FlowError as exc:
                 print(f'{exc.code}: {exc}', file=sys.stderr)
@@ -572,6 +600,30 @@ def main(argv=None, *, user_turn_source=None):
             except FlowError as exc:
                 emit({'ok': False, 'error': {'code': exc.code, 'message': str(exc)}})
                 return 2
+        elif command == 'workflow-tools':
+            from getpass import getuser
+
+            from .dynamic_tools.contracts import fingerprint
+
+            registry = service.workflow_tools
+            if args.tool_operation == 'preview':
+                result = registry.preview(args.workflow_reference)
+            elif args.tool_operation == 'list':
+                result = registry.list_exposures()
+            elif args.tool_operation in {'plan', 'submit'}:
+                params = {'source': args.input, 'output': args.output, 'offline': not args.online}
+                if args.tool_operation == 'plan':
+                    result = service.plan_workflow_tool(args.tool_ref, args.contract_sha256, params, case_id=args.case_id)
+                else:
+                    result = service.submit_workflow_tool(args.tool_ref, args.contract_sha256, args.execution_spec_hash,
+                                                          args.scope_sha256, params, case_id=args.case_id, repeat=args.repeat)
+            else:
+                actor_ref = fingerprint(['local_cli', str(workspace.root), getuser()])
+                if args.tool_operation == 'enable':
+                    result = registry.enable(args.workflow_reference, args.contract_sha256, args.record_version, actor_ref)
+                else:
+                    result = registry.deactivate(args.tool_ref, args.record_version, actor_ref,
+                                                 remove=args.tool_operation == 'remove')
         elif command == 'list':
             result = service.list_workflows()
         elif command == 'catalog':

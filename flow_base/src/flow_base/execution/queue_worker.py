@@ -67,6 +67,13 @@ def run_queue_worker(workspace, *, once=False, poll_interval=0.5, idle_timeout=0
                     return {'status': 'stopped', 'processed': completed}
                 continue
             try:
+                authority = store.workflow_tool(item)
+                if authority is not None:
+                    from ..dynamic_tools.invocation import source_fingerprint
+
+                    if authority['material_sha256'] != source_fingerprint(service.workspace.root, item['source'],
+                                                                         authority['source_kind']):
+                        raise FlowError('RUN_SPEC_MISMATCH', '排隊期間工作流素材已變更，請重新預檢。')
                 started = service.start_workflow(StartRequest(
                     task=item['workflow_id'], source=Path(item['source']),
                     output=Path(item['output']), overrides=json.loads(item['overrides_json']),

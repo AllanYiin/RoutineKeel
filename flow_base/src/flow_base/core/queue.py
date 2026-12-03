@@ -9,7 +9,8 @@ from contextlib import closing
 from datetime import UTC, datetime
 
 from ..runtime import FlowError, canonical, digest
-from ..storage.handoff_receipts import append_receipt, committed_receipt, receipt
+from ..storage.handoff_receipts import append_receipt, committed_receipt
+from ..storage.handoff_receipts import receipt as read_receipt
 
 EXECUTION_ID = re.compile(r'^execution_[a-f0-9]{32}$')
 TERMINAL = frozenset({'succeeded', 'failed', 'interrupted', 'cancelled'})
@@ -33,7 +34,26 @@ def queue_claim_receipt(db, execution_id, token):
 
 def submission_receipt(db, queued):
     operation_key = digest(queued['idempotency_key']) if queued['idempotency_key'] is not None else queued['execution_id']
-    return committed_receipt(db, issuer=RECEIPT_ISSUER, stage=SUBMISSION_STAGE, operation_key=operation_key)
+    return read_receipt(db, issuer=RECEIPT_ISSUER, stage=SUBMISSION_STAGE, operation_key=operation_key, status='committed')
+
+
+_REQUEST_FIELDS = ('workflow_id', 'flow_id', 'source', 'output', 'overrides_json', 'offline', 'execution_spec_hash')
+
+
+def _submission_scope(parent, queued):
+    if parent is None:
+        if (queued['idempotency_key'] or '').startswith('workflow-tool:'):
+            raise FlowError('DELIVERY_INVALID', '原始工作流工具提交收據不存在。')
+        return None, None
+    try:
+        evidence = json.loads(parent['evidence_json'])
+        scope = {key: evidence[key] for key in ('conversation_case', 'workflow_tool') if key in evidence}
+        request = {field: queued[field] for field in _REQUEST_FIELDS}
+        if evidence.get('execution_id') != queued['execution_id'] or parent['input_sha256'] != digest({**request, **scope}):
+            raise ValueError('receipt scope')
+    except (ValueError, TypeError, AttributeError, KeyError) as exc:
+        raise FlowError('DELIVERY_INVALID', '待執行工作與原始提交收據不符。') from exc
+    return scope.get('conversation_case'), scope.get('workflow_tool')
 
 
 def _supersede_claim(db, execution_id, token, reason):
@@ -53,11 +73,15 @@ class QueueStore:
         self.runtime = runtime
 
     def submit(self, *, workflow_id, flow_id, source, output, overrides,
-               offline, spec_hash, idempotency_key=None, conversation_case=None):
+               offline, spec_hash, idempotency_key=None, conversation_case=None, workflow_tool=None):
         self.runtime.initialize()
         inputs = {'workflow_id': workflow_id, 'flow_id': flow_id, 'source': str(source), 'output': str(output),
                   'overrides_json': canonical(overrides), 'offline': int(offline), 'execution_spec_hash': spec_hash}
-        input_sha256 = digest(inputs if conversation_case is None else {**inputs, "conversation_case": conversation_case})
+        scope = {
+            **({'conversation_case': conversation_case} if conversation_case is not None else {}),
+            **({'workflow_tool': workflow_tool} if workflow_tool is not None else {}),
+        }
+        input_sha256 = digest({**inputs, **scope})
         operation_key = digest(idempotency_key) if idempotency_key is not None else None
         with closing(self.runtime.connect()) as db:
             db.execute('BEGIN IMMEDIATE')
@@ -68,20 +92,27 @@ class QueueStore:
                     if any(previous[field] != value for field, value in inputs.items()):
                         db.rollback()
                         raise FlowError('IDEMPOTENCY_CONFLICT', '相同提交鍵的工作規格不同')
-                    receipt = committed_receipt(db, issuer=RECEIPT_ISSUER, stage=SUBMISSION_STAGE,
-                                                operation_key=operation_key)
-                    if conversation_case is not None and (receipt is None or receipt['input_sha256'] != input_sha256):
+                    receipt = submission_receipt(db, previous)
+                    if workflow_tool is not None:
+                        previous_case, previous_tool = _submission_scope(receipt, previous)
+                        if previous_tool != workflow_tool or (previous_case or {}).get('case_id') != (conversation_case or {}).get('case_id'):
+                            raise FlowError('IDEMPOTENCY_CONFLICT', '相同提交鍵已綁定不同工作流授權')
+                    elif scope and (receipt is None or receipt['input_sha256'] != input_sha256):
                         db.rollback()
                         raise FlowError('IDEMPOTENCY_CONFLICT', '相同提交鍵已綁定不同案件或使用者事件')
-                    if receipt is not None and receipt['input_sha256'] != input_sha256:
+                    elif receipt is not None and receipt['input_sha256'] != input_sha256:
                         raise FlowError('SCHEMA_MISMATCH', '待執行工作與原提交收據指紋不同')
                     db.commit()
                     return {**dict(previous), 'receipt_id': receipt['receipt_id'] if receipt else None}
+            if workflow_tool is not None:
+                from ..dynamic_tools.registry import check_exposure
+
+                check_exposure(db, workflow_tool)
             execution_id = 'execution_' + uuid.uuid4().hex
             receipt_scope = {'issuer': RECEIPT_ISSUER, 'stage': SUBMISSION_STAGE,
                              'operation_key': operation_key or execution_id, 'input_sha256': input_sha256,
                              'evidence': {'execution_id': execution_id, 'workflow_id': workflow_id, 'flow_id': flow_id,
-                                          **({'conversation_case': conversation_case} if conversation_case else {})}}
+                                          **scope}}
             intent = append_receipt(db, status='intent', **receipt_scope)
             db.execute('INSERT INTO execution_queue('
                        'execution_id,workflow_id,flow_id,source,output,overrides_json,offline,'
@@ -111,34 +142,35 @@ class QueueStore:
 
     def conversation_case(self, execution_id):
         row = self.get(execution_id)
-        key = digest(row['idempotency_key']) if row['idempotency_key'] is not None else execution_id
         with closing(self.runtime.connect()) as db:
-            stored = receipt(db, issuer=RECEIPT_ISSUER, stage=SUBMISSION_STAGE, operation_key=key, status='committed')
-        if stored is None:
-            return None
-        try:
-            evidence = json.loads(stored["evidence_json"])
-            if not isinstance(evidence, dict):
-                raise TypeError("invalid receipt")
-        except (ValueError, TypeError) as exc:
-            raise FlowError("DELIVERY_INVALID", "原始提交收據無法讀取") from exc
-        case = evidence.get("conversation_case")
-        if case is None:
-            return None
-        inputs = {
-            field: row[field] for field in (
-                "workflow_id", "flow_id", "source", "output", "overrides_json", "offline", "execution_spec_hash",
-            )
-        }
-        if (
-            not isinstance(case, dict)
-            or evidence.get("execution_id") != execution_id
-            or not isinstance(case.get("case_id"), str)
-            or case.get("intent") != "formal"
-            or stored["input_sha256"] != digest({**inputs, "conversation_case": case})
-        ):
+            case, _ = _submission_scope(submission_receipt(db, row), row)
+        if case and (not isinstance(case, dict) or not isinstance(case.get('case_id'), str) or case.get('intent') != 'formal'):
             raise FlowError("DELIVERY_INVALID", "交付案件與原始提交收據不符")
         return case
+
+    def workflow_tool(self, queued):
+        if not (queued['idempotency_key'] or '').startswith('workflow-tool:'):
+            return None
+        with closing(self.runtime.connect()) as db:
+            _, authority = _submission_scope(submission_receipt(db, queued), queued)
+        return authority
+
+    def check_workflow_tool_for_run(self, run_id):
+        """Check authority before an unclaimed graph operation, under the package lock."""
+        if run_id is None:
+            return
+        from ..dynamic_tools.registry import check_exposure
+
+        with closing(self.runtime.connect()) as db:
+            queued = db.execute("""SELECT q.* FROM execution_queue q
+                WHERE q.run_id = ? OR q.execution_id = (
+                    SELECT substr(e.idempotency_key, 11) FROM run_executions e
+                    WHERE e.run_id = ? AND e.idempotency_key LIKE 'execution:%'
+                ) LIMIT 1""", (run_id, run_id)).fetchone()
+            if queued is not None:
+                _, authority = _submission_scope(submission_receipt(db, queued), queued)
+                if authority is not None:
+                    check_exposure(db, authority)
 
     def next_item(self):
         with closing(self.runtime.connect()) as db:
@@ -166,6 +198,17 @@ class QueueStore:
             if row['status'] == 'dispatching' and row['worker_token'] != token:
                 _supersede_claim(db, execution_id, row['worker_token'], 'WORKER_RECLAIMED')
             parent = submission_receipt(db, row)
+            try:
+                _, workflow_tool = _submission_scope(parent, row)
+                if workflow_tool:
+                    from ..dynamic_tools.registry import check_exposure
+
+                    check_exposure(db, workflow_tool)
+            except FlowError as exc:
+                db.execute("UPDATE execution_queue SET status='failed',finished_at=?,lease_expires_at=NULL,error_code=? "
+                           "WHERE execution_id=?", (utc_now(), exc.code, execution_id))
+                db.commit()
+                return None
             evidence = {'execution_id': execution_id, 'flow_id': row['flow_id'],
                         'previous_status': row['status'], 'worker_token_sha256': digest(token)}
             fields = {'issuer': RECEIPT_ISSUER, 'stage': CLAIM_STAGE,

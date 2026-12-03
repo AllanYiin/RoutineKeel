@@ -157,12 +157,12 @@ def submit_workflow(service, request):
     return service._submit_workflow(request)
 
 
-def _submit_workflow(service, request):
+def _submit_workflow(service, request, *, planned_result=None, workflow_tool=None):
     from .queue import QueueStore
 
     request = SubmitRequest.model_validate(request)
     case = check_request_case(service, request, dispatch=True)
-    planned = service.plan_workflow(PlanRequest(**request.model_dump(
+    planned = planned_result if planned_result is not None else service.plan_workflow(PlanRequest(**request.model_dump(
         exclude={'idempotency_key', 'expected_spec_hash'})))
     if (planned.plan.get('blocked') or not planned.plan.get('ready_to_prepare')) and (
         case or not _binding_drift_only(planned.plan)
@@ -188,7 +188,7 @@ def _submit_workflow(service, request):
         conversation_case=(
             {key: case[key] for key in ("case_id", "intent", "work_id", "active_user_event_id")}
             if case else None
-        ))
+        ), workflow_tool=workflow_tool)
     return SubmitResult(execution_id=row['execution_id'], receipt_id=row['receipt_id'], status=row['status'],
                         run_id=row['run_id'], submitted_at=row['submitted_at'],
                         execution_spec_hash=row['execution_spec_hash'],
