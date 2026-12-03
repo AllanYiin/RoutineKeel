@@ -65,7 +65,12 @@ def worker(action, suite, output):
 
     class MatchSample:
         def pytest_collection_finish(self, session):
-            if sorted(item.nodeid for item in session.items) != sorted(node_ids):
+            collected = []
+            for item in session.items:
+                relative_path = item.path.resolve().relative_to(ROOT).as_posix()
+                _, separator, test_id = item.nodeid.partition("::")
+                collected.append(f"{relative_path}{separator}{test_id}")
+            if sorted(collected) != sorted(node_ids):
                 pytest.exit(
                     "Collected tests do not match the recorded sample.", returncode=4
                 )
