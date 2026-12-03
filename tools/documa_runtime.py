@@ -8,6 +8,7 @@ import platform
 import shutil
 import subprocess
 import sys
+import time
 import urllib.request
 from pathlib import Path
 
@@ -69,13 +70,21 @@ def cached_asset(url, digest, cached, local=None):
             shutil.copyfile(candidate, cached)
         else:
             pending = cached.with_suffix(cached.suffix + ".download")
-            with (
-                urllib.request.urlopen(url, timeout=120) as response,
-                pending.open("wb") as stream,
-            ):
-                shutil.copyfileobj(response, stream)
-            verify(pending, digest)
-            pending.replace(cached)
+            for attempt in range(3):
+                try:
+                    with (
+                        urllib.request.urlopen(url, timeout=120) as response,
+                        pending.open("wb") as stream,
+                    ):
+                        shutil.copyfileobj(response, stream)
+                    verify(pending, digest)
+                    pending.replace(cached)
+                    break
+                except (OSError, ValueError):
+                    pending.unlink(missing_ok=True)
+                    if attempt == 2:
+                        raise
+                    time.sleep(2**attempt)
     verify(cached, digest)
     return cached
 
