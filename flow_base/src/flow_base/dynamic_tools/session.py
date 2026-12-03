@@ -179,6 +179,8 @@ class ToolSessionStore:
         prefix,
         history,
         definitions,
+        *,
+        allow_new_items=True,
     ):
         with self._transaction() as db:
             snapshot = self._bound_snapshot(db, owner, key, host_sha256)
@@ -245,6 +247,11 @@ class ToolSessionStore:
             if len(new) > 4 or len(loaded) > 16:
                 raise FlowError(
                     "TOOL_APPEND_LIMIT", "本次或本會話的新增工具數已達上限。"
+                )
+            if new and not allow_new_items:
+                raise FlowError(
+                    "TOOL_APPEND_POSITION_UNSUPPORTED",
+                    "此會話位置無法追加工具，請使用固定 MCP 入口。",
                 )
             appended = [item for _, _, item in new]
             outgoing = [*history, *appended]

@@ -87,11 +87,27 @@ def _request_parts(host, body):
             "TOOL_SESSION_UNVERIFIED",
             "Claude API 追加工具需要已驗證的功能及固定核心工具。",
         )
-    return (
-        tools,
-        {name: body.get(name) for name in _PREFIX_FIELDS[host.provider]},
-        history,
-    )
+    prefix = {name: body.get(name) for name in _PREFIX_FIELDS[host.provider]}
+    text = body.get("text")
+    if (
+        host.provider == "openai_responses"
+        and isinstance(text, dict)
+        and text.get("format") is not None
+    ):
+        prefix["text.format"] = text["format"]
+    return tools, prefix, history
+
+
+def _can_append_at_tail(provider, history):
+    if provider != "anthropic_messages":
+        return True
+    # Consecutive system messages share the placement rule of the whole section.
+    for message in reversed(history):
+        if not isinstance(message, dict):
+            return False
+        if message.get("role") != "system":
+            return message.get("role") == "user"
+    return False
 
 
 def _append_item(provider, contract):
@@ -208,9 +224,14 @@ class PromptToolLoader:
                 prefix,
                 history,
                 definitions,
+                allow_new_items=_can_append_at_tail(host.provider, history),
             )
         except FlowError as error:
-            if error.code not in {"TOOL_APPEND_LIMIT", "TOOL_PREFIX_CHANGED"}:
+            if error.code not in {
+                "TOOL_APPEND_LIMIT",
+                "TOOL_APPEND_POSITION_UNSUPPORTED",
+                "TOOL_PREFIX_CHANGED",
+            }:
                 raise
             return PreparedToolRequest(
                 request_ref, "fixed_mcp", "unavailable", None, error.code

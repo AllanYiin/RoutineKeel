@@ -189,3 +189,81 @@ def test_revocation_before_model_send_rejects_pending_tool_definition(workspace)
     registry.deactivate(copier, record["record_version"], "local-fixture")
     assert not loader.mark_dispatched(owner, key, host, prepared)
     assert loader.resume(owner, key, host)["appends"][0]["state"] == "rejected"
+
+
+def test_openai_format_changes_are_not_classified_as_append_only(workspace):
+    loader, copier, _ = _fixture(workspace)
+    host = _host("openai_responses")
+    owner = SessionOwner("format-fixture", "f" * 40)
+    _, template = _body(host.provider)
+    original = {**template, "text": {"format": {"type": "text"}}}
+    changed = {**original, "text": {"format": {"type": "json_object"}}}
+    key = loader.begin(owner, host, original)
+    fallback = loader.prepare(owner, key, host, "changed-format", changed, [copier])
+    assert (fallback.mode, fallback.body, fallback.fallback_reason) == (
+        "fixed_mcp",
+        None,
+        "TOOL_PREFIX_CHANGED",
+    )
+    prepared = loader.prepare(owner, key, host, "original-format", original, [copier])
+    assert prepared.body["text"] == original["text"]
+    with pytest.raises(FlowError):
+        loader.mark_dispatched(
+            owner,
+            key,
+            host,
+            replace(prepared, body={**prepared.body, "text": changed["text"]}),
+        )
+    assert loader.mark_dispatched(owner, key, host, prepared)
+
+
+@pytest.mark.parametrize(
+    "invalid_tail",
+    [
+        {"role": "assistant", "content": "Previous answer."},
+        {
+            "role": "assistant",
+            "content": [
+                {"type": "tool_use", "id": "toolu_1", "name": "lookup", "input": {}}
+            ],
+        },
+        {
+            "role": "assistant",
+            "content": [
+                {
+                    "type": "web_search_tool_result",
+                    "tool_use_id": "srvtoolu_1",
+                    "content": [],
+                }
+            ],
+        },
+    ],
+    ids=["completed-assistant", "awaiting-tool-result", "paused-server-tool"],
+)
+def test_anthropic_checks_append_boundary_without_staging_a_request(
+    workspace, invalid_tail
+):
+    loader, copier, _ = _fixture(workspace)
+    host = _host("anthropic_messages")
+    owner = SessionOwner("anthropic-placement-fixture", "a" * 40)
+    history, body = _body(host.provider)
+    key = loader.begin(owner, host, body)
+    blocked = {**body, history: [*body[history], invalid_tail]}
+    fallback = loader.prepare(owner, key, host, "mid-assistant", blocked, [copier])
+    assert (fallback.mode, fallback.body, fallback.fallback_reason) == (
+        "fixed_mcp",
+        None,
+        "TOOL_APPEND_POSITION_UNSUPPORTED",
+    )
+    assert loader.resume(owner, key, host)["appends"] == []
+    boundary = {
+        **body,
+        history: [
+            *body[history],
+            {"role": "system", "content": "Trusted host context."},
+        ],
+    }
+    prepared = loader.prepare(owner, key, host, "user-boundary", boundary, [copier])
+    assert prepared.body[history][:-1] == boundary[history]
+    assert prepared.body[history][-1]["role"] == "system"
+    assert loader.mark_dispatched(owner, key, host, prepared)
