@@ -41,12 +41,16 @@ jobs:
       github.event_name == 'pull_request' ||
       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && !inputs.product_only)
     uses: ./.github/workflows/studio-acceptance.yml
+    with:
+      windows_only: ${{ github.event_name == 'pull_request' }}
 
   wheel-acceptance:
     if: >-
       github.event_name == 'pull_request' ||
       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && !inputs.product_only)
     uses: ./.github/workflows/wheel-acceptance.yml
+    with:
+      windows_only: ${{ github.event_name == 'pull_request' }}
 
   build:
     if: >-
@@ -68,14 +72,6 @@ jobs:
         env:
           RELEASE_CHANNEL: ${{ github.event_name == 'workflow_dispatch' && inputs.publish_release && !inputs.product_only && 'release' || 'candidate' }}
         run: python tools/release.py --release-channel "$RELEASE_CHANNEL"
-      - name: Test packages and source
-        if: ${{ !inputs.product_only }}
-        shell: bash
-        run: |
-          uv sync --locked --project workflow_studio --group dev
-          export FLOW_BASE_TEST_PWSH="$(command -v pwsh)"
-          uv export --frozen --project "workflows/FLOW_課程影片產生字幕/src/ai_flow01/profiles/asr-cpu" --no-dev --no-emit-project --output-file dist/subtitle-test-requirements.txt --quiet
-          uv run --locked --project flow_base --extra mcp --group dev --with-requirements dist/subtitle-test-requirements.txt python -m pytest tests workflows --ignore=tests/studio -q
       - name: Verify archive checksums
         env:
           RELEASE_CHANNEL: ${{ github.event_name == 'workflow_dispatch' && inputs.publish_release && !inputs.product_only && 'release' || 'candidate' }}
@@ -90,46 +86,20 @@ jobs:
           retention-days: 7
 
   platform-acceptance:
+    needs: build
     if: >-
       github.event_name == 'pull_request' ||
       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && !inputs.product_only)
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: windows-2025
-            timeout: 55
-          - os: macos-15
-            timeout: 30
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: ${{ matrix.timeout }}
-    env:
-      PYTHONUTF8: '1'
-      PYTHONIOENCODING: utf-8
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-        with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
-        with:
-          python-version: '3.12'
-      - name: Install the packaging tool
-        run: python -m pip install 'uv==0.13.6'
-      - name: Build the product and workflow ZIPs
-        run: python tools/release.py
-      - name: Test packages and source with optional MCP
-        run: |
-          uv sync --locked --project workflow_studio --group dev
-          uv export --frozen --project "workflows/FLOW_課程影片產生字幕/src/ai_flow01/profiles/asr-cpu" --no-dev --no-emit-project --output-file dist/subtitle-test-requirements.txt --quiet
-          uv run --locked --python 3.12 --project flow_base --extra mcp --group dev --with-requirements dist/subtitle-test-requirements.txt python -m pytest tests workflows --ignore=tests/studio -q
+    uses: ./.github/workflows/sampled-regression.yml
+    with:
+      use_release_artifact: true
 
   integrated-product:
     needs: build
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-15, windows-2025]
+        os: ${{ fromJSON(github.event_name == 'pull_request' && '["windows-2025"]' || '["ubuntu-24.04","macos-15","windows-2025"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:

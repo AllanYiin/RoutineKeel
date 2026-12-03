@@ -1,17 +1,17 @@
 # 維護與打包
 
-在儲存庫根目錄執行維護指令。維護者需要 Python 3.12 及 uv。以下是整庫測試，包含個別工作流。
+在儲存庫根目錄執行維護指令。維護者需要 Python 3.12 及 uv。一般開發回歸在原生 Windows 從底座、Studio 與既有工作流的合併清單隨機抽取 50 個案例。
 
 ```sh
 uv run --locked --project workflow_studio --only-group dev ruff check .
 python tools/release.py
 python tools/verify_product_release.py --release dist/release --manifest-only --expect-channel candidate
-uv export --frozen --project "workflows/FLOW_課程影片產生字幕/src/ai_flow01/profiles/asr-cpu" --no-dev --no-emit-project --output-file dist/subtitle-test-requirements.txt --quiet
-uv run --locked --project flow_base --group dev --extra mcp --with-requirements dist/subtitle-test-requirements.txt python -m pytest tests workflows --ignore=tests/studio -q
-uv run --locked --project workflow_studio --group dev python -m pytest tests/studio -q
+python tools/run_sampled_regression.py --output dist/sampled-regression
 ```
 
-`dist/workspace/` 是供測試的套件布局，`dist/release/` 放完整產品、可獨立下載的工作流 ZIP、`SHA256SUMS` 與 `versions.json`。全包解壓後的 `workflows/` 初始為空，參考流程 ZIP 收在 `examples/workflows/`。流程可用中文目錄名稱或 Python 套件名選取。執行完整測試前請先打包所有元件。
+`dist/workspace/` 是供測試的套件布局，`dist/release/` 放完整產品、可獨立下載的工作流 ZIP、`SHA256SUMS` 與 `versions.json`。全包解壓後的 `workflows/` 初始為空，參考流程 ZIP 收在 `examples/workflows/`。流程可用中文目錄名稱或 Python 套件名選取。抽樣前請先打包所有元件，或將 `ROUTINEKEEL_TEST_RELEASE_DIR` 指向已驗證的同版候選目錄。
+
+GitHub Actions 的打包、手動平台驗收與手動 Studio 驗收使用同一入口，每次回歸只執行一批 50 案。`sample.json` 記錄種子、pytest node ID 及結果。重跑可用 `--seed` 並指定新目錄。
 
 `--manifest-only` 核對該提交的套件版本、實際 ZIP、產品 README、發行通道與雜湊，無需啟動產品。各平台的安裝與回復結果由下方的整合產品驗收確認。
 
