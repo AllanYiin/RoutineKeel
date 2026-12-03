@@ -149,7 +149,7 @@ def test_router_shares_configured_budget_across_distinct_jobs_and_keeps_lost_req
         calls.append(args)
         raise ConnectionError("fixture response lost")
 
-    task = ws.task("ai_flow02")
+    task = ws.task("fixture_copy")
     with pytest.raises(ConnectionError, match="response lost"):
         model_intent(ws, "first request", transport=transport, selected=task)
     for text, code in (("first request", "LLM_UNCERTAIN"), ("different request", "BUDGET_EXHAUSTED")):
@@ -179,7 +179,7 @@ def test_provider_retry_after_is_shared_before_reserving_another_route(workspace
         "enabled": True, "model": "fixture", "pricing_verified": True, "pricing_note": "fixture pricing",
         "budget_usd": 0.25, "input_usd_per_million": 1, "output_usd_per_million": 2,
     })
-    task = ws.task("ai_flow02")
+    task = ws.task("fixture_copy")
     headers = Message()
     headers["Retry-After"] = "10"
     submissions = []
@@ -192,12 +192,12 @@ def test_provider_retry_after_is_shared_before_reserving_another_route(workspace
         model_intent(ws, "limited route", transport=transport, selected=task)
     second = Workspace(workspace)
     with pytest.raises(FlowError) as cooldown:
-        model_intent(second, "another route", transport=transport, selected=second.task("ai_flow02"))
+        model_intent(second, "another route", transport=transport, selected=second.task("fixture_copy"))
     assert cooldown.value.code == "LLM_RATE_LIMITED" and cooldown.value.details["retry_after_seconds"] == 10
     assert len(submissions) == 1 and len(DispatchBudget(ws.runtime).pending()) == 1
     stamp += 10
     with pytest.raises(HTTPError, match="fixture limited"):
-        model_intent(second, "another route", transport=transport, selected=second.task("ai_flow02"))
+        model_intent(second, "another route", transport=transport, selected=second.task("fixture_copy"))
     assert len(submissions) == 2
 
 

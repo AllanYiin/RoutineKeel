@@ -64,13 +64,13 @@ def verify_draft(saved, reopened):
     return {'same_work': True, 'revision': reopened['revision'], 'status': reopened['status']}
 
 
-async def queue_probe(client, workspace, timeout):
+async def queue_probe(client, workspace, timeout, workflow_id):
     from flow_base.core.service import WorkflowService
 
     source = workspace / 'rk03-input.txt'
     destination = workspace / 'rk03-result'
     source.write_bytes(FIXTURE)
-    arguments = {'workflow_id': 'ai_flow02', 'source': str(source), 'output': str(destination), 'offline': True}
+    arguments = {'workflow_id': workflow_id, 'source': str(source), 'output': str(destination), 'offline': True}
     plan = await call(client, 'plan_workflow', **arguments)
     observer = WorkflowService(workspace)
     ready = workspace / 'rk03-worker-ready'
@@ -129,7 +129,7 @@ async def queue_probe(client, workspace, timeout):
     )
 
 
-async def capture(workspace, timeout):
+async def capture(workspace, timeout, workflow_id):
     from mcp import Client, StdioServerParameters
 
     args = ['-I', '-B', '-X', 'utf8', '-m', 'flow_base', '--workspace', str(workspace), 'mcp-stdio']
@@ -170,7 +170,7 @@ async def capture(workspace, timeout):
                 rows.append(observation(phase, duration, {**verify_draft(draft, resumed), 'action': next_action},
                                         declared_actions=actions))
                 phase = 'queue_first_progress'
-                rows.extend(await queue_probe(client, workspace, timeout))
+                rows.extend(await queue_probe(client, workspace, timeout, workflow_id))
     except Exception as exc:  # noqa: BLE001 - retain every result before recording the failing phase.
         status = 'timeout' if isinstance(exc, TimeoutError) else 'failed'
         rows.append({'scenario': phase, 'status': status, 'diagnostic': failure_text(exc)})
@@ -200,12 +200,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('workspace', type=Path)
     parser.add_argument('--worker', type=Path)
+    parser.add_argument('--workflow-id')
     parser.add_argument('--timeout', type=float, default=40)
     args = parser.parse_args()
     if args.worker:
         worker(args.workspace, args.worker)
     else:
-        rows = asyncio.run(capture(args.workspace, args.timeout))
+        if not args.workflow_id:
+            parser.error('--workflow-id is required for the queue probe')
+        rows = asyncio.run(capture(args.workspace, args.timeout, args.workflow_id))
         print(json.dumps({'observations': rows, 'python': sys.version.split()[0], 'sqlite': sqlite3.sqlite_version},
                          ensure_ascii=True, allow_nan=False))
 

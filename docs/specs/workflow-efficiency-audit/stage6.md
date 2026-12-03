@@ -4,7 +4,7 @@
 
 ## 目標與前置條件
 
-從儲存庫根目錄讀取 `dist/candidate-workflow-efficiency-audit-stage6/release/versions.json` 與 `SHA256SUMS`。完整 ZIP 內含底座及 Studio，範例流程在 `examples/workflows/`。分裝 ZIP 可部署到自己的隔離工作區。維持原工作區、前版 ZIP 及對應的 SQLite 備份，讓候選和原版可以分開執行。
+從儲存庫根目錄讀取 `dist/candidate-workflow-efficiency-audit-stage6/release/versions.json` 與 `SHA256SUMS`。在隔離工作區解壓完整 ZIP。維持原工作區、前版 ZIP 及對應的 SQLite 備份，讓候選和原版可以分開執行。
 
 ```powershell
 Get-FileHash 'dist/candidate-workflow-efficiency-audit-stage6/release/RoutineKeel-workspace-0.3.0.zip' -Algorithm SHA256

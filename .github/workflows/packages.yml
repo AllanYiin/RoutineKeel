@@ -68,7 +68,7 @@ jobs:
           python-version: '3.12'
       - name: Install the packaging tool
         run: python -m pip install 'uv==0.13.6'
-      - name: Build the product and workflow ZIPs
+      - name: Build the product ZIP
         env:
           RELEASE_CHANNEL: ${{ github.event_name == 'workflow_dispatch' && inputs.publish_release && !inputs.product_only && 'release' || 'candidate' }}
         run: python tools/release.py --release-channel "$RELEASE_CHANNEL"

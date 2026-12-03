@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 466" role="img" aria-labelledby="title desc">
+  <title id="title">RoutineKeel 工具探索、載入與執行</title>
+  <desc id="desc">Codex 與 Claude Code 走固定的 MCP 入口。受管請求由工作階段快照追加工具定義。工具呼叫經過底座的即時授權後才入列，快取量測獨立記錄。</desc>
+  <rect width="1040" height="466" rx="16" fill="#f1f5f9"/>
+  <g font-family="Noto Sans TC, Microsoft JhengHei, sans-serif" fill="#172b42">
+    <text x="32" y="42" font-size="24" font-weight="700">工具探索、載入與執行</text>
+    <g fill="#fff" stroke="#a8bed0" stroke-width="1.4">
+      <rect x="32" y="83" width="256" height="72" rx="10"/>
+      <rect x="392" y="83" width="256" height="72" rx="10"/>
+      <rect x="752" y="83" width="256" height="72" rx="10"/>
+      <rect x="32" y="225" width="256" height="72" rx="10"/>
+      <rect x="392" y="225" width="256" height="72" rx="10" fill="#eaf3fd" stroke="#1459a6" stroke-width="1.8"/>
+      <rect x="752" y="225" width="256" height="72" rx="10"/>
+      <rect x="32" y="367" width="256" height="66" rx="10"/>
+      <rect x="392" y="367" width="256" height="66" rx="10"/>
+      <rect x="752" y="367" width="256" height="66" rx="10"/>
+    </g>
+    <g fill="none" stroke="#376588" stroke-width="1.7">
+      <path d="M288 121H390"/><path d="M648 121H750"/>
+      <path d="M520 155V223"/><path d="M880 155V223"/>
+      <path d="M288 261H390"/><path d="M750 261H650"/>
+      <path d="M520 297V365"/><path d="M648 400H750"/>
+      <path d="M160 367V299"/><path d="M880 297V365" stroke-dasharray="5 4"/>
+    </g>
+    <path d="M382 117L390 121 382 125Z M742 117L750 121 742 125Z M516 215L520 223 524 215Z M876 215L880 223 884 215Z M382 257L390 261 382 265Z M658 257L650 261 658 265Z M516 357L520 365 524 357Z M742 396L750 400 742 404Z M156 307L160 299 164 307Z M876 357L880 365 884 357Z" fill="#376588"/>
+    <g font-size="16" font-weight="700">
+      <text x="50" y="112">Codex、Claude Code</text>
+      <text x="410" y="112">Dynamic MCP</text>
+      <text x="770" y="112">會話工具快照</text>
+      <text x="50" y="254">動態工具清冊</text>
+      <text x="410" y="254">底座即時驗證與授權</text>
+      <text x="770" y="254">受管宿主的追加式載入</text>
+      <text x="50" y="395">已驗證的安裝與公開契約</text>
+      <text x="410" y="395">持久入列、執行與收據</text>
+      <text x="770" y="395">成果查證與診斷</text>
+    </g>
+    <g font-size="13" fill="#344f68">
+      <text x="50" y="136">共用探索與執行介面</text>
+      <text x="410" y="136">固定入口及具名工具清單</text>
+      <text x="770" y="136">固定前綴、版本及追加序列</text>
+      <text x="50" y="278">精確版本、啟停及查詢</text>
+      <text x="410" y="278">版本、資格、案件、授權</text>
+      <text x="770" y="278">僅限已驗證的供應商能力</text>
+      <text x="50" y="417">工作流工具契約來源</text>
+      <text x="410" y="417">沿用 Worker 與執行識別</text>
+      <text x="770" y="417">正式交付及快取用量證據</text>
+      <text x="327" y="112">探索</text>
+      <text x="674" y="112">受管對接</text>
+      <text x="532" y="193">呼叫</text>
+      <text x="892" y="193">追加</text>
+      <text x="327" y="253">核對</text>
+      <text x="687" y="253">呼叫</text>
+      <text x="532" y="335">入列</text>
+      <text x="687" y="391">回執</text>
+      <text x="172" y="335">投影</text>
+      <text x="892" y="335">量測</text>
+    </g>
+  </g>
+</svg>

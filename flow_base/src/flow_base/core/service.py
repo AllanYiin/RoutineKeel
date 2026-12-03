@@ -54,6 +54,37 @@ class WorkflowService:
     def list_workflows(self):
         return service_queries.list_workflows(self)
 
+    @property
+    def workflow_tools(self):
+        from ..dynamic_tools.registry import WorkflowToolRegistry
+
+        return WorkflowToolRegistry(self.workspace)
+
+    @property
+    def prompt_tool_loader(self):
+        from ..adapters.prompt_tool_loading import PromptToolLoader
+
+        return PromptToolLoader(self)
+
+    @property
+    def prompt_cache(self):
+        from ..efficiency.prompt_cache import PromptCacheStore
+
+        return PromptCacheStore(self.workspace)
+
+    def plan_workflow_tool(self, tool_ref, contract_sha256, arguments, *, case_id=None):
+        from ..dynamic_tools.invocation import plan_workflow_tool
+
+        return plan_workflow_tool(self, tool_ref, contract_sha256, arguments, case_id)
+
+    @package_operation
+    def submit_workflow_tool(self, tool_ref, contract_sha256, execution_spec_hash, scope_sha256, arguments, *, case_id=None,
+                             repeat=False):
+        from ..dynamic_tools.invocation import submit_workflow_tool
+
+        return submit_workflow_tool(self, tool_ref, contract_sha256, execution_spec_hash, scope_sha256, arguments,
+                                    case_id, repeat=repeat)
+
     def agent_workflow(self, **identifiers):
         if identifiers.get("case_action") is not None:
             from .conversation_cases import case_view

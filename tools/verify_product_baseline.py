@@ -142,13 +142,14 @@ def exercise(profile, args, output, sums, env):
             "contract_seconds": contract, "start_seconds": start, "work_id": draft["work_id"],
             "project_id": draft["project_id"], "revision": draft["revision"],
         }
-    if profile != "studio":
-        example_name = next(name for name in sums if name.startswith("flow_copy-"))
-        example, _ = release_package(args.release, example_name, sums)
+    if profile != "studio" and args.workflow_archive:
+        example = args.workflow_archive
+        if file_hash(example) != args.workflow_sha256:
+            raise ValueError("Baseline workflow archive checksum mismatch")
         extract(example, workspace)
         source = reports / "input.txt"
         source.write_text("RoutineKeel product migration baseline\n", encoding="utf-8")
-        replay, completed = cli("run-copy", "run", "--task", "ai_flow02", "--input", source)
+        replay, completed = cli("run-copy", "run", "--task", args.workflow_id, "--input", source)
         artifact = Path(completed["output"]).resolve() / "artifacts/result.bin"
         if artifact.read_bytes() != source.read_bytes():
             raise ValueError("The copy workflow output does not match its input")
@@ -156,6 +157,13 @@ def exercise(profile, args, output, sums, env):
             "seconds": replay, "flow_id": completed["flow_id"], "run_id": completed["run_id"],
             "artifact": str(artifact.relative_to(reports)), "sha256": file_hash(artifact),
         }
+    elif profile != "studio":
+        run(
+            [str(runtime), "-I", "-B", "-c",
+             "import sys; from flow_base.workspace import Workspace; Workspace(sys.argv[1]).runtime.initialize()",
+             str(workspace)],
+            env=env, label="initialize-base-state", reports=reports, cwd=workspace, timeout=120,
+        )
     states = base_dir / "share_states"
     databases = [states / "state.sqlite3"]
     if profile != "base":
@@ -180,7 +188,15 @@ def main():
     parser.add_argument("--offline", action="store_true")
     parser.add_argument("--runtime-cache", type=lambda path: Path(path).resolve())
     parser.add_argument("--studio-cache", type=lambda path: Path(path).resolve())
+    parser.add_argument("--workflow-archive", type=lambda path: Path(path).resolve(),
+                        help="Separately supplied test archive for exercising Run migration")
+    parser.add_argument("--workflow-sha256")
+    parser.add_argument("--workflow-id")
     args = parser.parse_args()
+    if any((args.workflow_archive, args.workflow_sha256, args.workflow_id)) and not all(
+        (args.workflow_archive, args.workflow_sha256, args.workflow_id)
+    ):
+        parser.error("--workflow-archive, --workflow-sha256 and --workflow-id must be supplied together")
     if not args.output.is_relative_to(ROOT / "dist") or args.output == ROOT / "dist":
         parser.error("--output must be a new directory inside the repository dist")
     args.output.mkdir(parents=True)

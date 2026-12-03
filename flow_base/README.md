@@ -47,7 +47,7 @@ Windows 的 run_app.bat 只為本次 PowerShell 程序設定 ExecutionPolicy Byp
 
 0.2.2 修正 Windows PATH 同時包含多個 uv.exe 時，PowerShell 將多個路徑誤當成一個執行檔的問題。依 PATH 順序逐一執行 `uv --version`，只選一個通過檢查的完整路徑；顯示選定路徑後才進行環境修復。無需刪除電腦既有的 uv 安裝。
 
-單一工作區、底座安裝一次、任務各自一包。原始碼與安裝共用根層的 `flow_base/`、`workflows/FLOW_<名稱>/`、`blueprints/`、`workflow_studio/` 結構；`.venv/` 在根層建立，共享狀態與日誌保存在底座內。`flow_base` 不包含任何字幕辨識程式、ASR 依賴或模型；任務包才宣告自己的能力、設定與依賴。底座提供共用環境管理、資源校驗、流程登錄、執行紀錄、快取、預算帳本與自然語言入口。
+單一工作區、底座安裝一次、任務各自一包。安裝工作區的根層含 `flow_base/`、`workflow_studio/` 與本機的 `workflows/`；`.venv/` 在根層建立，共享狀態與日誌保存在底座內。`flow_base` 不包含任何字幕辨識程式、ASR 依賴或模型；任務包才宣告自己的能力、設定與依賴。底座提供共用環境管理、資源校驗、流程登錄、執行紀錄、快取、預算帳本與自然語言入口。
 
 ## 0.2.13 對話附件更新流程
 
@@ -63,7 +63,7 @@ Windows 的 run_app.bat 只為本次 PowerShell 程序設定 ExecutionPolicy Byp
 
 ## 0.2.10 醒目生命週期與 Codex Session 用量
 
-此版只更新底座；可與字幕流程 0.3.4 協作，不需要重跑 ASR 或重新下載模型。請結束正在執行的程序，將 ZIP 內的 `flow_base` 合併覆蓋至原工作區的同名資料夾，再用原入口啟動。保留 `.venv`、流程包、share_states、share_logs、outputs；啟動器會按 0.2.10 wheel 的版本及雜湊更新底座。
+此版只更新底座。請結束正在執行的程序，將 ZIP 內的 `flow_base` 合併覆蓋至原工作區的同名資料夾，再用原入口啟動。保留 `.venv`、流程包、share_states、share_logs、outputs；啟動器會按 0.2.10 wheel 的版本及雜湊更新底座。
 
 正式 run、流程特殊 action（例如重建／匯入／恢復）以及 demo 現在都有大幅分隔的 **WORKFLOW START → STEP START → STEP DONE → WORKFLOW END／STOP**。demo 明寫示範，沒有假裝執行實際辨識；REVIEW_REQUIRED／FAIL 等領域狀態照原結果顯示，執行結束不代表真人核准。終端支援時使用加粗青色／紅色；`NO_COLOR` 可停用顏色。節點比例不是時間比例，長任務仍使用真實進度。
 
@@ -79,7 +79,7 @@ stdout 保持可解析結果 JSON；人類橫幅在 stderr。每次執行的 `sh
 $env:FLOW_BASE_CODEX_SESSION_FILE = 'C:\Users\你的帳號\.codex\sessions\2026\11\16\rollout-實際檔名.jsonl'
 & 'D:\flow_workspace\flow_base\start.ps1' tokens --file $env:FLOW_BASE_CODEX_SESSION_FILE
 # 之後在此 PowerShell 啟動 run/action，會繼承綁定；不影響其他視窗。
-& 'D:\flow_workspace\flow_base\start.ps1' run --task '課程影片產生字幕' --input 'D:\課程\影片.mp4'
+& 'D:\flow_workspace\flow_base\start.ps1' run --task '已安裝的流程' --input 'D:\課程\影片.mp4'
 ```
 
 macOS/Linux：
@@ -118,7 +118,7 @@ python -m flow_base.codex_tokens --latest
 
 ## 0.2.9 錯誤紀錄與更新
 
-此版本只更新底座，與字幕流程 0.3.3 協作；字幕模型、VAD、字級時間軸與人工驗收規則仍由流程包維護。
+此版本只更新底座；領域執行與人工驗收規則由流程包維護。
 
 結束正在執行的底座後，將本包的 `flow_base` 合併覆蓋到原工作區同名資料夾，例如 `D:\flow_workspace\flow_base`，再開啟原入口。不要刪除流程資料夾、`share_states`、`share_logs` 或 `outputs`。啟動器會依新 wheel 更新底座環境；既有任務狀態及模型快取繼續保留。
 
@@ -140,7 +140,7 @@ python -m flow_base.codex_tokens --latest
 
 修復帶日誌的子程序失敗時主畫面 output 為空的問題：會顯示最後至多 8000 bytes 的 UTF-8 診斷與完整日誌路徑。資源下載每約五秒顯示位元組進度，逐檔驗證後才使用；未完成的部分檔目前重新下載。
 
-各流程可放一份 settings.json 保存使用者設定，啟動器與命令列都讀取；明確的 --config／意圖參數可覆蓋它。發行包只提供 settings.example.json，不覆蓋使用者 settings.json。字幕流程 0.3.0 已正式預設 large-v3；CPU/CUDA 的相容依賴鎖及模型資源仍由流程包維護，底座沒有寫死辨識模型。
+各流程可放一份 settings.json 保存使用者設定，啟動器與命令列都讀取；明確的 --config／意圖參數可覆蓋它。發行包只提供 settings.example.json，不覆蓋使用者 settings.json。特定依賴鎖及模型資源由流程維護。
 
 ## 資料夾與交付方式
 
@@ -152,8 +152,7 @@ python -m flow_base.codex_tokens --latest
     share_logs/     共用日誌：flow_id/run_id/；安裝日誌另按環境區分
     share_states/   流程登錄、執行狀態、預算帳本、快取、模型與隔離環境
     flow_base/      三平台 run_app、底層 start、底座 wheel、README、完整原始碼 ZIP
-    課程影片產生字幕/  字幕流程：三平台 run_app、flow.json、任務 wheel、README、source.zip
-    檔案複製範例/    選用的第二流程，同樣提供三平台 run_app
+    已安裝的流程/  本機流程的三平台 run_app、flow.json、任務 wheel、README、source.zip
 ```
 
 `.venv`、模型、下載套件、API key、歷史日誌均不會預先打包。新增任務只需加入同層資料夾；不重新打包或安裝底座。未放入任務包時，底座也能啟動並列出空清單。
@@ -163,7 +162,7 @@ python -m flow_base.codex_tokens --latest
 
 ## 流程也有一鍵入口（0.2.4）
 
-在「課程影片產生字幕」或任何流程資料夾內，Windows 開啟 run_app.bat、macOS 開啟 run_app.command、Linux 執行 run_app.sh。入口以自己的位置定位流程，不寫死 ai_flow01、資料夾名稱或磁碟路徑。第一次自動委派同層 flow_base 安裝底座、準備該流程的預設依賴及模型，驗證成功後直接進入該流程。之後沿用可用環境及資源。
+在已安裝的流程資料夾內，Windows 開啟 run_app.bat、macOS 開啟 run_app.command、Linux 執行 run_app.sh。入口以自己的位置定位流程。第一次自動委派同層 flow_base 安裝底座、準備該流程的預設依賴及模型，驗證成功後直接進入該流程。之後沿用可用環境及資源。
 
 學員可以直接輸入 `/input D:\課程\第一堂.mp4`，看到計畫後輸入 `/run`。準備階段不開始影片處理，也不呼叫 LLM。共用底座入口仍提供全部流程的選擇。
 
@@ -172,15 +171,15 @@ python -m flow_base.codex_tokens --latest
 流程入口支援 `--prepare-only`、`--offline`、`--config 設定.json`。例如：
 
 ```sh
-sh './課程影片產生字幕/run_app.sh' --prepare-only
-sh './課程影片產生字幕/run_app.sh' --offline
+sh './已安裝的流程/run_app.sh' --prepare-only
+sh './已安裝的流程/run_app.sh' --offline
 ```
 
 --offline 限制流程資源安裝與執行；若連底座首次安裝也要禁用網路，另設定 UV_OFFLINE=1。準備失敗會記錄在 share_states/launcher 與 share_logs/launcher，重新開啟即可重試。準備資源不產生 run_id，實際執行才產生。
 
 資料夾可以改成 `ai_flow_ASR_video`、`我的字幕工具` 或含空格的名稱，不必修改 wheel 或 flow.json；掃描以同層 flow.json 為準。顯示名稱來自 title；命令的 --task 接受顯示名稱、資料夾名稱或穩定識別碼。名稱重複時會要求唯一選項，兩個資料夾含相同內部 id 時會報錯，不默默合併執行歷史。
 
-新流程作者可提供 module 並省略 id，首次發現時會將隨機識別碼寫入 flow.json（因此檔案需可寫）；之後更新或分享同一流程，應保留產生的 id，不要重新用缺少 id 的模板覆蓋。flow_id 由工作區自動登錄，搬移並保留 share_states 可延續；只分享乾淨流程包到另一個工作區會取得該工作區自己的 flow_id。舊包保留 ai_flow01 作為內部識別碼只是向後相容，不限制學員使用的名稱。
+新流程作者可提供 module 並省略 id，首次發現時會將隨機識別碼寫入 flow.json（因此檔案需可寫）；之後更新或分享同一流程，應保留產生的 id，不要重新用缺少 id 的模板覆蓋。flow_id 由工作區自動登錄，搬移並保留 share_states 可延續；只分享乾淨流程包到另一個工作區會取得該工作區自己的 flow_id。
 
 流程的三個薄入口由同一個 scripts/project_launcher.py --flow-task-package 產生；作者維護自己的 manifest 與實作即可，不另寫環境安裝器。
 
@@ -217,11 +216,11 @@ Windows PowerShell：
 ```sh
 sh ./flow_base/start.sh list
 sh ./flow_base/start.sh inspect
-sh ./flow_base/start.sh plan --task ai_flow01 --input "課程.mp4"
-sh ./flow_base/start.sh prepare --task ai_flow01
-sh ./flow_base/start.sh verify --task ai_flow01
-sh ./flow_base/start.sh run --task ai_flow01 --input "課程.mp4"
-sh ./flow_base/start.sh history --task ai_flow01
+sh ./flow_base/start.sh plan --task my_workflow --input "課程.mp4"
+sh ./flow_base/start.sh prepare --task my_workflow
+sh ./flow_base/start.sh verify --task my_workflow
+sh ./flow_base/start.sh run --task my_workflow --input "課程.mp4"
+sh ./flow_base/start.sh history --task my_workflow
 ```
 
 輸入／輸出相對路徑以工作區根目錄為準。`--config`、`--intent` 檔案的相對路徑以命令當下工作目錄為準，建議給絕對路徑。所有外部程序使用 argv 陣列，不將自然語言拼入 shell。
@@ -237,7 +236,7 @@ sh ./flow_base/start.sh history --task ai_flow01
 
 `list`／`catalog` 會自動登錄流程，但不匯入任務程式、不執行流程。`plan` 不建立 run_id。`run`、自然語言的實際執行、`dispatch --execute` 與 `demo` 都建立 run_id；前提是任務與設定已能載入。執行中的輸入遺失、空間不足與輸出衝突也會記錄失敗的 run_id。錯誤回傳包含可追查的 ID。
 
-使用 `--flow-id flow_...` 可替代 `--task ai_flow01`。`history` 可查全部或單一流程的紀錄。每次日誌保存在 `share_logs/<flow_id>/<run_id>/`，原始輸出報告含三種識別碼。流程更新保留 flow_id，各次快照記錄實際版本與套件雜湊。
+使用 `--flow-id flow_...` 可替代 `--task my_workflow`。`history` 可查全部或單一流程的紀錄。每次日誌保存在 `share_logs/<flow_id>/<run_id>/`，原始輸出報告含三種識別碼。流程更新保留 flow_id，各次快照記錄實際版本與套件雜湊。
 
 作業系統斷電或 SIGKILL 無法由 Python 捕捉，最後紀錄可能停在 starting/preparing/running；它不代表成功。重新執行會取得新 run_id，仍可沿用先前完成的內容快取。複製工作區前應先停止執行中的流程，避免搬移尚在寫入的 SQLite 資料。
 
@@ -263,7 +262,7 @@ sh ./flow_base/start.sh dispatch --intent intent.json --execute
 
 ```json
 {
-  "task": "ai_flow01",
+  "task": "my_workflow",
   "input": "課程.mp4",
   "output": null,
   "overrides": {"options": {"language": "zh", "traditional_chinese": true}},
@@ -293,7 +292,7 @@ sh ./flow_base/start.sh dispatch --intent intent.json --execute
 }
 ```
 
-這是供允許 LLM 的流程選用之通用能力。流程可在 manifest 宣告 llm_policy=forbidden；底座會拒絕該流程的外部語意路由。工作區含禁止 LLM 的流程且尚未選定流程時，也拒絕外部路由，須先選定允許的流程。字幕流程 0.3.0 宣告 forbidden，沒有自動 LLM 校訂。路由每個新意圖一個帳本；其他流程可按穩定 job_id 使用通用帳本，不因重跑換 run_id 而重設。每次外部呼叫前用 SQLite 原子保留預估費用，限制次數及最大輸出 token；回應後按 usage 結算。網路結果不明時保留額度且不自動重送；同一結果可重用。修改輸出位置會形成另一個 job 與預算範圍。
+這是供允許 LLM 的流程選用之通用能力。流程可在 manifest 宣告 llm_policy=forbidden；底座會拒絕該流程的外部語意路由。工作區含禁止 LLM 的流程且尚未選定流程時，也拒絕外部路由，須先選定允許的流程。路由每個新意圖一個帳本；其他流程可按穩定 job_id 使用通用帳本，不因重跑換 run_id 而重設。每次外部呼叫前用 SQLite 原子保留預估費用，限制次數及最大輸出 token；回應後按 usage 結算。網路結果不明時保留額度且不自動重送；同一結果可重用。修改輸出位置會形成另一個 job 與預算範圍。
 
 目前費用保留以 UTF-8 位元組與額外餘裕估 token，是保守估計，**不是供應商帳單的硬性保證**。要絕對限制實付，需搭配供應商帳號的支出限制。未測試真實付費 LLM 呼叫；單價由使用者核對，底座不自動猜測或換算幣別。
 
@@ -307,15 +306,15 @@ sh ./flow_base/start.sh dispatch --intent intent.json --execute
 
 ## 完整原始碼與擴充
 
-每包的 `source.zip` 是完整原始碼；底座原始碼包不夾帶任務實作。將各 source.zip 解到同一個開發目錄，可得到 base/、ai_flow01/、ai_flow02/、tools/、tests/。
+底座的 `source.zip` 保存建置來源。跨元件回歸請從原始碼儲存庫執行。
 
 ```sh
 uv sync --project base --group dev --locked
 python tools/release.py
-uv run --project base --group dev pytest tests ai_flow01/tests -q
+uv run --locked --project flow_base --group dev --extra mcp python -m pytest tests --ignore=tests/studio -q
 ```
 
-`tools/release.py` 只建立存在的專案，底座可獨立打包。完整整合測試需同時解開兩個範例任務原始碼並先執行 release。測試要驗證不同流程，不需要把任務實作放回底座。
+`tools/release.py` 建置完整產品或具名候選的單一元件。完整整合測試使用同一次建置及合成測具。
 
 任務 wheel 只包含自己的 Python namespace 與同名 distribution metadata，入口是 `<module>.adapter.Adapter`。module 是套件內的技術名稱，與資料夾名稱及 id 無關；舊 manifest 沒有 module 時沿用 id。繼承 `flow_base.engine.Adapter`，提供 typed configuration 與 handlers；視需求覆寫 plan、prepare、verify、pre_run、inspect_input、step_settings、profile_key、minimum_space、job_scoped、publish。步驟接收 Context、Step、依賴檔案與目標檔案，必須回傳目標目錄內的產物。Context 提供 flow_id、run_id、job_id、logdir 及底座服務。
 
@@ -339,7 +338,7 @@ sh flow_base/start.sh action --task "流程顯示名稱" --name "流程宣告的
 
 選用擴充：`describe(workflow)` 提供流程說明；`check_output(runtime, workflow, output)` 在覆寫報告前檢查領域限制；`artifact_valid(runtime, handler, artifact)` 驗證流程的附屬快取。未實作這些擴充的舊流程照常使用既有 API 0.2。底座不解讀流程自訂 QA 狀態。
 
-base wheel 只有輕量底座依賴；安裝底座不安裝 ASR。字幕、複製範例各有自己的 wheel、manifest、source.zip，任何一包都可單獨更新或移除。原始碼中的跨包整合測試不屬於 runtime 依賴。
+base wheel 只有輕量底座依賴；安裝底座不安裝 ASR。已安裝流程維護自己的套件版本與 manifest。原始碼中的跨包整合測試不屬於 runtime 依賴。
 
 ## 0.2.6 環境、進度與用量契約
 

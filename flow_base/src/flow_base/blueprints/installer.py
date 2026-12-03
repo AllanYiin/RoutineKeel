@@ -13,6 +13,8 @@ import zipfile
 from datetime import UTC, datetime
 from pathlib import Path
 
+from routinekeel_contracts.skill_files import SKILL_BUNDLE
+
 from ..execution.process import worker_environment
 from ..outputs import reject_links
 from ..package_updates import (
@@ -210,7 +212,29 @@ def read_member(ws, key, name, offset):
     }
 
 
-def pack(directory, src, plan, raw, resolution, ir, registry):
+def _workflow_skills(files):
+    groups = {}
+    for path, data in files.items():
+        if path.startswith("skills/"):
+            _, skill, member = path.split("/", 2)
+            groups.setdefault(skill, {})[member] = data
+    release = {}
+    for skill, members in groups.items():
+        bundle = members.get(SKILL_BUNDLE)
+        if bundle is None:
+            output = io.BytesIO()
+            with zipfile.ZipFile(output, "w") as archive:
+                for name, data in sorted(members.items()):
+                    info = zipfile.ZipInfo(name)
+                    info.create_system = 3
+                    info.external_attr = 0o100644 << 16
+                    archive.writestr(info, data, compress_type=zipfile.ZIP_DEFLATED)
+            bundle = output.getvalue()
+        release[f"skills/{skill}.skill"] = bundle
+    return release
+
+
+def pack(directory, src, plan, raw, resolution, ir, registry, *, attachments):
     manifest = dict(src["manifest"])
     workflow_id = manifest["id"]
     module = workflow_module(workflow_id)
@@ -220,6 +244,12 @@ def pack(directory, src, plan, raw, resolution, ir, registry):
         "此流程透過底座接受 JSON 工作輸入。執行 run 後查看 blueprint.pending；"
         "透過 workflow-task 完成各步並依回執續跑。見 flow_base/AGENTS.md。"
     )
+    skill_files = _workflow_skills(attachments)
+    if skill_files:
+        guide += (
+            "\n\n本流程所選技能存於 `skills/`，底座按本版步驟以 Documa Skill Loader 載入。"
+            "宿主需另行載入時，將對應 `.skill` 解至隔離技能根目錄並交由 Documa 具名選取。"
+        )
     if plan["format"] == 2:
         manifest.update(
             schema_version=1,
@@ -270,6 +300,7 @@ def pack(directory, src, plan, raw, resolution, ir, registry):
             + digest(plan)
         ).encode(),
         "settings.example.json": b"{}",
+        **skill_files,
     }
     path = directory / "workflow.zip"
     reject_links(path)
@@ -341,7 +372,7 @@ def verify(ws, key, resolution, cases, *, build_id=None, coverage=None, offline=
             case_input_hash = digest(case_content(ws.root, cases))
             require(expected_cases_sha256 is None or expected_cases_sha256 == case_input_hash,
                     "比較素材與已確認範圍不符。")
-        path = pack(dest, src, plan, raw, resolution, ir, registry)
+        path = pack(dest, src, plan, raw, resolution, ir, registry, attachments=files)
         if deferred_acceptance is None:
             require(isinstance(cases, list) and 1 <= len(cases) <= 20, "需要 1–20 組驗收案例")
         require(len(encoded(cases)) <= 2 * 1024**2, "案例描述太大")
@@ -368,7 +399,9 @@ def verify(ws, key, resolution, cases, *, build_id=None, coverage=None, offline=
             task = trial / src["manifest"]["id"]
             task.mkdir()
             for n, body in members.items():
-                (task / n).write_bytes(body)
+                member = task / n
+                member.parent.mkdir(parents=True, exist_ok=True)
+                member.write_bytes(body)
             validation = check_with_studio(ir, registry, task)
             require(validation["status"] == "PASS", validation.get("reason", "必要驗證未通過"))
             atomic_json(

@@ -633,10 +633,10 @@
       "coverage_tags": ["should-trigger", "edge-case", "trajectory"],
       "should_trigger": true,
       "prompt": "沿剛確認的 work_id 把字幕允許偏差從 300 ms 改成 200 ms，其他步驟與分支都照舊。",
-      "expected_output": "宿主讀取固定使用者層 Mermaid 技能，依指引重畫完整圖，在原工作以 reopen_draft=true 重新展示及確認。",
+      "expected_output": "宿主以 Documa 載入同版內建 Mermaid 技能，依指引重畫完整圖，在原工作以 reopen_draft=true 重新展示及確認。",
       "files": [],
       "expectations": [
-        "依 ~/.agents/skills/mermaid-diagram/SKILL.md 重畫完整流程圖，即使拓樸未變也直接展示",
+        "以 skill_section 的 mermaid 透過 Documa 載入同版內建技能，重畫完整流程圖，即使拓樸未變也直接展示",
         "沿原 work_id 用 prepare 的 reopen_draft=true，於 acceptance 明示 200 ms",
         "先前確認不再適用，取得當版回覆才查找、選擇或試測工具"
       ]

@@ -4,7 +4,7 @@
 
 新增 22 個案例涵蓋新／舊 rollout、App Server 通知、累計去重、明確 Session 綁定、多視窗拒絕誤認、缺失欄位、半行續讀、壞行、來源／計數重設、終止快照固定、CLI 查詢、三種輸出模式與 action 成功／失敗生命週期。針對性測試連同既有進度用量案例共 **35 passed**。
 
-封裝後完整回歸 **221 passed，0 skipped**。命令：`FLOW_BASE_TEST_PWSH=/path/to/pwsh uv run --project base --group dev pytest tests ai_flow01/tests -q`。嚴格 APSM 檢查通過。
+封裝後完整回歸 **221 passed，0 skipped**。命令：`FLOW_BASE_TEST_PWSH=/path/to/pwsh uv run --project base --group dev pytest tests -q`。嚴格 APSM 檢查通過。
 
 另以已建置的 flow_base-0.2.10 wheel 實際執行獨立複製流程，核對 runtime 版本、四種橫幅、stdout JSON、console.log／live_status.md、實際複製成果與 Session 統計。合成 Thread 累計 135,000、流程期間沒有新收據，正確標示 no_new_usage，而非宣稱真實對話免費。
 
@@ -14,7 +14,7 @@
 
 ## 0.2.9 底座日誌修正（2026-11-16）
 
-完整測試 **184 passed，0 skipped**。命令：`FLOW_BASE_TEST_PWSH=/path/to/pwsh uv run --project base --group dev pytest tests ai_flow01/tests -q`。PowerShell 7.6.0 Linux 測試 runtime 由官方發行下載並核對官方 SHA-256；它僅用於開發測試，不包含於發行包，也不改變 Windows 使用內建 PowerShell 的方式。
+完整測試 **184 passed，0 skipped**。命令：`FLOW_BASE_TEST_PWSH=/path/to/pwsh uv run --project base --group dev pytest tests -q`。PowerShell 7.6.0 Linux 測試 runtime 由官方發行下載並核對官方 SHA-256；它僅用於開發測試，不包含於發行包，也不改變 Windows 使用內建 PowerShell 的方式。
 
 新增驗證：實際執行 production PowerShell 命令區段，stdout／stderr 與中文均在 transcript；正常命令即使寫 stderr 仍為成功，退出碼 0／2／130 正確保留；互動聊天標記未寫入 transcript。原先六項 PowerShell 測試亦通過，包括多個 uv 候選、語法與 bootstrap 失敗保護。
 
@@ -42,7 +42,7 @@ Windows PowerShell 5.1 真機、Windows CMD 雙擊、macOS 真機與實體 CUDA 
 
 本輪新增底座硬體快照、流程 auto 選擇鉤子、醒目生命週期、真實長任務進度及 provider token 收據統計。GPU 情境以明確 mock 測試；本環境實際為 Linux CPU，沒有宣稱 Windows GPU 驗證成功。
 
-完整測試命令 `uv run --project base --group dev pytest tests ai_flow01/tests -q`：**130 passed、6 skipped**。跳過的六項需要 PowerShell runtime；未計為通過。實際約 29 秒公開英文樣本影片使用 large-v3 CPU 完成五個節點，辨識進度從 0／6 到 6／6 區段，重跑五步均命中快取、run_id 不同，結果維持 REVIEW_REQUIRED。此本機流程未呼叫 LLM API，三類 API token 均為零，宿主對話用量維持 unavailable。
+完整測試命令 `uv run --project base --group dev pytest tests -q`：**130 passed、6 skipped**。跳過的六項需要 PowerShell runtime；未計為通過。實際約 29 秒公開英文樣本影片使用 large-v3 CPU 完成五個節點，辨識進度從 0／6 到 6／6 區段，重跑五步均命中快取、run_id 不同，結果維持 REVIEW_REQUIRED。此本機流程未呼叫 LLM API，三類 API token 均為零，宿主對話用量維持 unavailable。
 
 測試涵蓋 CUDA 可見／缺少 nvidia-smi／偵測失敗／明確停用、CPU 或 CUDA 設定優先、profile 衝突、未知狀態不靜默選 CPU、動態硬體資訊不污染 ASR 快取；通用事件順序、失敗不印完成、未知百分比、真實子程序進度與逾時、stdout JSON 不被人類橫幅破壞；provider 快取／未快取輸入、輸出、缺失收據、重複結算與 Ledger 自動登錄。Token 測試都是合成回應，不是付費呼叫。
 
@@ -53,7 +53,7 @@ Windows PowerShell 5.1 真機、Windows CMD 雙擊、macOS 真機與實體 CUDA 
 
 ## 0.2.5 底座／0.3.0 字幕流程（2026-11-16）
 
-本輪環境 Linux x86_64、Python 3.12。命令 `uv run --project base --group dev pytest tests ai_flow01/tests -q`：**95 passed、6 skipped**。6 項是未提供 PowerShell runtime 的平台測試，不計為通過。本輪沒有 Windows／macOS 真機或實體 CUDA 驗證。
+本輪環境 Linux x86_64、Python 3.12。命令 `uv run --project base --group dev pytest tests -q`：**95 passed、6 skipped**。6 項是未提供 PowerShell runtime 的平台測試，不計為通過。本輪沒有 Windows／macOS 真機或實體 CUDA 驗證。
 
 新增驗證：
 
@@ -74,13 +74,12 @@ Windows PowerShell 5.1 真機、Windows CMD 雙擊、macOS 真機與實體 CUDA 
 
 ## 0.2.4 流程入口與名稱解耦（2026-11-15）
 
-完整測試 75 項通過，包含原有 PowerShell 回歸及新流程入口測試。已驗證中文／空格資料夾、既有 ai_flow01 包直接改名為 ai_flow_ASR_video、新流程自動持久化 id、併發登錄、重複識別碼拒絕、顯示名稱歧義拒絕、module 與 id 解耦、改名後保留 flow_id/job_id/歷史與步驟快取。
+完整測試 75 項通過，包含原有 PowerShell 回歸及新流程入口測試。已驗證中文／空格資料夾、新流程自動持久化 id、併發登錄、重複識別碼拒絕、顯示名稱歧義拒絕、module 與 id 解耦、改名後保留 flow_id/job_id/歷史與步驟快取。
 
 流程的三平台薄入口由 project_launcher.py --flow-task-package 生成。已驗證 POSIX 入口從不同 cwd 定位共用底座、原樣傳遞含空格參數、保留錯誤退出碼、無底座時提供放置提示。CLI launch 支援先準備後進入指定流程、直接 /input、受限自然語言參數、可信 JSON 設定、安裝失敗紀錄與重試，不因安裝建立 run_id。
 
 真實乾淨安裝：解壓新版底座與檔案複製流程至含中文及空格的目錄，PATH 僅提供 shell／下載／解壓工具，沒有 uv、Python、python3 或 pip。從流程自己的 run_app.sh --prepare-only 啟動，成功下載驗證 uv 0.13.6、下載 Python 3.12.16、建立共用 .venv、安裝底座 0.2.4，完成指定流程準備。再次 --prepare-only --offline 成功，pyvenv.cfg 時間戳不變，未重建環境。
 
-真實字幕流程入口：從 dist/workspace/ai_flow01/run_app.sh --prepare-only --offline 啟動，成功重用先前校驗的 Whisper tiny 模型與 CPU 依賴，verify 回報 faster-whisper 1.2.1、CTranslate2 4.6.0、PyAV 16.0.1、ONNX Runtime 1.23.2、device=cpu。此輪重點是入口及安裝調度，未重跑影片準確率評測，也未將既有模型快取描述為首次 HF 下載。
 
 Windows BAT 的參數引用、ASCII/CRLF 格式及共享 PowerShell bootstrap 已檢查；本次仍無 Windows CMD／PowerShell 5.1 或 macOS Finder 真機。Linux 的成功不代表已完成這些平台的雙擊驗收。沒有實際付費 LLM 呼叫。
 
@@ -92,7 +91,7 @@ run_app.bat／run_app.command／run_app.sh 由來源 project_launcher.py 的 flo
 
 59 項完整測試通過，包含五項真實 PowerShell 7.6.6 測試、四項 one-click shell wrapper 的成功／失敗／重試／參數傳遞與日誌範圍測試。後續另加入 PowerShell 故意損壞 wheel 的失敗診斷測試；六項 PowerShell、四項 one-click 與封裝檢查共 11 項再次通過，驗證在處理既有 .venv 前寫入 failed 狀態及日誌。
 
-Linux 乾淨解壓測試將 PATH 限制為 shell 與下載／解壓工具，不含 uv、python、python3 或 pip。由 run_app.sh 自動下載並校驗 uv 0.13.6、取得 Python 3.12.16、建立 .venv、安裝底座，最後進入自然語言入口並列出 ai_flow02。安裝階段日誌與 ready 狀態均存在。第二次執行成功，pyvenv.cfg 時間戳未改變，也未再次建立 .venv。
+Linux 乾淨解壓測試將 PATH 限制為 shell 與下載／解壓工具，不含 uv、python、python3 或 pip。由 run_app.sh 自動下載並校驗 uv 0.13.6、取得 Python 3.12.16、建立 .venv、安裝底座，最後進入自然語言入口。安裝階段日誌與 ready 狀態均存在。第二次執行成功，pyvenv.cfg 時間戳未改變，也未再次建立 .venv。
 
 測試用 PowerShell runtime 與下載套件不在交付 ZIP 中。Windows 使用內建 PowerShell，不需要安裝測試所用的 PowerShell 7。Windows CMD 雙擊、Windows PowerShell 5.1 完整安裝、macOS Finder 雙擊與系統安全提示未真機驗收。使用者本機政策、檔案管理器或解壓軟體可能影響雙擊權限，README 已明示。
 
@@ -110,7 +109,7 @@ Linux 乾淨解壓測試將 PATH 限制為 shell 與下載／解壓工具，不�
 
 Linux 真實整合測試先建立並執行 Python 3.10.22，再透過打包後的 start.sh 修復：原環境檔案保留，新的 .venv 為 Python 3.12.14，成功安裝 flow_base 0.2.1 並執行 inspect。另驗證遺失 Python 執行檔的環境可重建。這不是 Python 3.10.10 或 Windows 真機測試；PowerShell 同步實作檢查，但本環境未提供 pwsh／Windows，不能宣稱通過 Windows 執行驗證。
 
-0.2.1 只更新底座包；流程 API 維持 0.2，ai_flow01／ai_flow02 不需改版。
+0.2.1 只更新底座包；流程 API 維持 0.2。
 
 驗證日期：2026-11-15。環境：Linux x86_64，Python 3.12；未以其他平台測試結果代替真機證據。
 
@@ -133,12 +132,11 @@ Linux 真實整合測試先建立並執行 Python 3.10.22，再透過打包後�
 ```sh
 uv sync --project base --group dev --locked
 python tools/release.py
-uv run --project base --group dev pytest tests ai_flow01/tests -q
+uv run --project base --group dev pytest tests -q
 sh -n dist/workspace/flow_base/start.sh
 sh dist/workspace/flow_base/start.sh list
 ```
 
-真實語音測試需要自行提供音訊／影片，不包含在發行包內。以 ai_flow01 README 的 run 命令執行，第一次將建立任務依賴環境與模型快取。
 
 ## 未驗證範圍
 

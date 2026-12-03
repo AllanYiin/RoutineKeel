@@ -52,7 +52,7 @@
 | 文件與 SVG 結構 | PASS | 三份交付標題存在，兩個 SVG 可解析且有標題、敘述及 viewBox。目錄內本機連結與行尾空白已檢查 |
 | 實作及效能驗證 | NOT_RUN | Stage 0 建立新功能基線，其餘開發與驗收按階段計畫進行 |
 
-已知證據邊界。現在的字幕 Graph ZIP 路徑以固定大小摘要更新進度；傳統路徑仍會寫逐步累積的區段清單。兩者只核對原始碼。既有字幕 0.5.2 具本機 CPU 續跑證據。正式 GPU、新版 CUDA、macOS 原生與課程長片各需對應執行證據。 [字幕 Worker](../../../workflows/FLOW_課程影片產生字幕/src/ai_flow01/worker.py) · [能力綁定驗證](../capability-tool-binding/verification.md)
+已知證據邊界。現在的字幕 Graph ZIP 路徑以固定大小摘要更新進度；傳統路徑仍會寫逐步累積的區段清單。兩者只核對原始碼。既有字幕 0.5.2 具本機 CPU 續跑證據。正式 GPU、新版 CUDA、macOS 原生與課程長片各需對應執行證據。 [能力綁定驗證](../capability-tool-binding/verification.md)
 
 研究依限量交叉比對執行 3 個搜尋查詢與 5 次頁面讀取。Claude Programmatic Tool Calling 提供工具側迴圈與結果摘要的做法。Temporal 提供執行層重試、錯誤分類及冪等性的工程對照。附件引用的 OpenTelemetry 文件已顯示搬移，嘗試的替代路徑未取得內容，規格的收據欄位以附件、現行程式及具版本的供應商計量關係為依據。 [Claude Platform 文件](https://platform.claude.com/docs/en/agents-and-tools/tool-use/programmatic-tool-calling) · [Temporal 原始碼](https://github.com/temporalio/temporal) · [Temporal 錯誤處理](https://github.com/temporalio/documentation/blob/main/docs/best-practices/error-handling.mdx) · [OpenTelemetry 搬移頁](https://opentelemetry.io/docs/specs/semconv/gen-ai/gen-ai-metrics/)
 

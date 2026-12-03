@@ -1,4 +1,5 @@
 # Runtime state and personal work must never be committed.
+/workflows/
 .venv/
 venv/
 share_states/
@@ -14,6 +15,9 @@ router.json
 *.sqlite3-*
 *.db
 # Python/build caches
+.ruff_cache/
+/.uv-cache/
+/.uv-test-cache/
 __pycache__/
 *.py[cod]
 .pytest_cache/

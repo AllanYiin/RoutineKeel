@@ -2,8 +2,9 @@
 
 ## 常駐技能
 
-- 每次開啟或恢復 RoutineKeel 專案或獨立流程對話，先讀兩個技能入口。Mermaid 固定讀使用者層的 `~/.agents/skills/mermaid-diagram/SKILL.md`，繪製或校閱工作流圖時使用該來源。
-- `routinekeel-internal` 綁定本工作區的 MCP `workflow_design`（`operation="host_contract"`）或 CLI `workflow-design host_contract`。只有檔案存取時讀本版的[內建交付技能](skills/routinekeel-internal/SKILL.md)。按目前階段取 `skill_section`，來源缺失或不符時回報卡點並保留原工作。
+- 每次開啟或恢復 RoutineKeel 專案或獨立流程對話，先透過 MCP `workflow_design`（`operation="host_contract"`）或 CLI `workflow-design host_contract` 確認本版的[工作流交付技能](skills/routinekeel-internal/SKILL.md)、[Mermaid 技能](skills/mermaid-diagram/SKILL.md)、[Documa 文件技能](skills/documa-evidence/SKILL.md)及[技能載入指引](skills/documa-skill-loader/SKILL.md)。
+- 技能一律使用 Documa Skill Loader。用 `skill_section` 載入指定階段、`mermaid`、`documa` 或 `skill-loader`。工作流專用技能從該流程的 `skills/` 依步驟載入。來源或 Documa 缺失時回報卡點並保留原工作。
+- 文件標準讀取方式為 Documa。透過本機 Documa MCP 或 CLI 處理、搜尋及讀取所需區塊，保存來源定位。格式不支援或證據缺失時回報原因。
 
 ## 執行與交付
 

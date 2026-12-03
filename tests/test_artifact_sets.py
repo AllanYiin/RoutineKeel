@@ -46,7 +46,7 @@ def test_step_side_effects_and_artifact_paths_are_validated():
 
 
 def test_manifest_rejects_unsafe_named_output(workspace):
-    task = Workspace(workspace).task('ai_flow02')
+    task = Workspace(workspace).task('fixture_copy')
     data = task.manifest.model_dump()
     data['outputs'] = {'../escape': 'copy'}
     with pytest.raises(ValidationError):
@@ -98,7 +98,7 @@ def test_symlink_cannot_be_declared_as_artifact(tmp_path):
 def test_declared_sidecar_loss_recomputes_in_real_workflow(workspace, monkeypatch):
     monkeypatch.setattr('flow_base.engine.require_space', lambda *args: None)
     ws = Workspace(workspace)
-    task = ws.task('ai_flow02')
+    task = ws.task('fixture_copy')
     calls = []
     adapter = Adapter()
     def handler(ctx, step, dependencies, target):
@@ -132,7 +132,7 @@ def test_declared_sidecar_loss_recomputes_in_real_workflow(workspace, monkeypatc
 def test_noncacheable_step_reexecutes_each_run(workspace, monkeypatch):
     monkeypatch.setattr('flow_base.engine.require_space', lambda *args: None)
     ws = Workspace(workspace)
-    task = ws.task('ai_flow02')
+    task = ws.task('fixture_copy')
     calls = []
     adapter = Adapter()
     def handler(ctx, step, dependencies, target):
@@ -154,7 +154,7 @@ def test_noncacheable_step_reexecutes_each_run(workspace, monkeypatch):
 def test_two_named_terminals_publish_complete_sets(workspace, monkeypatch):
     monkeypatch.setattr('flow_base.engine.require_space', lambda *args: None)
     ws = Workspace(workspace)
-    task = ws.task('ai_flow02')
+    task = ws.task('fixture_copy')
     task.manifest.outputs = {'left_result': 'left', 'right_result': 'right'}
     adapter = Adapter()
     def handler(ctx, step, dependencies, target):
@@ -188,7 +188,7 @@ def test_two_named_terminals_publish_complete_sets(workspace, monkeypatch):
 
 def test_named_outputs_require_installed_manifest_declaration(workspace, monkeypatch):
     ws = Workspace(workspace)
-    task = ws.task('ai_flow02')
+    task = ws.task('fixture_copy')
     adapter = Adapter()
     adapter.handlers = {'fixture.write': lambda *args: None}
     monkeypatch.setattr(task, 'load', lambda runtime: adapter)

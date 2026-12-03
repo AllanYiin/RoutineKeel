@@ -63,7 +63,7 @@ requirements.txt 從 pyproject.toml 固定依賴生成供維護參考；安裝�
 
 ## 領域實作驗收位置
 
-字幕實作以使用者提供的 portable-srt 0.1.0 作為可攜規範，另參照 subtitles 課程成果。領域規則與差異由 ai_flow01/WORKFLOW_AUDIT.md 記錄，不成為底座內建特例。通用路由尊重 manifest 的禁止 LLM 宣告；領域 runner 另自行執行零 API 政策。人工核准是流程語意，底座只保存回傳狀態與通用操作紀錄。
+通用路由尊重 manifest 的禁止 LLM 宣告；領域 runner 另自行執行零 API 政策。人工核准是流程語意，底座只保存回傳狀態與通用操作紀錄。
 
 ## 宿主 Agent 呼叫指引補正（2026-11-16）
 

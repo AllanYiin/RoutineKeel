@@ -39,7 +39,7 @@ raise SystemExit(main())
     assert [layer["layer"] for layer in guide["layers"]] == list(range(9))
     assert "先排除已知無法達成交付品質" in guide["layers"][1]["instruction"]
     assert "每次收到修改建議" in guide["layers"][2]["instruction"]
-    assert "~/.agents/skills/mermaid-diagram/SKILL.md" in guide["layers"][2]["instruction"]
+    assert "skill_section 的 mermaid 載入同版內建技能" in guide["layers"][2]["instruction"]
     assert not list(tmp_path.iterdir())
 
 

@@ -1,6 +1,8 @@
 # 維護與打包
 
-在儲存庫根目錄執行維護指令。維護者需要 Python 3.12 及 uv。一般開發回歸在原生 Windows 從底座、Studio 與既有工作流的合併清單隨機抽取 50 個案例。
+
+在儲存庫根目錄執行維護指令。維護者需要 Python 3.12 及 uv。一般開發回歸在 Windows 從底座與 Studio 合併清單隨機抽取最多 50 個案例。
+
 
 ```sh
 uv run --locked --project workflow_studio --only-group dev ruff check .
@@ -9,19 +11,23 @@ python tools/verify_product_release.py --release dist/release --manifest-only --
 python tools/run_sampled_regression.py --output dist/sampled-regression
 ```
 
-`dist/workspace/` 是供測試的套件布局，`dist/release/` 放完整產品、可獨立下載的工作流 ZIP、`SHA256SUMS` 與 `versions.json`。全包解壓後的 `workflows/` 初始為空，參考流程 ZIP 收在 `examples/workflows/`。流程可用中文目錄名稱或 Python 套件名選取。抽樣前請先打包所有元件，或將 `ROUTINEKEEL_TEST_RELEASE_DIR` 指向已驗證的同版候選目錄。
 
-GitHub Actions 的打包、手動平台驗收與手動 Studio 驗收使用同一入口，每次回歸只執行一批 50 案。`sample.json` 記錄種子、pytest node ID 及結果。重跑可用 `--seed` 並指定新目錄。
+`dist/workspace/` 是供測試的套件布局，`dist/release/` 放完整產品 ZIP、`SHA256SUMS` 與 `versions.json`。全包解壓後的 `workflows/` 初始為空。抽樣前建置同版套件，或將 `ROUTINEKEEL_TEST_RELEASE_DIR` 指向已驗證的候選 `release/`。
+
+抽樣報告 `sample.json` 記錄亂數種子與實際選取的 pytest node ID。重跑時在相同的來源與鎖定環境加上 `--seed`，並指定新的輸出目錄。整庫或其他平台的回歸依 [專案授權規則](../AGENTS.md#開發宿主與測試) 另行確認。
+
 
 `--manifest-only` 核對該提交的套件版本、實際 ZIP、產品 README、發行通道與雜湊，無需啟動產品。各平台的安裝與回復結果由下方的整合產品驗收確認。
 
-新增工作流時，在 `workflows/` 建立使用者看得懂的子目錄，提供 `pyproject.toml`、`flow.template.json`、`README.md` 與程式碼。打包工具會發現有模板的流程，檢查套件與模板版本，並生成相應入口。可在 `[tool.routinekeel]` 的 `archive-name` 指定唯一的英數下載名稱。更改執行邏輯時，更新相應套件版本與模板、鎖定檔。
+工作流在工作區以 Studio 設計或匯入。需要散布時，另行匯出可重新綁定工具的流程圖分享包，並於產品原始碼儲存庫之外交付。
 
 ## 建立本機候選包
 
-執行 `python tools/release.py --candidate rk-next-0.4.6-rc1`，取得獨立的 `dist/candidate-rk-next-0.4.6-rc1/release/`、`workspace/` 與 `wheels/`。每個候選名稱對應一份建置，名稱已存在時請使用另一個名稱以保留兩份版本。完整工作區 ZIP 包含使用指南、底座、Studio 與兩個參考流程。用 `SHA256SUMS` 核對下載內容，從 `versions.json` 查閱版本、大小與組成。
+執行 `python tools/release.py --candidate rk-next-0.4.6-rc1`，取得獨立的 `dist/candidate-rk-next-0.4.6-rc1/release/`、`workspace/` 與 `wheels/`。每個候選名稱對應一份建置，名稱已存在時請使用另一個名稱以保留兩份版本。完整工作區 ZIP 包含使用指南、底座與 Studio。用 `SHA256SUMS` 核對下載內容，從 `versions.json` 查閱版本、大小與組成。
 
 單元件開發測試使用具名候選，例如 `python tools/release.py --project flow_base --candidate base-dev`。底座或 Studio 的測試 ZIP、雜湊及清單都位於該候選的 `components/`。
+
+候選內附三個平台的 Documa 0.9.0 wheel 與 tokenizer，組裝時核對上游 SHA-256。建置器可以從 `ROUTINEKEEL_DOCUMA_ASSETS` 指定的目錄讀取同一批官方檔案，或首次下載後保存在 `dist/documa-assets/`。整包 `--prepare-only` 另回傳 `documa` 就緒狀態及本機命令。離線準備須先備妥 CPython 3.10 及 Documa 的鎖定相依快取。
 
 ## 整合產品驗收
 
@@ -37,6 +43,16 @@ python tools/verify_product_release.py --release dist/candidate-rk-next-0.4.6-rc
 
 既有工作區升級前，先停寫並備份底座的 `state.sqlite3`、Studio 的 `studio.sqlite3`、工作流來源、已安裝流程和成果。用整包根目錄啟動器取得升級預覽，依預覽的範圍雜湊套用。需要回復時用升級識別碼取得狀態和回復範圍雜湊。已安裝工作流自己的套件更新仍沿用該次更新收據。[命令與範例](../flow_base/docs/user-guide.md)
 
+### 動態工作流工具驗收
+
+開發修正先重跑受影響的定向測試。若修正需交付候選包，再用安裝版執行對應的冒煙測試。準備放行時，Windows 與 WSL 使用同一份候選及鎖定的相依環境，核對 SHA-256 和來源，完成底座與 Studio 整庫回歸。在剛安裝的候選工作區驗證固定探索和可選具名模式，逐宿主保存探索、預檢、提交、續查、成果、訂閱通知、重新連線、撤權及版本失效的證據。端到端演練使用隔離工作區的測試圖。
+
+```text
+uv run --locked --project flow_base --extra mcp --group dev python -m pytest tests/test_workflow_tool_registry.py tests/test_workflow_tool_invocation.py tests/test_mcp_dynamic_workflow_tools.py tests/test_append_only_tool_loading.py tests/test_prompt_cache_evidence.py
+```
+
+升級及回復的測例使用隔離副本。記錄套用前後的資料庫版本、備份指紋及原執行識別，回復後用原識別查回同一次提交。供應商用量、合成比較和宿主實機回執各自保存，據此判斷是否啟用受管追加。[宿主操作](../flow_base/docs/mcp-local.md) · [逐階段驗收紀錄](specs/cache-aware-dynamic-tools/verification.md)
+
 ## n8n 匯入與效率驗收
 
 匯入預覽與純資料對映可離線執行。重跑雙引擎案例時，使用隔離的 n8n 2.49.9、Node 24.13.0 與本庫的 Studio 開發環境。測具只會送入其內建的安全合成案例。以同一份原始資料比較每步順序、輸出、分支及效果。
@@ -48,6 +64,17 @@ python tools/verify_n8n_import.py --n8n /path/to/isolated/n8n --output dist/n8n-
 `tools/compare_workflow_finalization.py compare --help` 列出冷、暖 A/B 的基線、候選和 A/A 收據參數。各追加樣本及效能判定按環境保存。整庫回歸使用具名候選時，先將 `ROUTINEKEEL_TEST_RELEASE_DIR` 設為該候選的 `release` 目錄。量測、門檻與採用結果見 [本機驗證紀錄](specs/workflow-efficiency-and-import/verification.md)。
 
 需要暫停新預覽與套用時，將 `ROUTINEKEEL_N8N_IMPORT_DISABLED` 設為 `1`，重啟宿主後可繼續查閱原校閱。只暫停第一版對映時，將 `ROUTINEKEEL_N8N_MAPPING_V1_DISABLED` 設為 `1`，保留靜態預覽、原草案及既有安裝。設定值回復後重新核對同一來源與版次，再進行下一次校閱。
+
+## ToolAnything 整合驗收
+
+先按 [CSV 範例](../examples/toolanything/README.md) 準備鎖版的選用執行環境。底座與 ToolAnything 分用各自的 Python。Windows 抽樣回歸與已獲授權的效能驗證在隔離目錄進行。
+
+```sh
+python tools/run_sampled_regression.py --output dist/toolanything-sampled-regression
+<installed-candidate-python> tools/verify_toolanything.py --output <new-native-workdir> --provider-python <toolanything-python> --baseline-python <prior-python> --baseline-label <prior-candidate> --candidate-sha256 <candidate-zip-sha256>
+```
+
+正式量測使用已安裝的候選與基準 ZIP。將兩個 Python 環境安裝在同一原生磁碟區，以控制載入成本。當前執行範圍限 Windows，獲准驗證其他平台時沿用同一組 ZIP。量測器在計時前確認清冊有效期，並保存 A/A、逐項／批次和舊版／候選單次的每組耗時、實際啟動數、呼叫數及回執。加上 `--stop-on-aa-failure` 可在 A/A 超標時保存已完成的樣本並提前結束正式量測。若同平台同候選已有達標的 A/A 與批次收據，可加 `--single-only` 補做單次配對，產出的 `comparison.json` 只判定單次門檻。若需停止批次，從受信來源撤回 `batch_reuse` 並更新清冊與綁定，既有待辦仍可由單次入口查詢與接續。完整門檻見 [整合驗收條件](specs/toolanything-integration/technical.md#驗收條件及測試矩陣)。
 
 ## GitHub 發行
 

@@ -230,6 +230,13 @@ def blueprint_task(service, session_id, operation='next', payload=None):
             return session.interact(operation,payload or {})
     with package_lock(service.workspace):
         ensure_no_pending(service.workspace)
+        if operation == 'claim':
+            from .queue import QueueStore
+
+            pending = snapshot.get('pending_tasks', {}).get((payload or {}).get('task_id'), {})
+            if not pending.get('claimed'):
+                root = (snapshot.get('lineage') or {}).get('root_run_id') or snapshot.get('run_id')
+                QueueStore(service.workspace.runtime).check_workflow_tool_for_run(root)
         result = session.interact(operation, payload or {})
         if result['status'] == 'complete' and operation != 'status':
             task = service.workspace.task(result['workflow_id'], read_only=True)

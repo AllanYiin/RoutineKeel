@@ -10,7 +10,7 @@
 | 藍圖 v1 | `flow_base/src/flow_base/blueprints/{source,recipe,ir,installer,sessions}.py`。依步驟順序解析產物並試做；此基線的 `check_with_studio` 在找不到 Studio 時回傳 `not_installed`。此項是 Stage 1 驗收對象。 |
 | Studio | `workflow_studio/src/workflow_studio/{conversation,ir,compiler,verifier}`。預設 guide 由宿主顯示；既有 IR 驗證 DAG，編譯與藍圖安裝各有入口。 |
 | Runtime | `contracts.py` 定義 Step.needs，`engine.py` 執行已排定的步驟。既有線性藍圖與已安裝 Adapter 都是回歸對象。 |
-| 封裝 | `tools/release.py`、`tools/studio_release.py` 產出底座 0.2.15、Studio 0.2.0、字幕 0.5.0、複製 0.2.3 及完整工作區 ZIP。檢查入口為 `tests/test_source_layout.py`、`tests/test_release_layout.py`、`tests/studio/test_distribution_package.py`。 |
+| 封裝 | `tools/release.py`、`tools/studio_release.py` 產出底座、Studio 及完整工作區 ZIP。檢查入口為 `tests/test_source_layout.py`、`tests/test_release_layout.py`、`tests/studio/test_distribution_package.py`。 |
 
 ## 資料與還原
 
@@ -24,8 +24,7 @@
 
 ```powershell
 uv run --locked --project flow_base python tools/release.py
-uv export --frozen --project "workflows/FLOW_課程影片產生字幕/src/ai_flow01/profiles/asr-cpu" --no-dev --no-emit-project --output-file dist/subtitle-test-requirements.txt --quiet
-uv run --locked --project flow_base --extra mcp --group dev --with-requirements dist/subtitle-test-requirements.txt python -m pytest tests workflows --ignore=tests/studio -q -rs --junitxml=dist/v122-stage0-runtime.xml
+uv run --locked --project flow_base --extra mcp --group dev python -m pytest tests --ignore=tests/studio -q -rs --junitxml=dist/v122-stage0-runtime.xml
 uv run --locked --project workflow_studio --group dev python -m pytest tests/studio -q -rs --junitxml=dist/v122-stage0-studio.xml
 uv run --locked --project workflow_studio --group dev ruff check --config workflow_studio/pyproject.toml workflow_studio/src workflow_studio/scripts tests/studio
 uv run --locked --project workflow_studio --group dev ruff format --check --config workflow_studio/pyproject.toml workflow_studio/src workflow_studio/scripts tests/studio

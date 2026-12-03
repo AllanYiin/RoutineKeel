@@ -15,11 +15,12 @@ from email.parser import BytesParser
 from pathlib import Path
 
 from agent_guidance import (
-    BUILTIN_SKILL,
-    write_embedded_skill,
+    BUILTIN_SKILLS,
+    write_embedded_skills,
     write_package_guide,
     write_workspace_guide,
 )
+from documa_runtime import stage as stage_documa
 from product_upgrade import COMPATIBILITY_READER_VERSION
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -100,21 +101,9 @@ def project_info(path):
     return name, version, archive
 
 
-def discover_projects():
-    flows = [p for p in sorted((PRODUCT / 'workflows').iterdir())
-             if (p / 'flow.template.json').is_file()]
-    projects = [BASE, *flows]
-    names, archives = set(), set()
-    for path in projects:
-        name, _, archive = project_info(path)
-        if name.lower() in names or archive.lower() in archives:
-            raise ValueError(f'Duplicate package or archive name: {path}')
-        names.add(name.lower())
-        archives.add(archive.lower())
-    return projects
-
-
 def write_bootstrap(dest, wheel, version, media_wheel=None, *, contracts_wheel):
+    documa_assets = dest / 'documa'
+    stage_documa(documa_assets, DIST / 'documa-assets')
     assets = json.loads((ROOT / 'tools/uv-assets.json').read_text(encoding='utf-8'))
 
     def asset(suffix):
@@ -139,6 +128,7 @@ def write_bootstrap(dest, wheel, version, media_wheel=None, *, contracts_wheel):
         body = body.replace('@CONTRACTS_WHEEL@', contracts_wheel.name).replace('@CONTRACTS_SHA256@', sha(contracts_wheel))
         body = body.replace('@MEDIA_WHEEL@', media_wheel.name if media_wheel else '')
         body = body.replace('@MEDIA_SHA256@', sha(media_wheel) if media_wheel else '')
+        body = body.replace('@DOCUMA_PREPARE_SHA256@', sha(documa_assets / 'prepare.py'))
         body = body.replace('@UV_SH_CASES@', '\n'.join(sh_cases)).replace('@UV_PS_CASES@', '\n'.join(ps_cases))
         (dest / name).write_text(body, encoding='utf-8-sig' if name.endswith('.ps1') else 'utf-8', newline='\n')
     (dest / 'start.sh').chmod(0o755)
@@ -169,14 +159,13 @@ def build_project(path, staging):
                             run=run, write_bootstrap=write_bootstrap)
     wheels = staging / 'wheels'
     launcher = BASE / 'scripts/project_launcher.py'
-    if path == BASE:
-        # The validator expects a generated development launcher. Use an isolated copy.
-        validation = staging / 'validate-base'
-        shutil.copytree(path, validation, ignore=shutil.ignore_patterns(
-            '.venv', 'dist', '__pycache__', '.pytest_cache', '.env', 'outputs', 'share_*'))
-        run([sys.executable, str(validation / 'scripts/project_launcher.py'), '--root', str(validation)])
-        run([sys.executable, str(validation / 'scripts/apsm_validate.py'),
-             '--project', str(validation), '--strict'])
+    # The validator expects a generated development launcher. Use an isolated copy.
+    validation = staging / 'validate-base'
+    shutil.copytree(path, validation, ignore=shutil.ignore_patterns(
+        '.venv', 'dist', '__pycache__', '.pytest_cache', '.env', 'outputs', 'share_*'))
+    run([sys.executable, str(validation / 'scripts/project_launcher.py'), '--root', str(validation)])
+    run([sys.executable, str(validation / 'scripts/apsm_validate.py'),
+         '--project', str(validation), '--strict'])
     run(['uv', 'build', '--wheel', '--out-dir', str(wheels)], cwd=path)
     wheel = wheels / f'{name.replace("-", "_")}-{version}-py3-none-any.whl'
     relative = path.relative_to(ROOT)
@@ -186,52 +175,37 @@ def build_project(path, staging):
     shutil.copyfile(path / 'README.md', dest / 'README.md')
     shutil.copyfile(path / 'LICENSE' if (path / 'LICENSE').is_file() else ROOT / 'LICENSE', dest / 'LICENSE')
     write_package_guide(dest, path)
-    if path == BASE:
-        write_embedded_skill(dest, wheel)
-        # Optional local media operations are a separate, offline-installable distribution.
-        from studio_release import build_contract_wheel
-        contracts_wheel = build_contract_wheel(BASE, wheels, run)
-        shutil.copyfile(contracts_wheel, dest / contracts_wheel.name)
-        media = BASE / 'components/blueprint_media'
-        run(['uv', 'build', '--wheel', '--out-dir', str(wheels)], cwd=media)
-        media_wheel = wheels / f'routinekeel_blueprint_media-{project_info(media)[1]}-py3-none-any.whl'
-        shutil.copyfile(media_wheel, dest / media_wheel.name)
-        write_bootstrap(dest, wheel, version, media_wheel, contracts_wheel=contracts_wheel)
-        (dest / 'workflow-tools.json').write_text(json.dumps({
-            'media': {'wheel':media_wheel.name, 'sha256':sha(media_wheel),
-                     'operations':['audio.timeline','subtitle.srt','video.compose']}
-        }, indent=2), encoding='utf-8')
-        run([sys.executable, str(launcher), '--root', str(dest), '--flow-base-package'])
-        write_ui_launchers(dest)
-        for document in ('user-guide.md', 'mcp-local.md', 'blueprint-install.md', 'graph-quality.md',
-                         'workflow-evolution.md', 'workflow-updates.md', 'known-issues.md'):
-            contents = (path / 'docs' / document).read_text(encoding='utf-8')
-            contents = contents.replace('../../workflow_studio/', '../workflow_studio/')
-            (dest / document).write_text(contents, encoding='utf-8')
-        shutil.copyfile(path / 'specs/agent-operation.md', dest / 'agent-operation.md')
-        sources = [(BASE, 'flow_base/'), (ROOT / 'tools', 'tools/'),
-                   (ROOT / BUILTIN_SKILL, BUILTIN_SKILL + '/'),
-                   (ROOT / 'examples/blueprint-install', 'examples/blueprint-install/')]
-    else:
-        manifest = json.loads((path / 'flow.template.json').read_text(encoding='utf-8'))
-        if manifest['version'] != version or (manifest.get('module') or manifest.get('id')) != name:
-            raise ValueError(f'Manifest does not match the package name/version: {path}')
-        manifest.update(package=wheel.name, sha256=sha(wheel))
-        (dest / 'flow.json').write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
-        run([sys.executable, str(launcher), '--root', str(dest), '--flow-task-package'])
-        for doc in ('settings.example.json', 'WORKFLOW_AUDIT.md', 'PROVENANCE.md'):
-            if (path / doc).is_file():
-                shutil.copyfile(path / doc, dest / doc)
-        if (path / 'skills').is_dir():
-            shutil.copytree(path / 'skills', dest / 'skills')
-        sources = [(path, f'workflows/{path.name}/')]
+    write_embedded_skills(dest, wheel)
+    # Optional local media operations are a separate, offline-installable distribution.
+    from studio_release import build_contract_wheel
+    contracts_wheel = build_contract_wheel(BASE, wheels, run)
+    shutil.copyfile(contracts_wheel, dest / contracts_wheel.name)
+    media = BASE / 'components/blueprint_media'
+    run(['uv', 'build', '--wheel', '--out-dir', str(wheels)], cwd=media)
+    media_wheel = wheels / f'routinekeel_blueprint_media-{project_info(media)[1]}-py3-none-any.whl'
+    shutil.copyfile(media_wheel, dest / media_wheel.name)
+    write_bootstrap(dest, wheel, version, media_wheel, contracts_wheel=contracts_wheel)
+    (dest / 'workflow-tools.json').write_text(json.dumps({
+        'media': {'wheel':media_wheel.name, 'sha256':sha(media_wheel),
+                 'operations':['audio.timeline','subtitle.srt','video.compose']}
+    }, indent=2), encoding='utf-8')
+    run([sys.executable, str(launcher), '--root', str(dest), '--flow-base-package'])
+    write_ui_launchers(dest)
+    for document in ('user-guide.md', 'mcp-local.md', 'blueprint-install.md', 'graph-quality.md',
+                     'workflow-evolution.md', 'workflow-updates.md', 'known-issues.md'):
+        contents = (path / 'docs' / document).read_text(encoding='utf-8')
+        contents = contents.replace('../../workflow_studio/', '../workflow_studio/')
+        (dest / document).write_text(contents, encoding='utf-8')
+    shutil.copyfile(path / 'specs/agent-operation.md', dest / 'agent-operation.md')
+    sources = [(BASE, 'flow_base/'), (ROOT / 'tools', 'tools/'),
+               *((ROOT / skill, skill + '/') for skill in BUILTIN_SKILLS),
+               (ROOT / 'examples/blueprint-install', 'examples/blueprint-install/')]
     source_archive(dest / 'source.zip', sources)
 
     output = staging / 'release' / f'{archive_name}-{version}.zip'
     with zipfile.ZipFile(output, 'w', zipfile.ZIP_DEFLATED) as archive:
-        if path == BASE:
-            for directory in ('workflows/', 'flow_base/share_logs/', 'flow_base/share_states/'):
-                archive.writestr(directory, b'')
+        for directory in ('workflows/', 'flow_base/share_logs/', 'flow_base/share_states/'):
+            archive.writestr(directory, b'')
         for file in sorted(dest.rglob('*')):
             if file.is_file():
                 member = file.relative_to(staging / 'workspace').as_posix()
@@ -278,6 +252,7 @@ def write_product_assets(workspace, version, channel):
     contracts, = (workspace / "flow_base").glob("routinekeel_contracts-*.whl")
     media, = (workspace / "flow_base").glob("routinekeel_blueprint_media-*.whl")
     wheels = [base_wheel, studio_wheel, contracts]
+    documa = sorted((workspace / 'flow_base/documa').iterdir())
     relative = lambda path: path.relative_to(workspace).as_posix()
     manifest = {
         "schema_version": 1,
@@ -288,8 +263,9 @@ def write_product_assets(workspace, version, channel):
         "requirements": relative(requirements),
         "wheels": [relative(wheel) for wheel in wheels],
         "media": relative(media),
+        "documa_prepare": 'flow_base/documa/prepare.py',
         "files": {relative(path): sha(path) for path in [
-            requirements, product_bootstrap, product_upgrade, media, *wheels,
+            requirements, product_bootstrap, product_upgrade, media, *wheels, *documa,
         ]},
     }
     (workspace / "routinekeel-product.json").write_text(
@@ -341,8 +317,8 @@ def write_workspace_archive(staging, reports, channel):
         '校閱並開啟原草案後，依正常規則定稿、試做及安裝。'
         '[n8n 匯入步驟](workflow_studio/docs/host-conversation.md#匯入-n8n-json)\n\n'
         '宿主指引位於 workflow_studio/AGENTS.md。全包首次解壓時，workflows/ 保持空白。\n\n'
-        '兩個待安裝的參考流程 ZIP 位於 examples/workflows/。想使用其中一個時，把選定的 ZIP '
-        '解壓到本 RoutineKeel 根目錄，再從根目錄的共用入口執行。\n\n'
+        '可另外取得可攜式流程圖分享包，匯入後依接收端環境檢查及重新綁定工具。'
+        '[分享包匯入指引](flow_base/blueprint-install.md#沿工作流接續)\n\n'
         '共享執行紀錄與狀態位於 flow_base/share_logs/ 和 flow_base/share_states/。\n', encoding='utf-8')
     write_product_assets(workspace, version, channel)
     output = staging / 'release' / f'RoutineKeel-workspace-{version}.zip'
@@ -367,13 +343,6 @@ def write_workspace_archive(staging, reports, channel):
                 info.external_attr = (0o100755 if file.suffix in {'.sh', '.command'} else 0o100644) << 16
                 info.compress_type = zipfile.ZIP_DEFLATED
                 archive.writestr(info, file.read_bytes())
-        for item in reports:
-            if item['folder'].startswith('workflows/'):
-                archive.write(
-                    staging / 'release' / item['file'],
-                    'RoutineKeel/examples/workflows/' + item['file'],
-                    compress_type=zipfile.ZIP_STORED,
-                )
     with zipfile.ZipFile(output) as archive:
         if archive.testzip() is not None:
             raise ValueError('Corrupted workspace ZIP')
@@ -400,13 +369,6 @@ def verify_release_manifest(directory, *, expected_channel=None, allow_provenanc
         raise ValueError('The runtime and Studio must be built for the same product release')
     product = f'RoutineKeel-workspace-{version}.zip'
     sources = {product: ('RoutineKeel', version)}
-    flow_distributions = {}
-    for path in discover_projects()[1:]:
-        name, flow_version, archive_name = project_info(path)
-        filename = f'{archive_name}-{flow_version}.zip'
-        sources[filename] = (path.relative_to(ROOT).as_posix(), flow_version)
-        flow_distributions[filename] = name
-
     rows = json.loads((directory / 'versions.json').read_text(encoding='utf-8'))
     by_name = {row['file']: row for row in rows}
     sums = [tuple(line.split(maxsplit=1)) for line in (directory / 'SHA256SUMS').read_text(encoding='utf-8').splitlines()]
@@ -433,12 +395,18 @@ def verify_release_manifest(directory, *, expected_channel=None, allow_provenanc
         raise ValueError('Product release channel mismatch')
     components = {'flow-base': 'flow_base', 'workflow-studio': 'workflow_studio'}
     listed_components = by_name[product]['components']
-    expected_components = {*components.values(), *(sources[filename][0] for filename in flow_distributions)}
+    expected_components = set(components.values())
     if len(listed_components) != len(expected_components) or set(listed_components) != expected_components:
         raise ValueError('Release manifest product component list mismatch')
     with zipfile.ZipFile(directory / product) as archive:
         if len(archive.infolist()) != len(set(archive.namelist())):
             raise ValueError(f'Duplicate ZIP member: {product}')
+        if any(
+            member.startswith(("RoutineKeel/workflows/", "RoutineKeel/examples/workflows/"))
+            and member != "RoutineKeel/workflows/"
+            for member in archive.namelist()
+        ):
+            raise ValueError("Product archive contains a bundled workflow")
         manifest = json.loads(archive.read('RoutineKeel/routinekeel-product.json'))
         if (manifest['schema_version'], manifest['version'], manifest.get('channel'), manifest['components']) != (
             1, version, channel, dict.fromkeys(components, version),
@@ -465,26 +433,12 @@ def verify_release_manifest(directory, *, expected_channel=None, allow_provenanc
             check_wheel_metadata(archive.read('RoutineKeel/' + filename), filename, name, expected_version)
         if len(wheel_names) != len(projects):
             raise ValueError('Product manifest lists an unexpected wheel set')
-        for filename, name in flow_distributions.items():
-            folder, flow_version = sources[filename]
-            if hashlib.sha256(archive.read('RoutineKeel/examples/workflows/' + filename)).hexdigest() != by_name[filename]['sha256']:
-                raise ValueError(f'Embedded workflow ZIP checksum mismatch: {filename}')
-            with zipfile.ZipFile(directory / filename) as flow:
-                if len(flow.infolist()) != len(set(flow.namelist())):
-                    raise ValueError(f'Duplicate ZIP member: {filename}')
-                flow_manifest = json.loads(flow.read(folder + '/flow.json'))
-                wheel_name = flow_manifest['package']
-                wheel_bytes = flow.read(folder + '/' + wheel_name)
-                if (flow_manifest['version'] != flow_version
-                        or hashlib.sha256(wheel_bytes).hexdigest() != flow_manifest['sha256']):
-                    raise ValueError(f'Workflow manifest version or wheel checksum mismatch: {filename}')
-                check_wheel_metadata(wheel_bytes, wheel_name, name, flow_version)
     return {'version': version, 'channel': channel, 'assets': sorted(sources)}
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--project', help='Select a workflow or a component for a named development candidate')
+    parser.add_argument('--project', help='Select a product component for a named development candidate')
     parser.add_argument('--candidate', help='Build in a new named directory below dist, preserving other package sets')
     parser.add_argument('--reference-packs', action='store_true', help='Build optional domain packs with a named candidate')
     parser.add_argument('--release-channel', choices=RELEASE_CHANNELS, default='candidate')
@@ -493,21 +447,17 @@ def main():
         parser.error('--reference-packs requires a named complete candidate')
     if args.release_channel == 'release' and args.project:
         parser.error('The release channel requires a complete product build')
-    # The default distribution centers on Studio/runtime plus two existing examples.
-    projects = ([STUDIO] if args.project in {'studio', 'workflow_studio', 'workflow-studio'}
-                else discover_projects())
-    if args.project:
-        selected = ('flow_base' if args.project == 'base' else
-                    'workflow_studio' if args.project == 'studio' else args.project)
-        projects = [p for p in projects if selected in (p.name, p.name.removeprefix("FLOW_"), project_info(p)[0])]
-        if len(projects) != 1:
-            parser.error(f'Unknown or ambiguous component: {args.project}')
-
-    if not args.project:
-        projects.append(STUDIO)
-    component_only = bool(args.project and projects[0] in {BASE, STUDIO})
-    if component_only and not args.candidate:
-        parser.error('Standalone component builds require --candidate and are stored in components/')
+    component_only = args.project is not None
+    projects = [BASE, STUDIO]
+    if component_only:
+        if not args.candidate:
+            parser.error('Standalone component builds require --candidate and are stored in components/')
+        selected = {'base': BASE, 'studio': STUDIO, 'workflow-studio': STUDIO}.get(args.project)
+        if selected is None:
+            selected = next((path for path in projects if path.name == args.project), None)
+        if selected is None:
+            parser.error(f'Unknown component: {args.project}')
+        projects = [selected]
 
     if DIST.is_symlink() or (hasattr(DIST, 'is_junction') and DIST.is_junction()):
         raise ValueError('Build output cannot be a linked directory')

@@ -1,7 +1,6 @@
 """Flight recorder durability, trace schema, filtering and bounded retention."""
 import json
 import os
-import shutil
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
@@ -20,7 +19,7 @@ from flow_base.presentation import Reporter, append_console
 from flow_base.resources import ensure_resource
 from flow_base.runtime import FlowError, Runtime, run_process
 from flow_base.workspace import Workspace
-from package_paths import WORKSPACE
+from runtime_fixtures import write_task
 
 
 def test_event_schema_redaction_and_cursor(tmp_path, monkeypatch):
@@ -213,13 +212,13 @@ def test_two_process_writers_share_single_lock(tmp_path):
 
 def test_workflow_records_before_after_and_delivery(tmp_path):
     root = Path(__file__).resolve().parents[1]
-    shutil.copytree(WORKSPACE / 'workflows/FLOW_檔案複製範例', tmp_path / 'copy_flow')
+    write_task(tmp_path / 'copy_flow')
     source = tmp_path / 'input.txt'
     source.write_text('evidence', encoding='utf-8')
     env = os.environ.copy()
     env['PYTHONPATH'] = str(root / 'flow_base/src')
     result = subprocess.run([sys.executable, '-m', 'flow_base', '--workspace', str(tmp_path),
-                             'run', '--task', 'ai_flow02', '--input', str(source),
+                             'run', '--task', 'fixture_copy', '--input', str(source),
                              '--output', str(tmp_path / 'output')],
                             env=env, capture_output=True, text=True, timeout=20, check=False)
     assert result.returncode == 0, result.stdout[-500:]
@@ -297,12 +296,12 @@ def test_failed_diagnostic_write_preserves_original_error(tmp_path, monkeypatch)
 
 @pytest.mark.parametrize('failure_site', ['handler', 'publish'])
 def test_failed_step_or_delivery_has_timeline(tmp_path, monkeypatch, failure_site):
-    shutil.copytree(WORKSPACE / 'workflows/FLOW_檔案複製範例', tmp_path / 'copy_flow')
+    write_task(tmp_path / 'copy_flow')
     previous = {name: sys.modules.pop(name) for name in list(sys.modules)
-                if name == 'ai_flow02' or name.startswith('ai_flow02.')}
+                if name == 'fixture_copy' or name.startswith('fixture_copy.')}
     try:
         workspace = Workspace(tmp_path)
-        task = workspace.task('ai_flow02')
+        task = workspace.task('fixture_copy')
         workflow = task.configuration(workspace.runtime)
         adapter = task.load(workspace.runtime)
         def fail(*args):
@@ -326,14 +325,14 @@ def test_failed_step_or_delivery_has_timeline(tmp_path, monkeypatch, failure_sit
             assert names.index('step.finished') < names.index('delivery.staged') < names.index('delivery.failed') < names.index('run.failed')
     finally:
         for name in list(sys.modules):
-            if name == 'ai_flow02' or name.startswith('ai_flow02.'):
+            if name == 'fixture_copy' or name.startswith('fixture_copy.'):
                 sys.modules.pop(name)
         sys.modules.update(previous)
 
 
 def test_demo_failure_has_attempt_and_before_after_events(workspace, monkeypatch):
     ws = Workspace(workspace)
-    task = ws.task('ai_flow02')
+    task = ws.task('fixture_copy')
     def fail(*_args):
         raise RuntimeError('demo fixture failed')
     monkeypatch.setattr(task, 'load', lambda _runtime: SimpleNamespace(demo=fail))

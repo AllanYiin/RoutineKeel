@@ -40,20 +40,20 @@ def test_catalog_registers_flows_without_importing_tasks(workspace):
 
 def test_base_alone_is_valid(tmp_path):
     assert cli(tmp_path, 'list')['result'] == []
-    assert cli(tmp_path, 'run', '--task', 'ai_flow02', '--input', 'x', '--output', 'y', ok=False)['error']['code'] == 'TASK_UNKNOWN'
+    assert cli(tmp_path, 'run', '--task', 'fixture_copy', '--input', 'x', '--output', 'y', ok=False)['error']['code'] == 'TASK_UNKNOWN'
 
 
 def test_two_task_packages_share_state_and_separate_logs(workspace):
     source = workspace / '測試 空格.txt'
     source.write_text('one runtime, multiple tasks\n')
-    first = cli(workspace, 'run', '--task', 'ai_flow02', '--input', source, '--output', workspace/'copy')['result']
-    again = cli(workspace, 'run', '--task', 'ai_flow02', '--input', source, '--output', workspace/'copy')['result']
+    first = cli(workspace, 'run', '--task', 'fixture_copy', '--input', source, '--output', workspace/'copy')['result']
+    again = cli(workspace, 'run', '--task', 'fixture_copy', '--input', source, '--output', workspace/'copy')['result']
     assert first['steps'][0]['status'] == 'executed'
     assert again['steps'][0]['status'] == 'cached'
     assert (workspace/'copy/artifacts/result.bin').read_bytes() == source.read_bytes()
-    demo = cli(workspace, 'demo', '--task', 'ai_flow01', '--output', workspace/'demo')['result']
-    assert demo['asr_executed'] is False
-    assert (workspace/'demo/artifacts/subtitles.srt').is_file()
+    demo = cli(workspace, 'demo', '--task', 'fixture_media', '--output', workspace/'demo')['result']
+    assert first['flow_id'] != demo['flow_id']
+    assert (workspace/'demo/artifacts/result.txt').is_file()
     runtime = Workspace(workspace).runtime
     with closing(runtime.connect()) as db:
         attempt = db.execute('SELECT attempt_id,status FROM step_attempts WHERE run_id=?',
@@ -68,15 +68,15 @@ def test_two_task_packages_share_state_and_separate_logs(workspace):
     assert first['run_id'] != again['run_id']
     assert first['job_id'] == again['job_id']
     assert (workspace/'share_logs'/first['flow_id']/first['run_id']/'report.json').is_file()
-    assert not (workspace/'ai_flow02/.venv').exists()
+    assert not (workspace/'fixture_copy/.venv').exists()
 
 
 def test_workspace_relocation_preserves_cache(workspace):
     (workspace/'data.txt').write_text('portable state')
-    first = cli(workspace, 'run', '--task', 'ai_flow02', '--input', 'data.txt', '--output', 'out')['result']
+    first = cli(workspace, 'run', '--task', 'fixture_copy', '--input', 'data.txt', '--output', 'out')['result']
     moved = workspace.parent / (workspace.name + '-moved')
     shutil.copytree(workspace, moved)
-    second = cli(moved, 'run', '--task', 'ai_flow02', '--input', 'data.txt', '--output', 'out')['result']
+    second = cli(moved, 'run', '--task', 'fixture_copy', '--input', 'data.txt', '--output', 'out')['result']
     assert first['job_id'] == second['job_id']
     assert first['flow_id'] == second['flow_id'] and first['run_id'] != second['run_id']
     assert second['steps'][0]['status'] == 'cached'
@@ -84,10 +84,10 @@ def test_workspace_relocation_preserves_cache(workspace):
 
 def test_cache_corruption_recomputed(workspace):
     (workspace/'data.txt').write_text('correct')
-    first = cli(workspace, 'run', '--task', 'ai_flow02', '--input', 'data.txt', '--output', 'out')['result']
+    first = cli(workspace, 'run', '--task', 'fixture_copy', '--input', 'data.txt', '--output', 'out')['result']
     cache = workspace/'share_states/artifacts'/first['steps'][0]['cache_key']/'result.json'
     cache.write_text('corrupted')
-    second = cli(workspace, 'run', '--task', 'ai_flow02', '--input', 'data.txt', '--output', 'out')['result']
+    second = cli(workspace, 'run', '--task', 'fixture_copy', '--input', 'data.txt', '--output', 'out')['result']
     assert second['steps'][0]['status'] == 'executed'
     assert (workspace/'out/artifacts/result.bin').read_text() == 'correct'
     from flow_base.core.service import WorkflowService
@@ -101,7 +101,7 @@ def test_cache_corruption_recomputed(workspace):
 
 def test_legacy_cache_reuses_across_runs_but_not_across_an_authority_change(workspace):
     (workspace / "data.txt").write_text("scoped result", encoding="utf-8")
-    options = ("run", "--task", "ai_flow02", "--input", "data.txt", "--output", "out")
+    options = ("run", "--task", "fixture_copy", "--input", "data.txt", "--output", "out")
     first = cli(workspace, *options)["result"]
     same_scope = cli(workspace, *options)["result"]
     assert first["run_id"] != same_scope["run_id"] and same_scope["steps"][0]["status"] == "cached"
@@ -113,7 +113,7 @@ def test_legacy_cache_reuses_across_runs_but_not_across_an_authority_change(work
     assert hit["key"] == same_scope["steps"][0]["cache_key"] and hit["cache_primary_bytes"] > 0
     rules = {rule["rule_id"]: rule["verdict"] for rule in receipt["assessment"]["findings"]}
     assert rules["CACHE-04"] == rules["CACHE-08"] == "pass"
-    manifest = workspace / "ai_flow02" / "flow.json"
+    manifest = workspace / "fixture_copy" / "flow.json"
     before = json.loads(manifest.read_text(encoding="utf-8"))
     after = {**before, "llm_policy": "forbidden" if before.get("llm_policy") != "forbidden" else "optional"}
     atomic_json(manifest, after)
@@ -144,7 +144,7 @@ def test_changed_output_not_overwritten(workspace):
     (workspace/'data.txt').write_text('input')
     (workspace/'out').mkdir()
     (workspace/'out/keep').write_text('keep')
-    result = cli(workspace, 'run', '--task', 'ai_flow02', '--input', 'data.txt', '--output', 'out', ok=False)
+    result = cli(workspace, 'run', '--task', 'fixture_copy', '--input', 'data.txt', '--output', 'out', ok=False)
     assert result['error']['code'] == 'OUTPUT_EXISTS'
 
 
@@ -175,14 +175,14 @@ def test_currency_never_guessed(workspace):
     assert intent.questions and not intent.overrides
 
 
-def test_subtitle_language_rules(workspace):
+def test_manifest_language_rule(workspace):
     intent = local_intent(Workspace(workspace), '將「課程.mp4」做成英文字幕，使用 CPU')
-    assert intent.task == 'ai_flow01' and intent.input == '課程.mp4'
+    assert intent.task == 'fixture_media' and intent.input == '課程.mp4'
     assert intent.overrides['options']['language'] == 'en'
 
 
 def test_intent_cannot_supply_code(workspace):
-    atomic_json(workspace/'intent.json', {'task':'ai_flow01', 'input':'x.mp4', 'overrides': {'profile_project':'/tmp/evil'}})
+    atomic_json(workspace/'intent.json', {'task':'fixture_media', 'input':'x.mp4', 'overrides': {'profile_project':'/tmp/evil'}})
     result = cli(workspace, 'dispatch', '--intent', workspace/'intent.json', '--execute', ok=False)
     assert result['error']['code'] == 'INTENT_PARAMETER'
 
@@ -192,35 +192,30 @@ def test_intent_cannot_add_unknown_task(workspace):
     assert cli(workspace, 'dispatch', '--intent', workspace/'intent.json', ok=False)['error']['code'] == 'TASK_UNKNOWN'
 
 
-def test_unconfigured_polish_is_not_silently_skipped(workspace):
-    result = cli(workspace, 'ask', '字幕請潤飾', '--input', 'x.mp4')
-    assert result['result']['status'] == 'needs_input'
-
-
 def test_task_wheel_tamper_is_detected(workspace):
-    wheel = next((workspace/'ai_flow02').glob('*.whl'))
+    wheel = next((workspace/'fixture_copy').glob('*.whl'))
     wheel.write_bytes(wheel.read_bytes() + b'alteration')
-    result = cli(workspace, 'plan', '--task', 'ai_flow02', ok=False)
+    result = cli(workspace, 'plan', '--task', 'fixture_copy', ok=False)
     assert result['error']['code'] == 'TASK_INTEGRITY'
 
 
 def test_archive_escape_is_rejected(workspace):
-    folder = workspace/'ai_flow02'
+    folder = workspace/'fixture_copy'
     manifest = json.loads((folder/'flow.json').read_text())
     wheel = folder/manifest['package']
     with zipfile.ZipFile(wheel, 'w') as z:
         z.writestr('../escape', 'bad')
     manifest['sha256'] = sha256(wheel)
     atomic_json(folder/'flow.json', manifest)
-    assert cli(workspace, 'plan', '--task', 'ai_flow02', ok=False)['error']['code'] == 'TASK_ARCHIVE'
+    assert cli(workspace, 'plan', '--task', 'fixture_copy', ok=False)['error']['code'] == 'TASK_ARCHIVE'
     assert not (workspace/'escape').exists()
 
 
 def test_plugin_cache_tamper_is_repaired(workspace):
-    cli(workspace, 'prepare', '--task', 'ai_flow02')
-    file = next((workspace/'share_states/plugins').glob('*/ai_flow02/adapter.py'))
+    cli(workspace, 'prepare', '--task', 'fixture_copy')
+    file = next((workspace/'share_states/plugins').glob('*/fixture_copy/adapter.py'))
     file.write_text('raise RuntimeError("tamper")')
-    assert cli(workspace, 'prepare', '--task', 'ai_flow02')['result']['ok']
+    assert cli(workspace, 'prepare', '--task', 'fixture_copy')['result']['ok']
     assert 'tamper' not in file.read_text()
 
 
@@ -231,77 +226,66 @@ def test_router_cache_and_budget(workspace):
     calls = []
     def transport(*_):
         calls.append(1)
-        return {'choices':[{'finish_reason':'stop','message':{'content':json.dumps({'task':'ai_flow02','input':'x.txt'})}}],
+        return {'choices':[{'finish_reason':'stop','message':{'content':json.dumps({'task':'fixture_copy','input':'x.txt'})}}],
                 'usage': {'prompt_tokens':100, 'completion_tokens':20}}
     ws = Workspace(workspace)
-    model_intent(ws, 'copy x.txt', transport=transport, selected=ws.task('ai_flow02'))
-    _, usage = model_intent(ws, 'copy x.txt', transport=transport, selected=ws.task('ai_flow02'))
+    model_intent(ws, 'copy x.txt', transport=transport, selected=ws.task('fixture_copy'))
+    _, usage = model_intent(ws, 'copy x.txt', transport=transport, selected=ws.task('fixture_copy'))
     assert len(calls) == 1 and usage['calls'] == 1
     config['budget_usd'] = 0.000001
     atomic_json(workspace/'share_states/settings/router.json', config)
     with pytest.raises(FlowError, match='budget'):
-        model_intent(ws, 'different request', transport=transport, selected=ws.task('ai_flow02'))
+        model_intent(ws, 'different request', transport=transport, selected=ws.task('fixture_copy'))
     assert len(calls) == 1
 
 
 def test_distributions_never_bundle_environment_or_models():
+    import io
     import tomllib
-    for name in ('flow_base', 'ai_flow01', 'ai_flow02'):
-        archive_name = {'ai_flow01': 'flow_subtitles', 'ai_flow02': 'flow_copy'}.get(name, name)
-        folder = {'ai_flow01': '課程影片產生字幕', 'ai_flow02': '檔案複製範例'}.get(name, name)
-        project = ROOT / folder if name == 'flow_base' else ROOT / 'workflows' / ('FLOW_' + folder)
-        version = tomllib.loads((project/'pyproject.toml').read_text())['project']['version']
-        archive = (RELEASE.parent / 'components' if name == 'flow_base' else RELEASE) / f'{archive_name}-{version}.zip'
-        with zipfile.ZipFile(archive) as z:
-            folder = 'flow_base' if name == 'flow_base' else 'workflows/FLOW_' + folder
-            allowed = {'workflows/'} if name == 'flow_base' else set()
-            assert all(n.startswith(folder + '/') or n in allowed for n in z.namelist())
-            assert not any('.venv' in n.split('/') or n.endswith('model.bin') for n in z.namelist())
-            assert z.testzip() is None
-            assert z.getinfo(folder+'/run_app.sh').external_attr >> 16 & 0o111
-            wheel = next(n for n in z.namelist() if n.endswith('.whl'))
-            import hashlib
-            wheel_hash = hashlib.sha256(z.read(wheel)).hexdigest()
-            if name == 'flow_base':
-                assert wheel_hash in z.read(folder+'/start.sh').decode('utf-8')
-                assert wheel_hash in z.read(folder+'/start.ps1').decode('utf-8-sig')
-                assert all(folder + '/' + entry in z.namelist() for entry in
-                           ('queue_worker.bat', 'queue_worker.sh', 'queue_worker.command', 'mcp-local.md'))
-            else:
-                manifest = json.loads(z.read(folder+'/flow.json'))
-                assert manifest['sha256'] == wheel_hash
-                assert manifest['package'] == Path(wheel).name
-            import io
-            with zipfile.ZipFile(io.BytesIO(z.read(folder+'/source.zip'))) as source:
-                assert not any('.venv' in n.split('/') for n in source.namelist())
-                if name == 'flow_base':
-                    assert any(n.endswith('specs/mcp-queue-v1.md') for n in source.namelist())
     version = tomllib.loads((ROOT/'flow_base/pyproject.toml').read_text())['project']['version']
+    archive = RELEASE.parent / 'components' / f'flow_base-{version}.zip'
+    with zipfile.ZipFile(archive) as z:
+        assert all(n.startswith('flow_base/') or n == 'workflows/' for n in z.namelist())
+        assert not any('.venv' in n.split('/') or n.endswith('model.bin') for n in z.namelist())
+        assert z.testzip() is None
+        assert z.getinfo('flow_base/run_app.sh').external_attr >> 16 & 0o111
+        wheel = next(n for n in z.namelist() if Path(n).name.startswith('flow_base-') and n.endswith('.whl'))
+        import hashlib
+        wheel_hash = hashlib.sha256(z.read(wheel)).hexdigest()
+        assert wheel_hash in z.read('flow_base/start.sh').decode('utf-8')
+        assert wheel_hash in z.read('flow_base/start.ps1').decode('utf-8-sig')
+        assert all('flow_base/' + entry in z.namelist() for entry in
+                   ('queue_worker.bat', 'queue_worker.sh', 'queue_worker.command', 'mcp-local.md'))
+        with zipfile.ZipFile(io.BytesIO(z.read('flow_base/source.zip'))) as source:
+            assert not any('.venv' in n.split('/') for n in source.namelist())
+            assert any(n.endswith('specs/mcp-queue-v1.md') for n in source.namelist())
     with zipfile.ZipFile(WHEELS/f'flow_base-{version}-py3-none-any.whl') as z:
         assert {'flow_base/core/queue.py', 'flow_base/execution/queue_worker.py',
                 'flow_base/storage/migrations/v004.py'} <= set(z.namelist())
-        assert not any(n.startswith(('ai_flow01/', 'ai_flow02/')) or 'subtitles' in n or
+        assert not any(n.startswith(('fixture_media/', 'fixture_copy/')) or 'subtitles' in n or
                        n.endswith('/worker.py') or 'profiles/' in n for n in z.namelist())
 
 
 def test_failed_run_has_registered_ids(workspace):
-    result = cli(workspace, 'run', '--task', 'ai_flow02', '--input', 'missing.txt', '--output', 'out', ok=False)
+    result = cli(workspace, 'run', '--task', 'fixture_copy', '--input', 'missing.txt', '--output', 'out', ok=False)
     details = result['error']['details']
     assert details['flow_id'].startswith('flow_') and details['run_id'].startswith('run_')
-    rows = cli(workspace, 'history', '--task', 'ai_flow02')['result']
+    rows = cli(workspace, 'history', '--task', 'fixture_copy')['result']
     assert rows[0]['run_id'] == details['run_id'] and rows[0]['status'] == 'failed'
     assert (workspace/'share_logs'/details['flow_id']/details['run_id']/'failure.json').is_file()
 
 
 def test_update_preserves_flow_id(workspace):
     first = cli(workspace, 'list')['result']
-    path = workspace/'ai_flow02/flow.json'
+    path = workspace/'fixture_copy/flow.json'
     manifest = json.loads(path.read_text())
     manifest['version'] = '0.2.9'
     atomic_json(path, manifest)
     after = cli(workspace, 'list')['result']
-    assert first[1]['flow_id'] == after[1]['flow_id']
-    assert after[1]['version'] == '0.2.9'
+    first_by_id = {task['id']: task for task in first}
+    after_by_id = {task['id']: task for task in after}
+    assert first_by_id['fixture_copy']['flow_id'] == after_by_id['fixture_copy']['flow_id']
+    assert after_by_id['fixture_copy']['version'] == '0.2.9'
 
 
 def test_concurrent_registration_only_creates_one_id(tmp_path):
@@ -311,7 +295,7 @@ def test_concurrent_registration_only_creates_one_id(tmp_path):
     runtime = Runtime(tmp_path/'share_states')
     runtime.initialize()
     def register(_):
-        return runtime.register_flow('ai_flow01', '0.2.0', 'x', 'test')
+        return runtime.register_flow('fixture_media', '0.2.0', 'x', 'test')
     with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
         ids = list(pool.map(register, range(8)))
     assert len(set(ids)) == 1
@@ -319,7 +303,7 @@ def test_concurrent_registration_only_creates_one_id(tmp_path):
 
 def test_flow_id_is_an_executable_entry(workspace):
     (workspace/'input.txt').write_text('flow id dispatch')
-    flow_id = next(t['flow_id'] for t in cli(workspace, 'list')['result'] if t['id'] == 'ai_flow02')
+    flow_id = next(t['flow_id'] for t in cli(workspace, 'list')['result'] if t['id'] == 'fixture_copy')
     result = cli(workspace, 'run', '--flow-id', flow_id, '--input', 'input.txt', '--output', 'out')['result']
     assert result['flow_id'] == flow_id and result['run_id'].startswith('run_')
 

@@ -1,6 +1,7 @@
 import importlib.util
 import io
 import json
+import sys
 import zipfile
 from pathlib import Path
 
@@ -18,14 +19,21 @@ def load_builder(monkeypatch):
     return builder
 
 
-def test_studio_is_not_a_domain_workflow_example(monkeypatch):
+def test_local_workflow_directories_are_not_packaging_targets(tmp_path, monkeypatch, capsys):
     load_builder(monkeypatch)
     import release
 
-    projects = release.discover_projects()
-    assert release.STUDIO not in projects
-    assert release.BASE in projects
-    assert all((p / "flow.template.json").is_file() for p in projects if p != release.BASE)
+    folder = tmp_path / "workflows" / "FLOW_local"
+    folder.mkdir(parents=True)
+    (folder / "flow.template.json").write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(release, "ROOT", tmp_path)
+    monkeypatch.setattr(
+        sys, "argv", ["release.py", "--project", folder.name, "--candidate", "local"]
+    )
+    with pytest.raises(SystemExit) as outcome:
+        release.main()
+    assert outcome.value.code == 2
+    assert "Unknown component" in capsys.readouterr().err
 
 
 def test_public_documents_preserve_urls_but_remove_machine_paths(monkeypatch):
@@ -48,7 +56,8 @@ def test_wheel_cannot_add_untracked_or_private_material(tmp_path, monkeypatch, f
     wheel = tmp_path / "fixture.whl"
     with zipfile.ZipFile(wheel, "w") as archive:
         archive.writestr(
-            "workflow_studio/__init__.py", b"# changed" if fault == "changed" else b"# source"
+            "workflow_studio/__init__.py",
+            b"# changed" if fault == "changed" else b"# source",
         )
         if fault == "untracked":
             archive.writestr("workflow_studio/private.json", b"PRIVATE_SENTINEL")
@@ -56,7 +65,11 @@ def test_wheel_cannot_add_untracked_or_private_material(tmp_path, monkeypatch, f
             archive.writestr("workflow_studio-0.1.0.dist-info/METADATA", str(tmp_path).encode())
     with pytest.raises(ValueError):
         builder.verify_wheel_sources(
-            wheel, tmp_path, component, {source.relative_to(tmp_path).as_posix()}, {tmp_path}
+            wheel,
+            tmp_path,
+            component,
+            {source.relative_to(tmp_path).as_posix()},
+            {tmp_path},
         )
 
 
@@ -74,6 +87,10 @@ def test_archive_inventory_excludes_even_tracked_private_state(
         "flow_base/src/flow_base/__init__.py": "# runtime source",
         "skills/routinekeel-internal/SKILL.md": "# internal skill fixture",
         "skills/routinekeel-internal/skill_lifecycle.yaml": "status: validated",
+        "skills/mermaid-diagram/SKILL.md": "# mermaid skill fixture",
+        "skills/mermaid-diagram/resources/viewer.html.template": "diagram template",
+        "skills/documa-evidence/SKILL.md": "# documa skill fixture",
+        "skills/documa-skill-loader/SKILL.md": "# documa loader fixture",
         "flow_base/components/workflow_contracts/pyproject.toml": '[project]\nversion="1.0.0"\n',
         "flow_base/components/workflow_contracts/src/routinekeel_contracts/__init__.py": "# shared validator",
         "workflow_studio/pyproject.toml": '[project]\nversion="0.1.0"\n',
@@ -119,13 +136,14 @@ def test_archive_inventory_excludes_even_tracked_private_state(
             if kwargs["cwd"].name == "workflow_contracts":
                 module, name = "routinekeel_contracts", "routinekeel_contracts-1.0.0"
             with zipfile.ZipFile(wheels / (name + "-py3-none-any.whl"), "w") as wheel:
-                wheel.write(kwargs["cwd"] / "src" / module / "__init__.py", module + "/__init__.py")
+                wheel.write(
+                    kwargs["cwd"] / "src" / module / "__init__.py",
+                    module + "/__init__.py",
+                )
                 if kwargs["cwd"] == base:
-                    for asset in ("SKILL.md", "skill_lifecycle.yaml"):
-                        wheel.write(
-                            root / "skills/routinekeel-internal" / asset,
-                            "flow_base/_skills/routinekeel-internal/" + asset,
-                        )
+                    for asset in entries:
+                        if asset.startswith("skills/"):
+                            wheel.write(root / asset, "flow_base/_" + asset)
         else:
             Path(command[-1]).write_text("fixture lock", encoding="utf-8")
 
@@ -137,7 +155,10 @@ def test_archive_inventory_excludes_even_tracked_private_state(
     contracts = base / "components/workflow_contracts"
     if reuse_runtime:
         for component in (base, contracts):
-            run(["uv", "build", "--wheel", "--out-dir", str(staging / "wheels")], cwd=component)
+            run(
+                ["uv", "build", "--wheel", "--out-dir", str(staging / "wheels")],
+                cwd=component,
+            )
         builds.clear()
     result = builder.build_studio(
         project, staging, root=root, base=base, run=run, write_bootstrap=boot
@@ -162,6 +183,10 @@ def test_archive_inventory_excludes_even_tracked_private_state(
             == b"# internal skill fixture"
         )
         with zipfile.ZipFile(io.BytesIO(archive.read("workflow_studio/source.zip"))) as source:
+            for path, expected in entries.items():
+                if path.startswith("skills/"):
+                    assert source.read(path).decode() == expected
+                    assert archive.read("workflow_studio/" + path).decode() == expected
             assert "workflow_studio/src/workflow_studio/__init__.py" in source.namelist()
             assert (
                 source.read("skills/routinekeel-internal/skill_lifecycle.yaml")

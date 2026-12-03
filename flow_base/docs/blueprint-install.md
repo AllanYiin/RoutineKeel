@@ -62,7 +62,7 @@ flow_base --workspace . workflow-design status --work-id <工作識別碼>
 
 遇到外部結果不明時，依原識別碼查回執。字幕偵測到可用 CUDA 時，先展示裝置選擇並取得確認。模型與依賴應優先重用已配置及已校驗的本機資源。
 
-Studio 將完整技能 ZIP 隨來源工作流來源保存。宿主用 `install_workflow` 的 `member="skills/<id>/scripts/<name>.py"` 讀取具名程式，並核對技能版本和內容。舊工作流來源可在既有技能目錄補入完整 ZIP 或展開的資料夾，底座匯入時比對已確認檔案、記錄補入成員雜湊，並以新 ZIP 指紋建立草稿。匯入回覆的 `findings` 可查尚缺的引用檔。
+Studio 將完整技能 ZIP 隨工作流來源的 `skills/<id>/` 保存。新建置的可執行包在工作流目錄的 `skills/<id>.skill` 保留這份技能封存，供 Documa 按本版步驟載入。宿主用 `install_workflow` 的 `member="skills/<id>/scripts/<name>.py"` 讀取具名程式，並核對技能版本和內容。舊工作流來源可在既有技能目錄補入完整 ZIP 或展開的資料夾，底座匯入時比對已確認檔案、記錄補入成員雜湊，並以新 ZIP 指紋建立草稿。匯入回覆的 `findings` 可查尚缺的引用檔。
 
 `binding_plan.tool_selection` 提供可展示的選項，已有本機 Adapter 或可檢出的元件優先。每項列出範圍指紋、建議、所需準備及來源。已觀測的 Adapter 可以直接進入適用的資格程序。找到執行檔或 Python 套件時，宿主接好實際介面、核對相容版本和行為。若缺元件，先查現有配置及受信配方，再列出隔離安裝或可重用的等效方案。本機工作流參考方案可放在受管狀態下的 `workflow_guides/<workflow_id>.json`，並用能力 ID 索引。方案本身只描述準備步驟與來源。
 
@@ -148,6 +148,19 @@ Graph v2 的桌面宿主工具可在受信清冊提供 `parameters_schema`，採
 | 安裝已驗收包 | `install-workflow --draft-id <ID> --build-id <build> --install-hash <hash>` | 首次安裝回 installed，相同包重送回 already_installed。其他版本回 update_required；依回傳 ZIP 使用原有 update-workflow 預覽、套用。 |
 
 MCP 使用 `install_workflow`，同名 JSON 參數，將 CLI 的三個文件參數 resolution、cases、payload 直接以 JSON 傳遞。MCP 附件先放在工作區內。CLI 可用明確指定的外部附件。再次攜帶完成品到另一台電腦時，轉換器從包內取出原工作流來源與建議 recipe，重新綁定當地工具並驗證。對既有發行版本修改程式、媒體元件或決定時，指定較新的 `package_version`。
+
+### ToolAnything 與選用的本機批次派送
+
+ToolAnything 使用獨立的鎖版環境及專用 `TOOLANYTHING_HOME`。從受信目錄設定絕對執行檔與工具白名單，再用既有工具綁定及試做確認具名輸出。CSV 範例與鎖版設定位於 RoutineKeel 原始碼儲存庫的 `examples/toolanything/`，步驟見該目錄的 `README.md`。
+
+`host-dispatch` 是預設。若宿主為本機、零費用、無副作用且無額外權限的工具明示加入 `grants[工具名].batch_reuse = true`，可為同一工作中的 2–16 項已就緒待辦預覽批次。設定變更後應透過既有預檢、解析或單次工作流準備刷新工具清冊及綁定。清單採第 1 版 UTF-8 JSON，內容為 `schema_version` 與依派送順序排列的 `task_ids`。從 `workflow-task <session_id> status` 查原始待辦識別，再按次序執行：
+
+```text
+flow_base --workspace <workspace> host-dispatch-batch <session_id> --tasks <file.json>
+flow_base --workspace <workspace> host-dispatch-batch <session_id> --tasks <file.json> --execute --scope-sha256 <preview-hash>
+```
+
+同一個批次只開一條本機連線，逐項現場核對契約、領取及記錄回執，批次結束即關閉。收到契約或來源變更診斷時，先從原工作核對綁定。遇到 `RECONCILE_REQUIRED` 時先查已領取項目的原回執。後續未領取項目可以再預覽或用原單次入口處理。移除 `batch_reuse` 後，既有成果及回執仍可查，新的批次必須重新核對來源設定。工具是否適合批次依實際候選驗收收據判定。
 
 ## 宿主如何完成轉換
 

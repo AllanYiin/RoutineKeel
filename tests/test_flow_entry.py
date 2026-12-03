@@ -25,9 +25,9 @@ def modify(folder, **changes):
 
 def test_renaming_preserves_ids_cache_and_history(workspace):
     (workspace/'data.txt').write_text('history survives folder rename')
-    before = cli(workspace, 'run', '--task', 'ai_flow02', '--input', 'data.txt', '--output', 'out')['result']
+    before = cli(workspace, 'run', '--task', 'fixture_copy', '--input', 'data.txt', '--output', 'out')['result']
     folder = workspace/'我的 講義整理'
-    (workspace/'ai_flow02').rename(folder)
+    (workspace/'fixture_copy').rename(folder)
     modify(folder, title='講義備份')
     after = cli(workspace, 'run', '--task', '講義備份', '--input', 'data.txt', '--output', 'out')['result']
     assert before['flow_id'] == after['flow_id']
@@ -37,10 +37,10 @@ def test_renaming_preserves_ids_cache_and_history(workspace):
     assert len(cli(workspace, 'history', '--task', folder.name)['result']) == 2
 
 
-def test_legacy_subtitle_folder_renamed_without_changing_package(workspace):
-    (workspace/'ai_flow01').rename(workspace/'ai_flow_ASR_video')
-    cli(workspace, 'demo', '--task', 'ai_flow_ASR_video', '--output', 'demo')
-    assert (workspace/'demo/artifacts/subtitles.srt').is_file()
+def test_demo_folder_renamed_without_changing_package(workspace):
+    (workspace/'fixture_media').rename(workspace/'renamed_fixture')
+    cli(workspace, 'demo', '--task', 'renamed_fixture', '--output', 'demo')
+    assert (workspace/'demo/artifacts/result.txt').is_file()
 
 
 @pytest.mark.parametrize('legacy_journal', [False, True])
@@ -53,8 +53,8 @@ def test_missing_id_is_generated_once_and_module_is_independent(workspace, legac
             db.execute('CREATE TABLE legacy_fixture (data TEXT)')
             db.execute("INSERT INTO legacy_fixture VALUES ('keep')")
 
-    folder = workspace/'ai_flow02'
-    modify(folder, id=None, module='ai_flow02')
+    folder = workspace/'fixture_copy'
+    modify(folder, id=None, module='fixture_copy')
     def discover(_):
         t = Workspace(workspace).task(folder.name)
         return t.manifest.id, t.flow_id
@@ -73,16 +73,16 @@ def test_missing_id_is_generated_once_and_module_is_independent(workspace, legac
 
 
 def test_duplicate_id_and_ambiguous_titles_are_not_silent(workspace):
-    shutil.copytree(workspace/'ai_flow02', workspace/'第二份')
+    shutil.copytree(workspace/'fixture_copy', workspace/'第二份')
     assert cli(workspace, 'list', ok=False)['error']['code'] == 'TASK_DUPLICATE'
-    modify(workspace/'第二份', id='backup-copy', module='ai_flow02')
-    assert cli(workspace, 'plan', '--task', '檔案複製驗證範例', ok=False)['error']['code'] == 'TASK_AMBIGUOUS'
+    modify(workspace/'第二份', id='backup-copy', module='fixture_copy')
+    assert cli(workspace, 'plan', '--task', '檔案處理測具', ok=False)['error']['code'] == 'TASK_AMBIGUOUS'
     assert cli(workspace, 'plan', '--task', '第二份')['result']['ready_to_prepare']
 
 
 @pytest.mark.parametrize('module', ['flow_base', '../bad', 'os.path', 'class'])
 def test_invalid_module_is_rejected(workspace, module):
-    modify(workspace/'ai_flow02', module=module)
+    modify(workspace/'fixture_copy', module=module)
     cli(workspace, 'list', ok=False)
 
 
@@ -95,11 +95,11 @@ def run_chat(workspace, folder, text, *args):
 
 def test_launch_prepares_only_selected_flow_and_accepts_input_immediately(workspace):
     folder = workspace/'檔案 備份'
-    (workspace/'ai_flow02').rename(folder)
+    (workspace/'fixture_copy').rename(folder)
     (workspace/'講義.txt').write_text('只啟動指定流程')
     result = run_chat(workspace, folder, '/input 講義.txt\n/run\n/quit\n', '--offline')
     assert result.returncode == 0, result.stdout + result.stderr
-    assert '目前流程：檔案複製驗證範例' in result.stdout
+    assert '目前流程：檔案處理測具' in result.stdout
     assert next(iter((folder/'outputs').rglob('result.bin'))).read_text() == '只啟動指定流程'
     assert not (workspace/'share_states/environments').exists()
     states = [json.loads(p.read_text()) for p in (workspace/'share_states/launcher').glob('*.json')]
@@ -107,7 +107,7 @@ def test_launch_prepares_only_selected_flow_and_accepts_input_immediately(worksp
 
 
 def test_preparation_failure_then_retry_records_both_states(workspace):
-    folder = workspace/'ai_flow02'
+    folder = workspace/'fixture_copy'
     wheel = next(folder.glob('*.whl'))
     original = wheel.read_bytes()
     wheel.write_bytes(b'broken')
@@ -164,24 +164,24 @@ def test_launch_cannot_select_outside_workspace(workspace):
 
 
 def test_explicit_config_is_preserved_without_relaxing_intent_allowlist(workspace):
-    folder = workspace/'ai_flow02'
+    folder = workspace/'fixture_copy'
     (workspace/'data.txt').write_text('trusted configuration')
     config = workspace/'設定.json'
     atomic_json(config, {'id': 'my-backup'})  # trusted config, not a natural-language override
     result = run_chat(workspace, folder, '/input data.txt\n/run\n/quit\n', '--config', str(config))
     assert result.returncode == 0 and 'INTENT_PARAMETER' not in result.stdout, result.stdout
-    assert list((workspace/'ai_flow02/outputs').rglob('result.bin'))
+    assert list((workspace/'fixture_copy/outputs').rglob('result.bin'))
 
 
 def test_selected_flow_understands_request_without_repeating_its_name(workspace):
     (workspace/'data.txt').write_text('implicit selected workflow')
-    result = run_chat(workspace, workspace/'ai_flow02', '處理「data.txt」存到「完成」\n/run\n/quit\n')
+    result = run_chat(workspace, workspace/'fixture_copy', '處理「data.txt」存到「完成」\n/run\n/quit\n')
     assert result.returncode == 0, result.stdout
     assert (workspace/'完成/artifacts/result.bin').read_text() == 'implicit selected workflow'
 
 
 def test_flow_local_settings_are_loaded_and_explicit_config_wins(workspace):
-    folder = workspace/'ai_flow02'
+    folder = workspace/'fixture_copy'
     atomic_json(folder/'settings.json', {'id': 'local-backup'})
     assert cli(workspace, 'plan', '--task', folder.name)['result']['workflow'] == 'local-backup'
     atomic_json(workspace/'override.json', {'id': 'override-backup'})
