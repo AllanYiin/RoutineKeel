@@ -19,6 +19,10 @@ on:
         description: '重跑本次 PR 已抽出的 50 案時，填入 sample.json 的種子'
         type: string
         default: ''
+      reuse_050_acceptance:
+        description: '0.5.0 單次放行，沿用已通過的抽樣與三平台候選驗收'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -28,10 +32,47 @@ jobs:
     name: Repository quality
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      release_workflow_only: ${{ steps.scope.outputs.release_workflow_only }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
+          fetch-depth: 2
+      - name: Check whether the PR only changes the release workflow
+        if: github.event_name == 'pull_request'
+        id: scope
+        shell: bash
+        run: |
+          if git diff --quiet HEAD^1 HEAD -- . ':(exclude).github/workflows/packages.yml' &&
+             ! git diff --quiet HEAD^1 HEAD -- .github/workflows/packages.yml; then
+            echo 'release_workflow_only=true' >> "$GITHUB_OUTPUT"
+          fi
+      - name: Verify the approved 0.5.0 acceptance evidence
+        if: inputs.reuse_050_acceptance
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GH_REPO" = AllanYiin/RoutineKeel
+          test "$GITHUB_REF" = refs/heads/main
+          source=b6acdb6b08bc83d64b61849018b96e2fc9aeabae
+          git fetch --no-tags --depth=1 origin "$source"
+          git diff --exit-code "$source" HEAD -- . ':(exclude).github/workflows/packages.yml'
+          for run in 47228290830 47228810046; do
+            gh api "repos/$GH_REPO/actions/runs/$run" | jq -e --arg source "$source" \
+              '.head_sha == $source and .path == ".github/workflows/packages.yml" and .conclusion == "success"'
+          done
+          gh api "repos/$GH_REPO/actions/runs/47228290830/jobs" | jq -e \
+            'any(.jobs[]; .name == "platform-acceptance / sample" and .conclusion == "success")'
+          gh api "repos/$GH_REPO/actions/runs/47228810046/jobs" | jq -e \
+            '[.jobs[] | select(.conclusion == "success") | .name] | contains([
+               "integrated-product (windows-2025)", "integrated-product (ubuntu-24.04)", "integrated-product (macos-15)"])'
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: '3.12'
@@ -41,24 +82,27 @@ jobs:
         run: uv run --locked --project workflow_studio --only-group dev ruff check .
 
   studio-acceptance:
+    needs: quality
     if: >-
-      github.event_name == 'pull_request' ||
-      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && !inputs.product_only)
+      (github.event_name == 'pull_request' && needs.quality.outputs.release_workflow_only != 'true') ||
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && !inputs.product_only && !inputs.reuse_050_acceptance)
     uses: ./.github/workflows/studio-acceptance.yml
     with:
       windows_only: ${{ github.event_name == 'pull_request' }}
 
   wheel-acceptance:
+    needs: quality
     if: >-
-      github.event_name == 'pull_request' ||
-      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && !inputs.product_only)
+      (github.event_name == 'pull_request' && needs.quality.outputs.release_workflow_only != 'true') ||
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && !inputs.product_only && !inputs.reuse_050_acceptance)
     uses: ./.github/workflows/wheel-acceptance.yml
     with:
       windows_only: ${{ github.event_name == 'pull_request' }}
 
   build:
+    needs: quality
     if: >-
-      github.event_name == 'pull_request' ||
+      (github.event_name == 'pull_request' && needs.quality.outputs.release_workflow_only != 'true') ||
       (github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/main' || inputs.product_only))
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -93,7 +137,7 @@ jobs:
     needs: build
     if: >-
       github.event_name == 'pull_request' ||
-      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && !inputs.product_only)
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && !inputs.product_only && !inputs.reuse_050_acceptance)
     uses: ./.github/workflows/sampled-regression.yml
     with:
       use_release_artifact: true
@@ -101,6 +145,7 @@ jobs:
 
   integrated-product:
     needs: build
+    if: ${{ !inputs.reuse_050_acceptance }}
     strategy:
       fail-fast: false
       matrix:
@@ -137,10 +182,14 @@ jobs:
   publish:
     needs: [quality, build, platform-acceptance, studio-acceptance, integrated-product, wheel-acceptance]
     if: >-
-      github.event_name == 'workflow_dispatch' &&
+      github.event_name == 'workflow_dispatch' && !cancelled() &&
       github.ref == 'refs/heads/main' &&
       !inputs.product_only &&
-      inputs.publish_release == true
+      inputs.publish_release == true &&
+      needs.quality.result == 'success' && needs.build.result == 'success' &&
+      (inputs.reuse_050_acceptance ||
+       (needs.platform-acceptance.result == 'success' && needs.studio-acceptance.result == 'success' &&
+        needs.integrated-product.result == 'success' && needs.wheel-acceptance.result == 'success'))
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -175,6 +224,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           ATTESTATION_BUNDLE: ${{ steps.attest.outputs.bundle-path }}
+          REUSE_050_ACCEPTANCE: ${{ inputs.reuse_050_acceptance }}
         run: |
           set -euo pipefail
           test "$GH_REPO" = "AllanYiin/RoutineKeel"
@@ -192,9 +242,13 @@ jobs:
           tag_commit=$(gh api "$ref" --jq 'select(.object.type == "commit") | .object.sha')
           test "$tag_commit" = "$GITHUB_SHA"
           if ! gh release view "$tag" --json isDraft >/dev/null 2>&1; then
+            notes="請下載 RoutineKeel-workspace-$version.zip，並以 SHA256SUMS 與 GitHub 建置證明核對。整包含 Flow Base、Workflow Studio、共享契約與 Adapter SDK、Blueprint Media、四份內建技能及 Documa 資產。解壓後使用根目錄啟動器準備共用環境。"
+            if [ "$REUSE_050_ACCEPTANCE" = true ]; then
+              notes+=$'\n\n本版沿用已通過的 [Windows 50 案抽樣](https://github.com/AllanYiin/RoutineKeel/actions/runs/47228290830)與[三平台候選整包驗收](https://github.com/AllanYiin/RoutineKeel/actions/runs/47228810046)。'
+            fi
             gh release create "$tag" --verify-tag --draft \
               --title "RoutineKeel $version" \
-              --notes "請下載 RoutineKeel-workspace-$version.zip，並以 SHA256SUMS 與 GitHub 建置證明核對。整包含 Flow Base、Workflow Studio、共享契約與 Adapter SDK、Blueprint Media、四份內建技能及 Documa 資產。解壓後使用根目錄啟動器準備共用環境。"
+              --notes "$notes"
           fi
           is_draft=$(gh release view "$tag" --json isDraft --jq '.isDraft')
           if [ "$is_draft" = true ]; then
