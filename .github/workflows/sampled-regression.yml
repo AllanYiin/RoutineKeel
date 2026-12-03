@@ -37,7 +37,7 @@ jobs:
         if: ${{ !inputs.use_release_artifact }}
         run: python tools/release.py
       - name: Run 50 randomly selected regression cases
-        run: python tools/run_sampled_regression.py --output dist/sampled-regression
+        run: python tools/run_sampled_regression.py --output dist/sampled-regression --seed '${{ github.run_id }}'
       - name: Preserve sample, seed and results
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

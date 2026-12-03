@@ -37,16 +37,22 @@ def worker(action, suite, output):
     import pytest
 
     sys.path.insert(0, str(ROOT))
+    paths = SUITES[suite][1]
+    if suite == "flow_base" and (output / WORKFLOW_REQUIREMENTS).is_file():
+        paths = [*paths, "workflows"]
+
+    def case_id(item):
+        relative_path = item.path.resolve().relative_to(ROOT).as_posix()
+        _, separator, test_id = item.nodeid.partition("::")
+        return f"{relative_path}{separator}{test_id}"
+
     if action == "_collect":
-        paths = SUITES[suite][1]
-        if suite == "flow_base" and (output / WORKFLOW_REQUIREMENTS).is_file():
-            paths = [*paths, "workflows"]
 
         class Collection:
             def pytest_collection_finish(self, session):
                 write_json(
                     output / f"{suite}-collection.json",
-                    [item.nodeid for item in session.items],
+                    [case_id(item) for item in session.items],
                 )
 
         return pytest.main(
@@ -58,21 +64,32 @@ def worker(action, suite, output):
         "selected"
     ]
     node_ids = [item["node_id"] for item in sample if item["suite"] == suite]
-    if not node_ids or len(sample) > SAMPLE_SIZE:
+    requested = set(node_ids)
+    if not node_ids or len(sample) > SAMPLE_SIZE or len(node_ids) != len(requested):
         raise ValueError(
             "The worker requires a nonempty subset of a sample of at most 50 cases."
         )
 
     class MatchSample:
+        @pytest.hookimpl(trylast=True)
+        def pytest_collection_modifyitems(self, config, items):
+            selected, deselected = [], []
+            for item in items:
+                if case_id(item) in requested:
+                    selected.append(item)
+                else:
+                    deselected.append(item)
+            if deselected:
+                config.hook.pytest_deselected(items=deselected)
+            items[:] = selected
+
         def pytest_collection_finish(self, session):
-            collected = []
-            for item in session.items:
-                relative_path = item.path.resolve().relative_to(ROOT).as_posix()
-                _, separator, test_id = item.nodeid.partition("::")
-                collected.append(f"{relative_path}{separator}{test_id}")
-            if sorted(collected) != sorted(node_ids):
+            actual = [case_id(item) for item in session.items]
+            if sorted(actual) != sorted(node_ids):
+                missing = sorted(requested - set(actual))
                 pytest.exit(
-                    "Collected tests do not match the recorded sample.", returncode=4
+                    f"Collected {len(actual)} of {len(node_ids)} sampled cases. Missing: {missing}",
+                    returncode=4,
                 )
 
     return pytest.main(
@@ -83,8 +100,7 @@ def worker(action, suite, output):
             "-o",
             "junit_family=xunit1",
             f"--junitxml={output / f'{suite}.xml'}",
-            "--",
-            *node_ids,
+            *paths,
         ],
         plugins=[MatchSample()],
     )
