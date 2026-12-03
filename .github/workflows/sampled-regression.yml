@@ -6,6 +6,9 @@ on:
       use_release_artifact:
         type: boolean
         default: false
+      seed:
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -33,11 +36,31 @@ jobs:
         with:
           name: release-packages
           path: dist/release
+      - name: Restore workspace and wheel fixtures from the product ZIP
+        if: ${{ inputs.use_release_artifact }}
+        run: |
+          $archive = Get-ChildItem -Path dist/release -Filter 'RoutineKeel-workspace-*.zip'
+          if (@($archive).Count -ne 1) { throw 'Expected exactly one product ZIP' }
+          python -m zipfile -e $archive.FullName dist
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $product = Get-Item -LiteralPath dist/RoutineKeel
+          if ($product.Parent.FullName -ne (Resolve-Path dist).Path) { throw 'Unexpected fixture path' }
+          Rename-Item -LiteralPath $product.FullName -NewName workspace
+          New-Item -ItemType Directory -Path dist/wheels | Out-Null
+          Get-ChildItem -Path dist/workspace/flow_base,dist/workspace/workflow_studio -Filter '*.whl' |
+            Copy-Item -Destination dist/wheels
       - name: Build the package fixtures
         if: ${{ !inputs.use_release_artifact }}
         run: python tools/release.py
       - name: Run 50 randomly selected regression cases
-        run: python tools/run_sampled_regression.py --output dist/sampled-regression --seed '${{ github.run_id }}'
+
+        env:
+          REGRESSION_SEED: ${{ inputs.seed }}
+        run: |
+          $options = @()
+          if ($env:REGRESSION_SEED) { $options += @('--seed', $env:REGRESSION_SEED) }
+          python tools/run_sampled_regression.py --output dist/sampled-regression @options
+
       - name: Preserve sample, seed and results
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
