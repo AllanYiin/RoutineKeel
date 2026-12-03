@@ -1,0 +1,58 @@
+{
+  "version": 1,
+  "sources": {
+    "toolanything": {
+      "command": "<absolute provider Python path>",
+      "args": [
+        "-IB",
+        "<absolute serve_csv.py path>",
+        "--tool-home",
+        "<absolute isolated ToolAnything home>"
+      ],
+      "grants": {
+        "standard.data.csv_inspect": {
+          "allowed": true,
+          "network": false,
+          "side_effect": "none",
+          "platforms": [
+            "win32",
+            "linux"
+          ],
+          "permissions": [],
+          "inputs": {
+            "text": {
+              "type": "string",
+              "required": true
+            }
+          },
+          "outputs": {
+            "rows": {
+              "type": "integer",
+              "required": true
+            },
+            "columns": {
+              "type": "integer",
+              "required": true
+            },
+            "header_names": {
+              "type": "array",
+              "required": true,
+              "items": {
+                "type": "string",
+                "required": true
+              }
+            }
+          },
+          "output_mapping": {
+            "rows": "row_count",
+            "columns": "column_count",
+            "header_names": "headers"
+          }
+        }
+      },
+      "routes": {
+        "standard.data.csv_inspect": "toolanything.csv_inspect"
+      }
+    }
+  }
+}

@@ -189,6 +189,11 @@ def parser():
     c.add_argument('session_id')
     c.add_argument('task_id')
     c.add_argument('--stream', action='store_true', help='逐段輸出模型事件到 stderr，stdout 保留最終 JSON')
+    c = commands.add_parser('host-dispatch-batch', help='預覽或執行選用的本機宿主工具批次')
+    c.add_argument('session_id')
+    c.add_argument('--tasks', type=Path, required=True, help='第 1 版 JSON 待辦清單')
+    c.add_argument('--execute', action='store_true', help='執行同版預覽的批次')
+    c.add_argument('--scope-sha256', help='預覽回傳的 scope_sha256')
     c = commands.add_parser('update-workflow', help='預覽或套用新版流程 ZIP，保留設定、成果及歷史')
     c.add_argument('--archive', type=Path, required=True)
     c.add_argument('--task', help='通常從附件識別；指定時須與附件的流程識別碼相符')
@@ -718,6 +723,21 @@ def main(argv=None, *, user_turn_source=None):
 
             result = asyncio.run(dispatch_host(service, args.session_id, args.task_id,
                                                on_delta=model_delta if args.stream else None))
+        elif command == 'host-dispatch-batch':
+            import asyncio
+
+            from .adapters.host_dispatch_batch import dispatch_batch, read_batch_tasks
+
+            def batch_event(event):
+                print(json.dumps(event, ensure_ascii=False), file=sys.stderr, flush=True)
+
+            report = asyncio.run(dispatch_batch(
+                service, args.session_id, read_batch_tasks(args.tasks), execute=args.execute,
+                scope_sha256=args.scope_sha256, on_event=batch_event,
+            ))
+            ok = report['batch_status'] in {'ready', 'completed'}
+            emit({'ok': ok, 'result': report})
+            return 0 if ok else (130 if report['batch_status'] == 'cancelled' else 2)
         elif command == 'update-workflow':
             if args.execute:
                 if not args.plan_hash:
