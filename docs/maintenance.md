@@ -1,6 +1,8 @@
 # 維護與打包
 
+
 在儲存庫根目錄執行維護指令。維護者需要 Python 3.12 及 uv。一般開發回歸在 Windows 從底座與 Studio 合併清單隨機抽取最多 50 個案例。
+
 
 ```sh
 uv run --locked --project workflow_studio --only-group dev ruff check .
@@ -9,9 +11,11 @@ python tools/verify_product_release.py --release dist/release --manifest-only --
 python tools/run_sampled_regression.py --output dist/sampled-regression
 ```
 
+
 `dist/workspace/` 是供測試的套件布局，`dist/release/` 放完整產品 ZIP、`SHA256SUMS` 與 `versions.json`。全包解壓後的 `workflows/` 初始為空。抽樣前建置同版套件，或將 `ROUTINEKEEL_TEST_RELEASE_DIR` 指向已驗證的候選 `release/`。
 
 抽樣報告 `sample.json` 記錄亂數種子與實際選取的 pytest node ID。重跑時在相同的來源與鎖定環境加上 `--seed`，並指定新的輸出目錄。整庫或其他平台的回歸依 [專案授權規則](../AGENTS.md#開發宿主與測試) 另行確認。
+
 
 `--manifest-only` 核對該提交的套件版本、實際 ZIP、產品 README、發行通道與雜湊，無需啟動產品。各平台的安裝與回復結果由下方的整合產品驗收確認。
 
