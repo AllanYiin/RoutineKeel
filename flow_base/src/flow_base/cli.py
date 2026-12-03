@@ -36,6 +36,12 @@ def parser():
     controls.add_parser('list', help='列出已登錄工具及可用狀態')
     action = controls.add_parser('preview', help='預覽已安裝的精確工作流版本')
     action.add_argument('workflow_reference')
+    action = controls.add_parser('diagnose', help='查看工作流工具的提示快取用量證據')
+    action.add_argument('--session-id')
+    action.add_argument('--since')
+    action.add_argument('--until')
+    action = controls.add_parser('benchmark', help='重算已保存的同模型快取比較樣本')
+    action.add_argument('samples', type=Path)
     action = controls.add_parser('enable', help='啟用已預覽的工作流工具契約')
     action.add_argument('workflow_reference')
     action.add_argument('--contract-sha256', required=True)
@@ -610,6 +616,12 @@ def main(argv=None, *, user_turn_source=None):
                 result = registry.preview(args.workflow_reference)
             elif args.tool_operation == 'list':
                 result = registry.list_exposures()
+            elif args.tool_operation == 'diagnose':
+                result = service.prompt_cache.diagnose(session_id=args.session_id, since=args.since, until=args.until)
+            elif args.tool_operation == 'benchmark':
+                from .efficiency.prompt_cache_trial import evaluate_prompt_cache_trial
+
+                result = evaluate_prompt_cache_trial(read_json(service._path(args.samples, allow_external=False)))
             elif args.tool_operation in {'plan', 'submit'}:
                 params = {'source': args.input, 'output': args.output, 'offline': not args.online}
                 if args.tool_operation == 'plan':

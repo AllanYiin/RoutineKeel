@@ -60,6 +60,18 @@ class WorkflowService:
 
         return WorkflowToolRegistry(self.workspace)
 
+    @property
+    def prompt_tool_loader(self):
+        from ..adapters.prompt_tool_loading import PromptToolLoader
+
+        return PromptToolLoader(self)
+
+    @property
+    def prompt_cache(self):
+        from ..efficiency.prompt_cache import PromptCacheStore
+
+        return PromptCacheStore(self.workspace)
+
     def plan_workflow_tool(self, tool_ref, contract_sha256, arguments, *, case_id=None):
         from ..dynamic_tools.invocation import plan_workflow_tool
 
