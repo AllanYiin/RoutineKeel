@@ -54,7 +54,7 @@ wheels = [
 
 [[package]]
 name = "flow-base"
-version = "0.4.6"
+version = "0.5.0"
 source = { editable = "../flow_base" }
 dependencies = [
     { name = "annotated-types" },
@@ -541,7 +541,7 @@ wheels = [
 
 [[package]]
 name = "workflow-studio"
-version = "0.4.6"
+version = "0.5.0"
 source = { editable = "." }
 dependencies = [
     { name = "filelock" },

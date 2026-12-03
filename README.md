@@ -26,8 +26,9 @@ RoutineKeel 結合 Workflow Studio（設計與定稿）、Flow Base（執行與�
 
 | 元件 | 目前原始碼版本 |
 | --- | --- |
-| 整合產品候選 / Flow Base / Workflow Studio | 0.4.6 |
+| 整合產品候選 / Flow Base / Workflow Studio | 0.5.0 |
 | RoutineKeel Contracts / Adapter SDK | 1.1.0 / 1.0.0 |
+| RoutineKeel Blueprint Media / Documa | 0.1.1 / 0.9.0 |
 
 Windows 與 WSL 已有 0.4.6 具名本機候選的整包安裝、離線重啟（相依快取齊備時）、CLI／MCP 重連、舊工作讀回及回退紀錄。n8n 互通候選另完成五個與 n8n 2.49.9 的雙引擎合成案例、實際安裝後執行與 Mermaid 11.12.0 渲染驗證。
 

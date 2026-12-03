@@ -14,13 +14,13 @@ import zipfile
 from email.parser import BytesParser
 from pathlib import Path
 
+import documa_runtime
 from agent_guidance import (
     BUILTIN_SKILLS,
     write_embedded_skills,
     write_package_guide,
     write_workspace_guide,
 )
-from documa_runtime import stage as stage_documa
 from product_upgrade import COMPATIBILITY_READER_VERSION
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -103,7 +103,7 @@ def project_info(path):
 
 def write_bootstrap(dest, wheel, version, media_wheel=None, *, contracts_wheel):
     documa_assets = dest / 'documa'
-    stage_documa(documa_assets, DIST / 'documa-assets')
+    documa_runtime.stage(documa_assets, DIST / 'documa-assets')
     assets = json.loads((ROOT / 'tools/uv-assets.json').read_text(encoding='utf-8'))
 
     def asset(suffix):
@@ -362,6 +362,45 @@ def check_wheel_metadata(data, filename, name, version):
             raise ValueError(f'Wheel name or version does not match pyproject.toml: {filename}')
 
 
+def verify_documa_assets(archive, manifest):
+    root = 'flow_base/documa/'
+    prepare = root + 'prepare.py'
+    pinned = {
+        root + documa_runtime.wheel_name(tag): digest
+        for tag, digest in documa_runtime.WHEELS.values()
+    }
+    pinned[root + documa_runtime.TOKENIZER] = documa_runtime.TOKENIZER_SHA256
+    required = {prepare, root + documa_runtime.REQUIREMENTS, *pinned}
+    for wheel in documa_runtime.PURE_WHEELS:
+        required.update({root + wheel, root + wheel + '.sha256'})
+    files = manifest['files']
+    if manifest.get('documa_prepare') != prepare or not required <= files.keys():
+        raise ValueError('Product manifest is missing required Documa assets')
+    if any(files[name] != digest for name, digest in pinned.items()):
+        raise ValueError('Embedded Documa asset does not match its pinned digest')
+    for wheel in documa_runtime.PURE_WHEELS:
+        digest = archive.read('RoutineKeel/' + root + wheel + '.sha256').decode('ascii')
+        if digest != files[root + wheel]:
+            raise ValueError(f'Embedded Documa dependency checksum mismatch: {wheel}')
+
+
+def verify_embedded_skills(archive, base_wheel):
+    members = set(archive.namelist())
+    with zipfile.ZipFile(io.BytesIO(base_wheel)) as wheel:
+        for skill in BUILTIN_SKILLS:
+            prefix = f'flow_base/_{skill}/'
+            files = [name for name in wheel.namelist() if name.startswith(prefix)]
+            if prefix + 'SKILL.md' not in files:
+                raise ValueError(f'Missing built-in RoutineKeel skill in runtime wheel: {skill}')
+            for member in files:
+                relative = member.removeprefix(prefix)
+                content = wheel.read(member)
+                for component in ('flow_base', 'workflow_studio'):
+                    target = f'RoutineKeel/{component}/{skill}/{relative}'
+                    if target not in members or archive.read(target) != content:
+                        raise ValueError(f'Embedded RoutineKeel skill file mismatch: {target}')
+
+
 def verify_release_manifest(directory, *, expected_channel=None, allow_provenance=False):
     """Validate public assets against their source projects and their actual archive bytes."""
     version = project_info(BASE)[1]
@@ -421,6 +460,7 @@ def verify_release_manifest(directory, *, expected_channel=None, allow_provenanc
         for filename, digest in manifest['files'].items():
             if hashlib.sha256(archive.read('RoutineKeel/' + filename)).hexdigest() != digest:
                 raise ValueError(f'Product manifest checksum mismatch: {filename}')
+        verify_documa_assets(archive, manifest)
         for filename in ('README.md', *(f'{folder}/README.md' for folder in components.values())):
             readme = archive.read('RoutineKeel/' + filename).decode('utf-8')
             if [line for line in readme.splitlines() if line.startswith('產品版本：')] != [version_note(version, channel)]:
@@ -430,7 +470,10 @@ def verify_release_manifest(directory, *, expected_channel=None, allow_provenanc
             name, expected_version, _ = project_info(project)
             module = name.replace('-', '_')
             filename, = [n for n in wheel_names if Path(n).name.startswith(module + '-')]
-            check_wheel_metadata(archive.read('RoutineKeel/' + filename), filename, name, expected_version)
+            data = archive.read('RoutineKeel/' + filename)
+            check_wheel_metadata(data, filename, name, expected_version)
+            if project == BASE:
+                verify_embedded_skills(archive, data)
         if len(wheel_names) != len(projects):
             raise ValueError('Product manifest lists an unexpected wheel set')
     return {'version': version, 'channel': channel, 'assets': sorted(sources)}

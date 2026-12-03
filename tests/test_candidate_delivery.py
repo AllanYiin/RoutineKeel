@@ -13,16 +13,21 @@ LINKS = ROOT / "tools/check_document_links.py"
 
 
 def test_all_delivered_documents_and_archive_hashes():
+    guides = sorted(WORKSPACE.glob('*.md'))
+    for component in ('flow_base', 'workflow_studio'):
+        guides.extend(sorted((WORKSPACE / component).glob('*.md')))
+        guides.extend(sorted((WORKSPACE / component / 'docs').rglob('*.md')))
+    assert guides
     result = subprocess.run(
-        [sys.executable, str(LINKS), str(WORKSPACE)], capture_output=True, text=True, check=False
+        [sys.executable, str(LINKS), *map(str, guides)], capture_output=True, text=True, check=False
     )
     assert result.returncode == 0, result.stdout + result.stderr
     records = json.loads((RELEASE / "versions.json").read_text(encoding="utf8"))
     sums = dict(
         line.split(maxsplit=1)[::-1] for line in (RELEASE / "SHA256SUMS").read_text().splitlines()
     )
-    assert len(sums) == len(records) == 3
-    assert {record["folder"].split("/")[0] for record in records} == {"RoutineKeel", "workflows"}
+    assert len(sums) == len(records) == 1
+    assert records[0]["folder"] == "RoutineKeel"
     for record in records:
         archive = RELEASE / record["file"]
         assert archive.stat().st_size == record["bytes"]

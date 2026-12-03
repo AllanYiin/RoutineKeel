@@ -23,18 +23,18 @@ python tools/run_sampled_regression.py --output dist/sampled-regression
 
 ## 建立本機候選包
 
-執行 `python tools/release.py --candidate rk-next-0.4.6-rc1`，取得獨立的 `dist/candidate-rk-next-0.4.6-rc1/release/`、`workspace/` 與 `wheels/`。每個候選名稱對應一份建置，名稱已存在時請使用另一個名稱以保留兩份版本。完整工作區 ZIP 包含使用指南、底座與 Studio。用 `SHA256SUMS` 核對下載內容，從 `versions.json` 查閱版本、大小與組成。
+執行 `python tools/release.py --candidate rk-0.5.0-rc1`，取得獨立的 `dist/candidate-rk-0.5.0-rc1/release/`、`workspace/` 與 `wheels/`。每個候選名稱對應一份建置，名稱已存在時請使用另一個名稱以保留兩份版本。完整工作區 ZIP 內附底座、Studio、共享契約與 Adapter SDK、Blueprint Media、四份內建技能、使用指南及鎖定的 Python 相依清單。用 `SHA256SUMS` 核對下載內容，從 `versions.json` 查閱版本、大小與組成。
 
 單元件開發測試使用具名候選，例如 `python tools/release.py --project flow_base --candidate base-dev`。底座或 Studio 的測試 ZIP、雜湊及清單都位於該候選的 `components/`。
 
-候選內附三個平台的 Documa 0.9.0 wheel 與 tokenizer，組裝時核對上游 SHA-256。建置器可以從 `ROUTINEKEEL_DOCUMA_ASSETS` 指定的目錄讀取同一批官方檔案，或首次下載後保存在 `dist/documa-assets/`。整包 `--prepare-only` 另回傳 `documa` 就緒狀態及本機命令。離線準備須先備妥 CPython 3.10 及 Documa 的鎖定相依快取。
+候選內附 Windows x64、Linux x64 與 Linux ARM64 的 Documa 0.9.0 CPython 3.10 wheel、tokenizer，以及兩個在建置時預先轉成 wheel 的相依。組裝時核對上游 SHA-256。建置器可以從 `ROUTINEKEEL_DOCUMA_ASSETS` 指定的目錄讀取同一批官方檔案，或首次下載後保存在 `dist/documa-assets/`。整包 `--prepare-only` 另回傳 `documa` 就緒狀態及本機命令。離線準備須先備妥 CPython 與鎖定相依快取。
 
 ## 整合產品驗收
 
 在各目標平台以同一份候選包執行下列命令。Windows 使用 PowerShell 7，macOS 與 Linux 使用系統的 `sh`。輸出目錄每次使用新名稱。
 
 ```sh
-python tools/verify_product_release.py --release dist/candidate-rk-next-0.4.6-rc1/release --output dist/product-acceptance
+python tools/verify_product_release.py --release dist/candidate-rk-0.5.0-rc1/release --output dist/product-acceptance
 ```
 
 驗收會校驗 ZIP、確認空快取的缺件收據、準備及重啟共用環境，並檢查 CLI 說明、MCP 工具清單與舊命令的接續提示。它也檢查草案是否要求本版確認、改版後舊確認是否失效，以及 Studio 逐段串流與中斷狀態。升級、重送及回復使用測試草案、Run、事件與成果來驗證，包含過期升級範圍及錯誤回復範圍的拒絕收據。
@@ -91,6 +91,6 @@ python tools/verify_product_release.py --release <下載目錄> --provenance-com
 
 離線驗證同時提供 `--offline --bundle <建置證明>` 及 `--trusted-root <獨立可信根>`。舊 ZIP 以 `--historical` 校驗原雜湊並記錄 `provenance_unavailable`。候選、來源不可用或未完成驗證的狀態可由 JSON 查詢。[GitHub 驗證選項](https://cli.github.com/manual/gh_attestation_verify)
 
-0.4.6 整合候選需以同一 ZIP 核對三平台結果。Windows 與 WSL 的本機收據可查，最新原生 Linux、macOS 及九格 wheel 依當次候選逐項核對。正式發布需完成走查與授權，再在 `main` 手動啟動同一工作流程並勾選 `publish_release`。`product_only` 模式產出候選驗收資料。以提交與套件雜湊比對遠端產物和驗收收據。[目前支援範圍](../flow_base/docs/known-issues.md)
+以同一個整合 ZIP 逐項核對該版的平台驗收結果與 wheel 收據。正式發布需完成走查與授權，再在 `main` 手動啟動同一工作流程並勾選 `publish_release`。若 PR 已抽樣，將該次 `sample.json` 的種子填入 `regression_seed`，沿用同一批案例。`product_only` 模式產出候選驗收資料。以提交與套件雜湊比對遠端產物和驗收收據。[目前支援範圍](../flow_base/docs/known-issues.md)
 
 使用者從 Releases 下載 `RoutineKeel-workspace-*.zip` 更新整個產品。可另外下載需要的工作流包。各元件內的 `source.zip` 供離線查閱。要建置及測試整個專案，請從同一提交取出完整 GitHub 原始碼。

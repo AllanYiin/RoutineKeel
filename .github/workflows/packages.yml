@@ -15,6 +15,10 @@ on:
         type: boolean
         required: true
         default: false
+      regression_seed:
+        description: '重跑本次 PR 已抽出的 50 案時，填入 sample.json 的種子'
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -93,6 +97,7 @@ jobs:
     uses: ./.github/workflows/sampled-regression.yml
     with:
       use_release_artifact: true
+      seed: ${{ github.event_name == 'workflow_dispatch' && inputs.regression_seed || '' }}
 
   integrated-product:
     needs: build
@@ -175,6 +180,7 @@ jobs:
           test "$GH_REPO" = "AllanYiin/RoutineKeel"
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           tag="build-$GITHUB_SHA"
+          version=$(jq -er '.[0].version' packages/versions.json)
           cp "$ATTESTATION_BUNDLE" packages/provenance.json
           gh attestation trusted-root > packages/provenance-trusted-root.jsonl
           python tools/verify_release_provenance.py --release packages --commit "$GITHUB_SHA" \
@@ -187,8 +193,8 @@ jobs:
           test "$tag_commit" = "$GITHUB_SHA"
           if ! gh release view "$tag" --json isDraft >/dev/null 2>&1; then
             gh release create "$tag" --verify-tag --draft \
-              --title "RoutineKeel ${GITHUB_SHA:0:12}" \
-              --notes "使用 SHA256SUMS 與 GitHub 建置證明核對下載資產。完整安裝包的根目錄啟動器可準備共用環境。"
+              --title "RoutineKeel $version" \
+              --notes "請下載 RoutineKeel-workspace-$version.zip，並以 SHA256SUMS 與 GitHub 建置證明核對。整包含 Flow Base、Workflow Studio、共享契約與 Adapter SDK、Blueprint Media、四份內建技能及 Documa 資產。解壓後使用根目錄啟動器準備共用環境。"
           fi
           is_draft=$(gh release view "$tag" --json isDraft --jq '.isDraft')
           if [ "$is_draft" = true ]; then
