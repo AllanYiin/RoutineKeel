@@ -9,7 +9,6 @@ from routinekeel_contracts.documa import (
     documa_cli,
     index_skill_catalog,
     load_skill_bundle,
-    read_skill_resource,
 )
 from routinekeel_contracts.errors import StudioError
 from routinekeel_contracts.paths import safe_relative
@@ -104,8 +103,7 @@ def load_bundled_skills(workspace, plan, source, files):
 def load_reviewed_skill_entries(workspace, attachments, assignments):
     if not assignments:
         return {}
-    expanded = {}
-    entry_members = {}
+    entries = {}
     for name in assignments:
         prefix = f"skills/{name}/"
         bundle = attachments.get(prefix + SKILL_BUNDLE)
@@ -123,43 +121,10 @@ def load_reviewed_skill_entries(workspace, attachments, assignments):
             raise FlowError(
                 "DOCUMA_SKILL_LOAD", "定稿指定的技能缺少已驗證來源。", skill=name
             )
-        # Documa indexes SKILL.md as an entry and can select a subset by token
-        # budget. Index the reviewed original as a reference for full rule reads.
-        member = "references/routinekeel-reviewed-entry.md"
-        while member in members:
-            member = member.removesuffix(".md") + "-entry.md"
-        entry_members[name] = member
-        members[member] = require_entry
-        expanded.update({prefix + path: data for path, data in members.items()})
-    aliases = {
-        name: f"skill-{index}" for index, name in enumerate(sorted(assignments), 1)
-    }
-    try:
-        executable = documa_cli(workspace)
-        with TemporaryDirectory(prefix="rk-reviewed-skills-") as directory:
-            root = Path(directory).resolve()
-            catalog, store = root / "catalog", root / "store"
-            _materialize(catalog, aliases, {name: {} for name in aliases}, expanded)
-            index_skill_catalog(executable, store, catalog, "bundle")
-            entries = {}
-            for name, alias in aliases.items():
-                task = f"{name} {' '.join(assignments[name])}"
-                result = load_skill_bundle(
-                    executable, store, task, [f"bundle:{alias}"], max_tokens=8000
-                )
-                if result.get("status") != "ok" or not result.get("rendered_skill_md"):
-                    raise FlowError(
-                        "DOCUMA_SKILL_LOAD",
-                        "Documa 無法載入本版工作流技能。",
-                        skill=name,
-                        reason=result.get("code"),
-                    )
-                skill_id = result["selected_skills"][0]["skill_id"]
-                entries[name] = read_skill_resource(
-                    executable, store, skill_id, entry_members[name]
-                )
-            return entries
-    except (StudioError, OSError, TypeError, ValueError, yaml.YAMLError) as exc:
-        raise FlowError(
-            "DOCUMA_SKILL_LOAD", "Documa 無法索引或載入本版工作流技能。"
-        ) from exc
+        try:
+            entries[name] = require_entry.decode("utf-8-sig")
+        except UnicodeError as exc:
+            raise FlowError(
+                "DOCUMA_SKILL_LOAD", "定稿指定的技能入口不是有效文字。", skill=name
+            ) from exc
+    return entries
