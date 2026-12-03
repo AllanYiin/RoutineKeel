@@ -86,10 +86,13 @@ jobs:
           retention-days: 7
 
   platform-acceptance:
+    needs: build
     if: >-
       github.event_name == 'pull_request' ||
       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && !inputs.product_only)
     uses: ./.github/workflows/sampled-regression.yml
+    with:
+      use_release_artifact: true
 
   integrated-product:
     needs: build

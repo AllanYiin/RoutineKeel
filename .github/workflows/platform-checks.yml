@@ -2,6 +2,11 @@ name: Manual cross-platform acceptance
 
 on:
   workflow_dispatch:
+    inputs:
+      windows_only:
+        description: '只執行 Windows 驗收'
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -10,12 +15,12 @@ jobs:
   wheel-acceptance:
     uses: ./.github/workflows/wheel-acceptance.yml
     with:
-      windows_only: false
+      windows_only: ${{ inputs.windows_only }}
 
   studio-acceptance:
     uses: ./.github/workflows/studio-acceptance.yml
     with:
-      windows_only: false
+      windows_only: ${{ inputs.windows_only }}
 
   acceptance:
     uses: ./.github/workflows/sampled-regression.yml

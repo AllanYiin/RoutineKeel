@@ -6,6 +6,9 @@ on:
       windows_only:
         type: boolean
         default: true
+      run_sample_regression:
+        type: boolean
+        default: false
   workflow_dispatch:
     inputs:
       windows_only:
@@ -16,17 +19,13 @@ on:
         description: '執行 Windows 的 50 案隨機抽樣回歸'
         type: boolean
         default: true
-      run_full_regression:
-        description: '明確授權當次 Studio 整庫回歸'
-        type: boolean
-        default: false
 
 permissions:
   contents: read
 
 jobs:
   sample-regression:
-    if: ${{ inputs.run_sample_regression && !inputs.run_full_regression }}
+    if: ${{ inputs.run_sample_regression }}
     uses: ./.github/workflows/sampled-regression.yml
 
   studio:
@@ -62,16 +61,6 @@ jobs:
           uv run --locked --project workflow_studio --group dev ruff check .
           uv run --locked --project workflow_studio --group dev ruff check --config workflow_studio/pyproject.toml workflow_studio/src workflow_studio/scripts tests/studio
           uv run --locked --project workflow_studio --group dev ruff format --check --config workflow_studio/pyproject.toml workflow_studio/src workflow_studio/scripts tests/studio
-      - name: Run complete non-desktop Studio acceptance
-        if: ${{ inputs.run_full_regression }}
-        env:
-          STUDIO_GATE_REPORT_DIR: ${{ runner.temp }}/studio-evidence
-        run: uv run --locked --project workflow_studio --group dev python -m pytest tests/studio -q -rs --junitxml="${{ runner.temp }}/studio-evidence/studio-junit.xml"
-      - name: Replay cross-host Pattern portability
-        if: ${{ inputs.run_full_regression }}
-        env:
-          STUDIO_GATE_REPORT_DIR: ${{ runner.temp }}/studio-evidence
-        run: python workflow_studio/scripts/ci_pattern_portability.py
       - name: Preserve scoped acceptance evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

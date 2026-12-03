@@ -11,6 +11,16 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SAMPLE_SIZE = 50
+WORKFLOW_TEST_PROFILE = (
+    ROOT
+    / "workflows"
+    / "FLOW_課程影片產生字幕"
+    / "src"
+    / "ai_flow01"
+    / "profiles"
+    / "asr-cpu"
+)
+WORKFLOW_REQUIREMENTS = "workflow-test-requirements.txt"
 SUITES = {
     "flow_base": (["--extra", "mcp"], ["tests", "--ignore=tests/studio"]),
     "workflow_studio": ([], ["tests/studio"]),
@@ -28,6 +38,9 @@ def worker(action, suite, output):
 
     sys.path.insert(0, str(ROOT))
     if action == "_collect":
+        paths = SUITES[suite][1]
+        if suite == "flow_base" and (output / WORKFLOW_REQUIREMENTS).is_file():
+            paths = [*paths, "workflows"]
 
         class Collection:
             def pytest_collection_finish(self, session):
@@ -37,7 +50,7 @@ def worker(action, suite, output):
                 )
 
         return pytest.main(
-            ["--collect-only", "-o", "addopts=", *SUITES[suite][1]],
+            ["--collect-only", "-o", "addopts=", *paths],
             plugins=[Collection()],
         )
 
@@ -78,6 +91,9 @@ def run_worker(action, suite, output, *, no_sync):
     environment.setdefault("PYTHONUTF8", "1")
     environment.setdefault("PYTHONDONTWRITEBYTECODE", "1")
     options = ["--no-sync"] if no_sync else []
+    requirements = output / WORKFLOW_REQUIREMENTS
+    if suite == "flow_base" and requirements.is_file():
+        options.extend(["--with-requirements", str(requirements)])
     with (output / f"{suite}-{action[1:]}.log").open("wb") as log:
         return subprocess.run(
             [
@@ -128,6 +144,23 @@ def main():
         parser.error("Random regression sampling runs only on native Windows.")
     output = args.output.resolve()
     output.mkdir(parents=True)
+    if (WORKFLOW_TEST_PROFILE / "uv.lock").is_file():
+        subprocess.run(
+            [
+                "uv",
+                "export",
+                "--frozen",
+                "--project",
+                str(WORKFLOW_TEST_PROFILE),
+                "--no-dev",
+                "--no-emit-project",
+                "--output-file",
+                str(output / WORKFLOW_REQUIREMENTS),
+                "--quiet",
+            ],
+            cwd=ROOT,
+            check=True,
+        )
     seed = args.seed if args.seed is not None else secrets.randbits(64)
     pools = {}
     for suite in SUITES:
