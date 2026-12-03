@@ -79,6 +79,8 @@ RoutineKeel 想解決的是這段「從作者的方法到他人能穩定使用�
 
 若要由 Codex 的本機 MCP 提交工作，先另外開啟 `flow_base/queue_worker.bat`（Windows）、`queue_worker.command`（macOS）或 `queue_worker.sh`（Linux），再依 [MCP 本機設定](flow_base/docs/mcp-local.md) 連線。MCP 提交會立即回 `execution_id`，關閉 Codex 後仍可用同一 ID 查進度與成果。Worker 啟動前，工作會維持排隊。
 
+若要在 Codex 或 Claude Code 探索管理者已啟用的工作流，使用 `mcp-stdio --workflow-tools`。此模式可在同一對話查找新啟用的流程，預檢後再提交。可選的具名模式、宿主設定及關閉方式見 [工作流工具探索](flow_base/docs/mcp-local.md#探索已啟用的工作流工具)。
+
 若畫面停在等待輸入，可依序輸入：
 
 ```text

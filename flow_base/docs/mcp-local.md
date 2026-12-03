@@ -39,6 +39,58 @@ MCP 2026-07-28 的協定核心無 Session；RoutineKeel 的持久化來自本機
 ```powershell
 uv run --locked --project flow_base --extra mcp --group dev python -m pytest tests/test_execution_queue.py tests/test_mcp_stdio.py tests/test_integration_mcp_cli.py -q
 ```
+
+## 探索已啟用的工作流工具
+
+以本機 CLI 預覽已安裝的精確版本，再使用預覽回傳的 `contract_sha256` 與 `record_version` 啟用。舊工作流由管理者選擇曝光。
+
+```text
+flow_base --workspace <工作區根目錄> workflow-tools preview ai_flow02@0.2.4
+flow_base --workspace <工作區根目錄> workflow-tools enable ai_flow02@0.2.4 --contract-sha256 <預覽指紋> --record-version <預覽版次>
+flow_base --workspace <工作區根目錄> workflow-tools list
+flow_base --workspace <工作區根目錄> workflow-tools disable <工具識別> --record-version <當前版次>
+```
+
+在 Codex、Claude Code 或其他本機 MCP 客戶端使用同一啟動命令，於 `mcp-stdio` 後加上 `--workflow-tools`。下例用 Linux 路徑示意，請以實際工作區及就緒收據中的直譯器絕對路徑替換。Windows 的反斜線須依設定格式轉義，也可使用 `/`。
+
+**Codex** 的 MCP 設定項目
+
+```toml
+[mcp_servers.routinekeel]
+command = "/absolute/path/to/python"
+args = ["-X", "utf8", "-I", "-B", "-m", "flow_base", "--workspace", "/absolute/path/to/RoutineKeel", "mcp-stdio", "--workflow-tools"]
+```
+
+**Claude Code** 的 `.mcp.json` 設定項目
+
+```json
+{
+  "mcpServers": {
+    "routinekeel": {
+      "type": "stdio",
+      "command": "/absolute/path/to/python",
+      "args": ["-X", "utf8", "-I", "-B", "-m", "flow_base", "--workspace", "/absolute/path/to/RoutineKeel", "mcp-stdio", "--workflow-tools"]
+    }
+  }
+}
+```
+
+兩個宿主都可從 `search_workflow_tools` 查當前清冊，再用 `describe_workflow_tool` 讀指定版本的公開輸入契約。以 `plan_workflow_tool` 確認本次輸入與成果位置，再帶回計畫與範圍指紋呼叫 `submit_workflow_tool`。CLI 的對等操作為 `workflow-tools plan` 與 `workflow-tools submit`。可先以 `ai_flow02@0.2.4` 複製一個工作區內的測試檔，驗證輸入與成果一致，再開新對話用 `get_workflow_status` 和原 `execution_id` 查回同一次工作。
+
+已入列的工作可用原 `execution_id` 查進度。停用在 Worker 或外部工具領取前生效，已領取的操作沿原收據回讀。經受管宿主啟動的 Graph 使用原案件識別提交。明示重做以同一案件的原生使用者事件取得獨立操作識別。
+
+具名工具相容性測試可改用 `mcp-stdio --named-workflow-tools`。具名清單會在曝光異動後刷新，這個啟動選項也包含共用探索及預檢工具。支援 `2026-07-28` 的 Client 可訂閱工具清單，舊版以連線通知重查。漏接通知時可重新讀取清單。長對話預設用 `--workflow-tools`，透過搜尋發現變更並固定頂層工具定義。
+
+| 路徑 | 操作與驗證界線 |
+| --- | --- |
+| 固定探索 | Windows 的原生 Codex CLI 與 Claude Code 均以本機模型替身完成探索、預檢、提交及成果確認。獨立 Windows Codex App Server 經 stdio 與本機 WebSocket 皆完成固定 MCP 及逐段文字串流。較早的 WSL App Server 驗收已通過。 |
+| 具名清單 | 用參考 Client 重讀 `tools/list`，比對管理者啟停前後的版本及通知。收到 `DB_BUSY` 時稍後重讀。可切回固定探索後重連。 |
+| 受管追加 | 由持有可驗證的會話身分、原始請求及供應商回執的整合端使用。快照紀錄固定工具、歷史前綴及追加次序。續接時核對工作階段與前綴。如無法驗證，就從固定入口查找工具。 |
+
+受管 OpenAI Responses 的 `text.format` 屬於請求前綴。若需要變更，可沿歷史追加供應商支援的設定變更項，或從固定 MCP 接續。Anthropic Messages 的新增工具須置於使用者回合後，含工具結果的使用者回合也適用。若停在助理回合或尚待工具結果，等下一個合法位置再追加，也可透過固定 MCP 查找工具。 [OpenAI 前綴指引](https://developers.openai.com/api/docs/guides/keep-prefix-unchanged) · [Anthropic 會話中工具變更](https://platform.claude.com/docs/en/build-with-claude/mid-conversation-system-messages)
+
+要關閉具名曝光，可將啟動參數改成 `--workflow-tools` 並重連。要退回原本的 MCP 清單，可移除新增的模式參數後重連。這兩種切換都可沿原 `execution_id` 續查既有提交。舊版產品所需的相容資料庫請依[升級與回復說明](user-guide.md#升級舊工作區)還原。
+
 ## 在對話裡接續工作
 
 `agent_workflow` 可列出已安裝流程。提供 `execution_id` 可回到同一次提交，提供 `session_id` 可查看待答問題和具名成果。加上 `proposal_id` 可接續版本比較。CLI 的對等入口是 `agent-workflow`，接受 `--execution-id`、`--session-id`、`--proposal-id`。
@@ -50,6 +102,10 @@ uv run --locked --project flow_base --extra mcp --group dev python -m pytest tes
 報告重新核對原案例輸入、期待輸出、模型與已結算收據，將失敗請求算入每個合格交付的分母比較。它只讀本機既有證據，路由重算與用量不會執行新的模型請求。當前支援同一流程合約的一個具名本機 Ollama 節點。不同模型的回報 token 分列在各路由，費用比較只使用已結算金額。
 
 ## 工具的原始計量與費用
+
+使用 `workflow-tools diagnose` 查工作區的 Prompt Cache 觀測。可加 `--session-id` 查單一工具會話，或用含時區的 `--since`、`--until` 釘住區間。只有經受管宿主提供的用量回執會填上實測數值。查不到用量的 Codex 或 Claude Code 會話維持未知。
+
+使用 `workflow-tools benchmark <工作區內樣本.json>` 可重算同供應商、同模型的三組配對。含合成樣本或缺少可信量測時，結果會保留數值與覆蓋率，原生追加維持選配。
 
 工具可在 `routinekeel/usage` 第 1 版回執的每筆 `requests` 記錄加上 `metering`。其中 `service`、`pricing_version` 代表該服務及費率版本，`quantities` 保存原單位和數量。`charge` 以 `currency`、`amount`、`basis` 回報幣別、主要貨幣單位金額及實收 `provider_reported` 或估算 `estimated`。小數以字串提供，例如 `"1.75"`。`outcome` 可回報成功、失敗或取消。此欄是最後結算的完整計量，後續更正沿相同請求的 `sequence` 提交。
 

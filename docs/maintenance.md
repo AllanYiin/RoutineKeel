@@ -37,6 +37,16 @@ python tools/verify_product_release.py --release dist/candidate-rk-next-0.4.6-rc
 
 既有工作區升級前，先停寫並備份底座的 `state.sqlite3`、Studio 的 `studio.sqlite3`、工作流來源、已安裝流程和成果。用整包根目錄啟動器取得升級預覽，依預覽的範圍雜湊套用。需要回復時用升級識別碼取得狀態和回復範圍雜湊。已安裝工作流自己的套件更新仍沿用該次更新收據。[命令與範例](../flow_base/docs/user-guide.md)
 
+### 動態工作流工具驗收
+
+開發修正先重跑受影響的定向測試。若修正需交付候選包，再用安裝版執行對應的冒煙測試。準備放行時，Windows 與 WSL 使用同一份候選及鎖定的相依環境，核對 SHA-256 和來源，完成底座與 Studio 整庫回歸。在剛安裝的候選工作區驗證固定探索和可選具名模式，逐宿主保存探索、預檢、提交、續查、成果、訂閱通知、重新連線、撤權及版本失效的證據。端到端演練可用檔案複製流程。
+
+```text
+uv run --locked --project flow_base --extra mcp --group dev python -m pytest tests/test_workflow_tool_registry.py tests/test_workflow_tool_invocation.py tests/test_mcp_dynamic_workflow_tools.py tests/test_append_only_tool_loading.py tests/test_prompt_cache_evidence.py
+```
+
+升級及回復的測例使用隔離副本。記錄套用前後的資料庫版本、備份指紋及原執行識別，回復後用原識別查回同一次提交。供應商用量、合成比較和宿主實機回執各自保存，據此判斷是否啟用受管追加。[宿主操作](../flow_base/docs/mcp-local.md) · [逐階段驗收紀錄](specs/cache-aware-dynamic-tools/verification.md)
+
 ## n8n 匯入與效率驗收
 
 匯入預覽與純資料對映可離線執行。重跑雙引擎案例時，使用隔離的 n8n 2.49.9、Node 24.13.0 與本庫的 Studio 開發環境。測具只會送入其內建的安全合成案例。以同一份原始資料比較每步順序、輸出、分支及效果。
