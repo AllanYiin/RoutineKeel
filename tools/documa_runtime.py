@@ -36,7 +36,7 @@ REQUIREMENTS = "documa-requirements.txt"
 PURE_WHEELS = {
     "red_black_tree_mod-1.22-py3-none-any.whl": (
         "red-black-tree-mod-1.22.tar.gz",
-        "48/75/bfa342a2ebfc9623b701f1c6995b9906fd2cedf6bce777d09e23303ac",
+        "48/75/bfa342a2ebfc9623b701f1c6995b9906fd6dd2cedf6bce777d09e23303ac",
         "38e3652903a2bf96379c27c2082ca0b7b905158662dd7ef0c97f4fd93a9aa908",
     ),
     "win_unicode_console-0.5-py3-none-any.whl": (
