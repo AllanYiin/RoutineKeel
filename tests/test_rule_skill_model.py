@@ -1,6 +1,7 @@
 import io
 import json
 import os
+import shutil
 import zipfile
 from hashlib import sha256
 from urllib.request import Request, urlopen
@@ -29,6 +30,8 @@ set rationale to the exact string stock-12-approved.
 
 
 def _claim(tmp_path, catalog_path, rule):
+    if not shutil.which("documa"):
+        pytest.skip("Documa is required for the reviewed-skill integration")
     archive = io.BytesIO()
     with zipfile.ZipFile(archive, "w") as bundle:
         bundle.writestr("SKILL.md", rule)
@@ -36,7 +39,6 @@ def _claim(tmp_path, catalog_path, rule):
         "skills/inventory-certification/SKILL.md": rule.encode(),
         "skills/inventory-certification/bundle.zip": archive.getvalue(),
     }
-    documents = {"inventory-certification": {"SKILL.md": rule}}
     node = task_node(JUDGE, "judge", {"candidate": "input://candidate", "rubric": "input://rubric"})
     graph = graph_with({"candidate": "json", "rubric": "object"}, [node], {"verdict": "artifact://judge/verdict"},
                        INPUTS, EXPECTED)
@@ -79,6 +81,9 @@ def _claim(tmp_path, catalog_path, rule):
     view = GraphSession.begin(runtime, plan, {"inputs": INPUTS}, tmp_path, bindings)
     session = GraphSession(runtime, view["session_id"])
     task = view["pending"]
+    documents = plan["skill_documents"]["judge"]
+    assert "Compare the inventory count" in documents["inventory-certification"]["SKILL.md"]
+    assert str(tmp_path) not in documents["inventory-certification"]["SKILL.md"]
     assert task["scope"]["skill_documents_hash"] == digest(documents)
     claimed = session.interact("claim", {"revision": view["revision"], "task_id": task["id"]})
     assert claimed["dispatch"]["skill_documents"] == documents

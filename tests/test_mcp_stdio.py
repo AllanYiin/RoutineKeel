@@ -283,6 +283,11 @@ def test_product_upgrade_blocks_direct_cli_and_connected_mcp(tmp_path):
 
 
 def test_stdio_discloses_bundled_skill_before_starting_work(tmp_path):
+    import shutil
+
+    if not shutil.which('documa'):
+        pytest.skip('Documa is required for this installed skill-loader integration')
+
     async def exercise():
         async with client_for(tmp_path) as client:
             assert 'begin with host_contract' in client.instructions
@@ -293,13 +298,23 @@ def test_stdio_discloses_bundled_skill_before_starting_work(tmp_path):
             assert index['first_section'] == 'design'
             assert '工具綁定補強操作表' not in index['entry']
             assert 'reopen_draft=true' in contract['operations']['prepare']
+            for key, name in (('diagram_skill', 'mermaid-diagram'), ('document_skill', 'documa-evidence'),
+                              ('skill_loader', 'documa-skill-loader')):
+                entry = await call(client, 'workflow_design', operation='skill_section',
+                                   payload={'section': contract[key]['section']})
+                assert 'result' in entry, entry
+                assert entry['result']['name'] == name
+                assert len(entry['result']['content']) > 100
             for first in ('design', 'delivery'):
                 section = await call(client, 'workflow_design', operation='skill_section', payload={'section': first})
                 assert section['result']['section'] == first
                 assert bool('工具綁定補強操作表' in section['result']['content']) == (first == 'delivery')
                 if first == 'design':
-                    assert '~/.agents/skills/mermaid-diagram/SKILL.md' in section['result']['content']
+                    assert 'Documa 載入同版內建繪圖技能' in section['result']['content']
                     assert '瀏覽器或 Windows 內建語音' in section['result']['content']
+            invalid = await call(client, 'workflow_design', operation='skill_section',
+                                 payload={'section': 'mermaid', 'member': '../SKILL.md'})
+            assert invalid['error']['code'] == 'INVALID_CONFIGURATION'
     asyncio.run(exercise())
 
 

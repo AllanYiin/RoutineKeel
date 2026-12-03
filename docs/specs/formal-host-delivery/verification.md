@@ -22,7 +22,7 @@ R4 的本機對照流程在四個入口的成果判定一致。執行中零連�
 
 本聊天已原生記錄兩個 Akool 連結及 ElevenLabs 的三次成功唯讀查詢。獨立工作區未帶憑證連接兩家官方端點時皆收到 HTTP 401。五個節點的實際埠、供應商任務識別及 WAV 傳送資格所需的驗證條件已落在[原案供應商接線條件](provider-binding.md)。
 
-`mermaid-diagram` 固定讀 `~/.agents/skills/mermaid-diagram/SKILL.md`，已查讀版次為 `2026.11.30`。`routinekeel-internal` 在開發庫讀[本庫入口](../../../skills/routinekeel-internal/SKILL.md)，在目標工作區依該底座 `host_contract` 回傳的同版入口讀目前階段。R2 與 R4 的已查驗入口版次為 `0.2.3`。 [專案規則](../../../AGENTS.md#常駐技能)
+R2 與 R4 重播使用當時的使用者層 `mermaid-diagram` `2026.11.30` 及底座隨附的 `routinekeel-internal` `0.2.3`。目前開發樹的內建技能來源與 Documa 載入方式見現行專案規則。 [專案規則](../../../AGENTS.md#常駐技能)
 
 ## 候選驗證與回退
 

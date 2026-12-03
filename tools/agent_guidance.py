@@ -2,27 +2,30 @@
 from pathlib import Path
 from zipfile import ZipFile
 
-BUILTIN_SKILL = 'skills/routinekeel-internal'
-WHEEL_SKILL = 'flow_base/_' + BUILTIN_SKILL + '/'
+BUILTIN_SKILLS = (
+    'skills/routinekeel-internal', 'skills/mermaid-diagram', 'skills/documa-evidence', 'skills/documa-skill-loader',
+)
 
 
-def write_embedded_skill(destination, wheel):
-    """Expose the bundled skill to hosts that can only read application files."""
+def write_embedded_skills(destination, wheel):
+    """Expose the bundled skills to hosts that can only read application files."""
     with ZipFile(wheel) as archive:
-        names = [name for name in archive.namelist() if name.startswith(WHEEL_SKILL)]
-        if WHEEL_SKILL + 'SKILL.md' not in names:
-            raise ValueError('Missing built-in RoutineKeel skill in runtime wheel')
-        for name in names:
-            relative = name.removeprefix(WHEEL_SKILL)
-            if any(part in {'', '.', '..'} for part in relative.split('/')) or '\\' in relative or ':' in relative:
-                raise ValueError(f'Invalid bundled skill path: {relative}')
-            target = Path(destination) / BUILTIN_SKILL / relative
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(archive.read(name))
+        for skill in BUILTIN_SKILLS:
+            prefix = f'flow_base/_{skill}/'
+            names = [name for name in archive.namelist() if name.startswith(prefix)]
+            if prefix + 'SKILL.md' not in names:
+                raise ValueError(f'Missing built-in RoutineKeel skill in runtime wheel: {skill}')
+            for name in names:
+                relative = name.removeprefix(prefix)
+                if any(part in {'', '.', '..'} for part in relative.split('/')) or '\\' in relative or ':' in relative:
+                    raise ValueError(f'Invalid bundled skill path: {relative}')
+                target = Path(destination) / skill / relative
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(archive.read(name))
 
 WORKSPACE_GUIDE = '''# flow_base 工作區的 Agent 入口
 
-- 每次開啟或恢復專案對話，先依 [flow_base/AGENTS.md](flow_base/AGENTS.md) 載入兩個常駐技能。例行執行另讀目標流程指引，由同一底座服務獨立的流程專案。
+- 每次開啟或恢復專案對話，依 [flow_base/AGENTS.md](flow_base/AGENTS.md) 載入內建技能及讀取文件。例行執行另讀目標流程指引，由同一底座服務獨立的流程專案。
 - 工作流交付先取得當版流程確認再試工具，送交另取同版答覆，續作保留原工作。
 - 依本次狀態、報告及實際收據判定結果。由宿主與底座接續可自行完成的工作，實質取捨與授權交由使用者。
 '''

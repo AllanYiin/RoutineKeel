@@ -49,11 +49,18 @@ def test_bundled_host_skill_reads_one_phase_without_work_state(tmp_path, monkeyp
     original_read = host_skill._read
     reads = []
 
-    def record_read(path):
-        reads.append(path)
-        return original_read(path)
+    def record_read(path, name=host_skill.NAME):
+        reads.append((name, path))
+        return original_read(path, name)
+
+    loads = []
+
+    def record_load(workspace, name, section, member):
+        loads.append((workspace, name, section, member))
+        return original_read(member, name).decode("utf-8")
 
     monkeypatch.setattr(host_skill, "_read", record_read)
+    monkeypatch.setattr(host_skill, "_load", record_load)
     operate = getattr(engine, method)
     assert engine.list_workflows() == []
     assert reads == []
@@ -61,16 +68,21 @@ def test_bundled_host_skill_reads_one_phase_without_work_state(tmp_path, monkeyp
     index = operate("host_contract")["host_skill"]
     assert index["name"] == "routinekeel-internal" and index["first_section"] == first_section
     assert set(index["sections"]) == {"design", "review", "delivery"}
-    assert reads == ["SKILL.md"]
+    expected = [("routinekeel-internal", "SKILL.md")]
+    if method == "workflow_design":
+        expected.extend([("mermaid-diagram", "SKILL.md"), ("documa-evidence", "SKILL.md"),
+                         ("documa-skill-loader", "SKILL.md")])
+    assert reads == expected
     assert index["entry_sha256"] == hashlib.sha256(index["entry"].encode()).hexdigest()
     assert "工具綁定補強操作表" not in index["entry"]
     section = operate("skill_section", payload={"section": first_section})
-    assert reads == ["SKILL.md", f"references/operations/{first_section}.md"]
+    assert reads == expected
+    assert loads == [(tmp_path, "routinekeel-internal", first_section, f"references/operations/{first_section}.md")]
     assert section["sha256"] == hashlib.sha256(section["content"].encode()).hexdigest()
     assert list(tmp_path.rglob('*')) == before
     with pytest.raises(FlowError, match="技能章節"):
         operate("skill_section", payload={"section": "../SKILL.md"})
-    assert len(reads) == 2
+    assert len(loads) == 1
 
 
 def test_design_start_initializes_schema_without_recovering_other_runs(tmp_path, monkeypatch):

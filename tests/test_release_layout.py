@@ -189,6 +189,9 @@ def test_product_manifest_covers_shared_bootstrap_lock_and_wheels():
         assert product['components']['flow-base'] == product['version']
         assert product['components']['workflow-studio'] == product['version']
         assert len(product['wheels']) == 3
+        assert product['documa_prepare'] == 'flow_base/documa/prepare.py'
+        assert sum(name.startswith('flow_base/documa/documa-0.9.0-cp310-cp310-')
+                   for name in product['files']) == 3
         for name, digest in product['files'].items():
             assert hashlib.sha256(archive.read('RoutineKeel/' + name)).hexdigest() == digest
         requirements = archive.read('RoutineKeel/' + product['requirements']).decode('utf-8')
@@ -228,16 +231,21 @@ raise SystemExit(main())
 
 def test_bundled_host_skill_available_from_packaged_cli_and_both_component_guides(extracted):
     relative = Path('skills/routinekeel-internal')
-    contract = cli(extracted, 'workflow-design', 'host_contract')['result']['host_skill']
+    host = cli(extracted, 'workflow-design', 'host_contract')['result']
+    contract = host['host_skill']
     assert contract['first_section'] == 'design'
-    chapter = cli(extracted, 'workflow-design', 'skill_section', '--section', 'delivery')['result']
-    assert chapter['section'] == 'delivery'
-    assert '工具綁定補強操作表' in chapter['content']
     for component in ('flow_base', 'workflow_studio'):
         skill = extracted / component / relative
         assert (skill / 'SKILL.md').read_bytes() == contract['entry'].encode('utf-8')
-        assert (skill / 'references/operations/delivery.md').read_bytes() == chapter['content'].encode('utf-8')
-        assert (relative / 'SKILL.md').as_posix() in (extracted / component / 'AGENTS.md').read_text(encoding='utf-8')
+        guide = (extracted / component / 'AGENTS.md').read_text(encoding='utf-8')
+        assert (relative / 'SKILL.md').as_posix() in guide
+        for key in ('diagram_skill', 'document_skill', 'skill_loader'):
+            assert hashlib.sha256((extracted / component / host[key]['path']).read_bytes()).hexdigest() == host[key]['entry_sha256']
+            assert host[key]['path'] in guide
+    if shutil.which('documa'):
+        chapter = cli(extracted, 'workflow-design', 'skill_section', '--section', 'delivery')['result']
+        assert '工具綁定補強操作表' in chapter['content']
+        assert (extracted / 'flow_base' / relative / chapter['member']).read_text(encoding='utf-8') == chapter['content']
     bad = cli(extracted, 'workflow-design', 'skill_section', '--section', '../SKILL.md', ok=False)
     assert bad['error']['code'] == 'INVALID_CONFIGURATION'
 

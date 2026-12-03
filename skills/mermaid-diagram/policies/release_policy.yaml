@@ -1,0 +1,16 @@
+release_policy:
+  required_checks:
+    - format
+    - structure
+    - workflow_contract
+    - lifecycle
+    - lifecycle_state
+    - references
+    - orphan
+    - eval_coverage
+    - security
+  block_if:
+    - has_placeholder
+    - missing_owner
+    - embedded_secret
+    - stale_audit

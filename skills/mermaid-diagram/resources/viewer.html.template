@@ -1,0 +1,283 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>DIAGRAM_TITLE</title>
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js"></script>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      background: #0f1117;
+      color: #e2e8f0;
+      height: 100vh;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 10px 18px;
+      background: #1a1d27;
+      border-bottom: 1px solid #2d3148;
+      flex-shrink: 0;
+      gap: 12px;
+      z-index: 10;
+    }
+
+    header h1 {
+      font-size: 1rem;
+      font-weight: 600;
+      color: #a5b4fc;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .controls {
+      display: flex;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+
+    button {
+      padding: 5px 12px;
+      border-radius: 6px;
+      border: 1px solid #3d4266;
+      background: #252840;
+      color: #c7d2fe;
+      font-size: 0.82rem;
+      cursor: pointer;
+      transition: background 0.15s;
+    }
+    button:hover { background: #353a60; }
+    button:active { background: #1e2138; }
+
+    #zoom-level {
+      font-size: 0.82rem;
+      color: #6b7280;
+      min-width: 44px;
+      text-align: center;
+      line-height: 1;
+      align-self: center;
+    }
+
+    #canvas {
+      flex: 1;
+      overflow: hidden;
+      position: relative;
+      cursor: grab;
+      user-select: none;
+    }
+    #canvas.dragging { cursor: grabbing; }
+
+    #scene {
+      position: absolute;
+      top: 0; left: 0;
+      transform-origin: 0 0;
+      will-change: transform;
+    }
+
+    #diagram-wrap {
+      padding: 40px 48px;
+    }
+
+    /* Mermaid SVG styles */
+    #diagram-wrap svg {
+      max-width: none !important;
+      display: block;
+    }
+
+    /* Make node text readable on dark background */
+    .mermaid svg text { fill: #e2e8f0 !important; }
+    .mermaid svg .nodeLabel { color: #1a1d27 !important; } /* keep light bg nodes dark text */
+
+    #hint {
+      position: absolute;
+      bottom: 14px;
+      left: 50%;
+      transform: translateX(-50%);
+      font-size: 0.75rem;
+      color: #4b5563;
+      pointer-events: none;
+      white-space: nowrap;
+    }
+  </style>
+</head>
+<body>
+
+<header>
+  <h1>DIAGRAM_TITLE</h1>
+  <div class="controls">
+    <button id="btn-zoom-in">＋ Zoom In</button>
+    <button id="btn-zoom-out">－ Zoom Out</button>
+    <button id="btn-fit">Fit</button>
+    <button id="btn-reset">Reset</button>
+    <span id="zoom-level">100%</span>
+  </div>
+</header>
+
+<div id="canvas">
+  <div id="scene">
+    <div id="diagram-wrap">
+      <div class="mermaid">
+DIAGRAM_DEFINITION
+      </div>
+    </div>
+  </div>
+  <div id="hint">Scroll to zoom · Drag to pan · Double-click to fit</div>
+</div>
+
+<script>
+  mermaid.initialize({
+    startOnLoad: true,
+    theme: 'dark',
+    flowchart: { useMaxWidth: false, htmlLabels: true, curve: 'basis' },
+    securityLevel: 'loose'
+  });
+
+  const canvas = document.getElementById('canvas');
+  const scene  = document.getElementById('scene');
+  const zoomEl = document.getElementById('zoom-level');
+
+  let scale = 1, tx = 0, ty = 0;
+  let dragging = false, startX = 0, startY = 0, startTx = 0, startTy = 0;
+
+  function applyTransform() {
+    scene.style.transform = `translate(${tx}px,${ty}px) scale(${scale})`;
+    zoomEl.textContent = Math.round(scale * 100) + '%';
+  }
+
+  function clampScale(s) { return Math.min(Math.max(s, 0.08), 5); }
+
+  function fitToCanvas() {
+    const svgEl = scene.querySelector('svg');
+    if (!svgEl) return;
+    const cw = canvas.clientWidth, ch = canvas.clientHeight;
+    const sw = svgEl.getBoundingClientRect().width / scale;
+    const sh = svgEl.getBoundingClientRect().height / scale;
+    scale = clampScale(Math.min(cw / (sw + 96), ch / (sh + 80)));
+    tx = (cw - sw * scale) / 2;
+    ty = Math.max(20, (ch - sh * scale) / 2);
+    applyTransform();
+  }
+
+  // Zoom on scroll
+  canvas.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    const rect = canvas.getBoundingClientRect();
+    const mx = e.clientX - rect.left, my = e.clientY - rect.top;
+    const delta = e.deltaY < 0 ? 1.12 : 1 / 1.12;
+    const newScale = clampScale(scale * delta);
+    tx = mx - (mx - tx) * (newScale / scale);
+    ty = my - (my - ty) * (newScale / scale);
+    scale = newScale;
+    applyTransform();
+  }, { passive: false });
+
+  // Drag to pan
+  canvas.addEventListener('mousedown', (e) => {
+    if (e.button !== 0) return;
+    dragging = true;
+    startX = e.clientX; startY = e.clientY;
+    startTx = tx; startTy = ty;
+    canvas.classList.add('dragging');
+  });
+  window.addEventListener('mousemove', (e) => {
+    if (!dragging) return;
+    tx = startTx + (e.clientX - startX);
+    ty = startTy + (e.clientY - startY);
+    applyTransform();
+  });
+  window.addEventListener('mouseup', () => {
+    dragging = false;
+    canvas.classList.remove('dragging');
+  });
+
+  // Touch pan/pinch
+  let lastTouchDist = null;
+  canvas.addEventListener('touchstart', (e) => {
+    if (e.touches.length === 1) {
+      dragging = true;
+      startX = e.touches[0].clientX; startY = e.touches[0].clientY;
+      startTx = tx; startTy = ty;
+    }
+    if (e.touches.length === 2) {
+      dragging = false;
+      lastTouchDist = Math.hypot(
+        e.touches[0].clientX - e.touches[1].clientX,
+        e.touches[0].clientY - e.touches[1].clientY
+      );
+    }
+  }, { passive: true });
+  canvas.addEventListener('touchmove', (e) => {
+    if (e.touches.length === 1 && dragging) {
+      tx = startTx + (e.touches[0].clientX - startX);
+      ty = startTy + (e.touches[0].clientY - startY);
+      applyTransform();
+    }
+    if (e.touches.length === 2 && lastTouchDist !== null) {
+      const d = Math.hypot(
+        e.touches[0].clientX - e.touches[1].clientX,
+        e.touches[0].clientY - e.touches[1].clientY
+      );
+      const delta = d / lastTouchDist;
+      lastTouchDist = d;
+      const cx = (e.touches[0].clientX + e.touches[1].clientX) / 2 - canvas.getBoundingClientRect().left;
+      const cy = (e.touches[0].clientY + e.touches[1].clientY) / 2 - canvas.getBoundingClientRect().top;
+      const newScale = clampScale(scale * delta);
+      tx = cx - (cx - tx) * (newScale / scale);
+      ty = cy - (cy - ty) * (newScale / scale);
+      scale = newScale;
+      applyTransform();
+    }
+  }, { passive: true });
+  canvas.addEventListener('touchend', () => { dragging = false; lastTouchDist = null; });
+
+  // Double-click to fit
+  canvas.addEventListener('dblclick', fitToCanvas);
+
+  // Button controls
+  document.getElementById('btn-zoom-in').addEventListener('click', () => {
+    const cx = canvas.clientWidth / 2, cy = canvas.clientHeight / 2;
+    const newScale = clampScale(scale * 1.25);
+    tx = cx - (cx - tx) * (newScale / scale);
+    ty = cy - (cy - ty) * (newScale / scale);
+    scale = newScale;
+    applyTransform();
+  });
+  document.getElementById('btn-zoom-out').addEventListener('click', () => {
+    const cx = canvas.clientWidth / 2, cy = canvas.clientHeight / 2;
+    const newScale = clampScale(scale / 1.25);
+    tx = cx - (cx - tx) * (newScale / scale);
+    ty = cy - (cy - ty) * (newScale / scale);
+    scale = newScale;
+    applyTransform();
+  });
+  document.getElementById('btn-fit').addEventListener('click', fitToCanvas);
+  document.getElementById('btn-reset').addEventListener('click', () => {
+    scale = 1; tx = 40; ty = 40;
+    applyTransform();
+  });
+
+  // Auto-fit after Mermaid renders
+  document.addEventListener('DOMContentLoaded', () => {
+    // Give mermaid time to render SVG then fit
+    const tryFit = () => {
+      const svgEl = scene.querySelector('svg');
+      if (svgEl && svgEl.getBoundingClientRect().width > 10) {
+        fitToCanvas();
+      } else {
+        setTimeout(tryFit, 150);
+      }
+    };
+    setTimeout(tryFit, 400);
+  });
+</script>
+</body>
+</html>

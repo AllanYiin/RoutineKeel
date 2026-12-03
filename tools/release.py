@@ -15,11 +15,12 @@ from email.parser import BytesParser
 from pathlib import Path
 
 from agent_guidance import (
-    BUILTIN_SKILL,
-    write_embedded_skill,
+    BUILTIN_SKILLS,
+    write_embedded_skills,
     write_package_guide,
     write_workspace_guide,
 )
+from documa_runtime import stage as stage_documa
 from product_upgrade import COMPATIBILITY_READER_VERSION
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -115,6 +116,8 @@ def discover_projects():
 
 
 def write_bootstrap(dest, wheel, version, media_wheel=None, *, contracts_wheel):
+    documa_assets = dest / 'documa'
+    stage_documa(documa_assets, DIST / 'documa-assets')
     assets = json.loads((ROOT / 'tools/uv-assets.json').read_text(encoding='utf-8'))
 
     def asset(suffix):
@@ -139,6 +142,7 @@ def write_bootstrap(dest, wheel, version, media_wheel=None, *, contracts_wheel):
         body = body.replace('@CONTRACTS_WHEEL@', contracts_wheel.name).replace('@CONTRACTS_SHA256@', sha(contracts_wheel))
         body = body.replace('@MEDIA_WHEEL@', media_wheel.name if media_wheel else '')
         body = body.replace('@MEDIA_SHA256@', sha(media_wheel) if media_wheel else '')
+        body = body.replace('@DOCUMA_PREPARE_SHA256@', sha(documa_assets / 'prepare.py'))
         body = body.replace('@UV_SH_CASES@', '\n'.join(sh_cases)).replace('@UV_PS_CASES@', '\n'.join(ps_cases))
         (dest / name).write_text(body, encoding='utf-8-sig' if name.endswith('.ps1') else 'utf-8', newline='\n')
     (dest / 'start.sh').chmod(0o755)
@@ -187,7 +191,7 @@ def build_project(path, staging):
     shutil.copyfile(path / 'LICENSE' if (path / 'LICENSE').is_file() else ROOT / 'LICENSE', dest / 'LICENSE')
     write_package_guide(dest, path)
     if path == BASE:
-        write_embedded_skill(dest, wheel)
+        write_embedded_skills(dest, wheel)
         # Optional local media operations are a separate, offline-installable distribution.
         from studio_release import build_contract_wheel
         contracts_wheel = build_contract_wheel(BASE, wheels, run)
@@ -210,7 +214,7 @@ def build_project(path, staging):
             (dest / document).write_text(contents, encoding='utf-8')
         shutil.copyfile(path / 'specs/agent-operation.md', dest / 'agent-operation.md')
         sources = [(BASE, 'flow_base/'), (ROOT / 'tools', 'tools/'),
-                   (ROOT / BUILTIN_SKILL, BUILTIN_SKILL + '/'),
+                   *((ROOT / skill, skill + '/') for skill in BUILTIN_SKILLS),
                    (ROOT / 'examples/blueprint-install', 'examples/blueprint-install/')]
     else:
         manifest = json.loads((path / 'flow.template.json').read_text(encoding='utf-8'))
@@ -278,6 +282,7 @@ def write_product_assets(workspace, version, channel):
     contracts, = (workspace / "flow_base").glob("routinekeel_contracts-*.whl")
     media, = (workspace / "flow_base").glob("routinekeel_blueprint_media-*.whl")
     wheels = [base_wheel, studio_wheel, contracts]
+    documa = sorted((workspace / 'flow_base/documa').iterdir())
     relative = lambda path: path.relative_to(workspace).as_posix()
     manifest = {
         "schema_version": 1,
@@ -288,8 +293,9 @@ def write_product_assets(workspace, version, channel):
         "requirements": relative(requirements),
         "wheels": [relative(wheel) for wheel in wheels],
         "media": relative(media),
+        "documa_prepare": 'flow_base/documa/prepare.py',
         "files": {relative(path): sha(path) for path in [
-            requirements, product_bootstrap, product_upgrade, media, *wheels,
+            requirements, product_bootstrap, product_upgrade, media, *wheels, *documa,
         ]},
     }
     (workspace / "routinekeel-product.json").write_text(

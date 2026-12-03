@@ -23,6 +23,8 @@ uv run --locked --project workflow_studio --group dev python -m pytest tests/stu
 
 單元件開發測試使用具名候選，例如 `python tools/release.py --project flow_base --candidate base-dev`。底座或 Studio 的測試 ZIP、雜湊及清單都位於該候選的 `components/`。
 
+候選內附三個平台的 Documa 0.9.0 wheel 與 tokenizer，組裝時核對上游 SHA-256。建置器可以從 `ROUTINEKEEL_DOCUMA_ASSETS` 指定的目錄讀取同一批官方檔案，或首次下載後保存在 `dist/documa-assets/`。整包 `--prepare-only` 另回傳 `documa` 就緒狀態及本機命令。離線準備須先備妥 CPython 3.10 及 Documa 的鎖定相依快取。
+
 ## 整合產品驗收
 
 在各目標平台以同一份候選包執行下列命令。Windows 使用 PowerShell 7，macOS 與 Linux 使用系統的 `sh`。輸出目錄每次使用新名稱。

@@ -18,7 +18,7 @@
 
 工作流交付從 `workflow_design` 的 `host_contract` 開始。入口回傳 `host_skill.entry`、技能版本、入口 SHA-256、章節索引和建議起始章節。新案讀 `design`，續案先查原 `work_id` 的 `status`，依目前階段選章節。
 
-同一工具以 `operation="skill_section"`、`payload={"section":"review"}` 取回單一章節及 SHA-256。`design` 用於初稿，`review` 用於工具預檢與送交，`delivery` 用於補強與驗證。CLI 使用 `workflow-design skill_section --section review`，工具補強使用 `workflow-design skill_section --section delivery`。讀指引不需要工作識別碼，也不會建立工作。若宿主只支援讀檔，可從完整包的 `flow_base/skills/routinekeel-internal/SKILL.md` 或開發樹的 `skills/routinekeel-internal/SKILL.md` 取得入口。
+`host_contract` 回傳同版的 `host_skill`、`diagram_skill`、`document_skill`、`skill_loader` 及入口 SHA-256。`operation="skill_section"` 透過 Documa Skill Loader 讀取當前階段 `design`、`review` 或 `delivery`，或載入 `mermaid`、`documa`、`skill-loader`。例如 `workflow-design skill_section --section mermaid`。MCP 可傳 `{"section":"mermaid","member":"references/flowchart.md"}` 讀取具名參考，CLI 以 `--payload` 傳入相同 JSON 檔。讀取不需工作識別碼。開發樹的 `skills/` 與完整包的 `flow_base/skills/` 保存四份技能來源。
 
 例行執行已安裝流程仍依該包的指引，由底座計畫及執行。
 
@@ -26,7 +26,7 @@
 
 1. 呼叫 `host_contract`，讀 `host_skill.entry` 與當前階段後，用 `start` 建立工作，採 `presentation=conversation`。保存底座回傳的工作 ID 與版次。
 2. 用 `questions` 取得需要釐清的題目，從宿主選擇題、是非題或文字方塊收下實際答覆。宿主缺少對應元件時，接受同一則對話中的選項名稱、是非答覆或文字。
-3. 首次 `prepare` 前，主動逐步擬好前置條件、具名輸入輸出、分支、失敗復原與驗收細節。依交付品質先排除已知不達標的執行方式，缺少可達標方法就列出能力缺口。首稿和每次收到工作流修改建議時，宿主都依 `~/.agents/skills/mermaid-diagram/SKILL.md` 繪製當版完整流程圖。收到修改建議後在原 `work_id` 呼叫 `prepare`，帶入 `reopen_draft: true`，即使圖的結構相同也撤銷先前確認。展示當版 `proposal.mermaid_markdown`、`scope`、`process` 與 `acceptance`。收到「確認流程」或同等的明確回覆後，用 `confirm_draft` 保存當版提案、Mermaid、章節指紋和實際回覆。
+3. 首次 `prepare` 前，主動逐步擬好前置條件、具名輸入輸出、分支、失敗復原與驗收細節。依交付品質先排除已知不達標的執行方式，缺少可達標方法就列出能力缺口。首稿和每次收到工作流修改建議時，宿主都載入內建 `mermaid` 技能以繪製當版完整流程圖。收到修改建議後在原 `work_id` 呼叫 `prepare`，帶入 `reopen_draft: true`，即使圖的結構相同也撤銷先前確認。展示當版 `proposal.mermaid_markdown`、`scope`、`process` 與 `acceptance`。收到「確認流程」或同等的明確回覆後，用 `confirm_draft` 保存當版提案、Mermaid、章節指紋和實際回覆。
 4. 確認初稿後才以 `plan_tools` 盤點本機候選、技能、模型及待研究參數。此時再查找、比較與試測工具。必要能力優先，`optional_review` 在安裝前決定納入本版或回到設計。補充技能可沿原 `work_id` 使用 `attach` 後重跑 `prepare`，流程內容相同時沿用初稿確認。
 5. 用 `review` 整理定稿。展示定稿 `proposal.mermaid_markdown` 和所有 `review_sections`，包括工具與能力綁定、詞彙表、底座負責的步驟、失敗去向、重試或恢復和驗收。較長章節用 `review_section` 讀取，分頁沿用當版 `revision`、章節及 `next_offset`。收到本次獨立的送交確認後，依 `submit_for_finalization_example` 轉交本版圖、章節指紋和實際回覆。工具或案例選擇置於 `answers`，肯定用 `decision=approve`，拒絕用 `decision=decline`。
 6. 用 `status` 取回實際進度。需要補件時以 `resolve` 沿原工作提交具名證據。補齊 Adapter 或工具環境後，可用 `refresh_environment` 續作。試做程序停止且顯示 `next_action=advance` 時，使用目前版次和新請求 ID 繼續原工作。顯示「工作流已定稿」後，以 `plan_workflow` 和 `submit_workflow` 執行指定版本。佇列 Worker 沿用底座的 `queue-worker`。
@@ -96,11 +96,11 @@
 
 ### Documa 文件與技能
 
-特殊文件包含 PDF、Word、Excel、PowerPoint、HTML、郵件與 Notebook。Runtime 使用本機 `documa`，也可由宿主透過 `ROUTINEKEEL_DOCUMA` 指定絕對執行檔路徑。必要的解析器缺失、格式不支援或 Documa 報錯時會回報原階段失敗。新定稿工作流若要讓下游使用索引，在最外層 `inputs` 宣告 `document_indexes` 為 `object`，以 `input://document_indexes` 綁定查詢節點的 `indexes`。此值由底座產生。非文件執行得到空物件。
+文件使用本機 Documa 處理、搜尋及讀取證據。Windows x64 與 Linux x64／ARM64（glibc 2.28+）的整包準備會安裝隨附的 Documa 0.9.0 wheel 至獨立 CPython 3.10 環境，首次準備仍依賴 uv 可取得其 Python 相依。就緒收據的 `documa.status` 顯示準備結果。其他平台可透過 `ROUTINEKEEL_DOCUMA` 指定相容的本機 Documa 執行檔。解析器缺失、格式不支援或 Documa 報錯時會回報原階段。新定稿工作流若要讓下游使用索引，在最外層 `inputs` 宣告 `document_indexes` 為 `object`，以 `input://document_indexes` 綁定查詢節點的 `indexes`。此值由底座產生。非文件執行得到空物件。
 
 Studio 匯入特殊文件時保存 Documa 預覽及索引指紋。使用 `studio_search_document` 查詢已匯入的 `source_id`、`relative` 與指定 `version`，也可選擇 `graph-first` 路徑。CLI 對應 `interview search_document`。
 
-宿主先在自己管理的 Documa 技能目錄配置受信來源與索引，再把 `ROUTINEKEEL_DOCUMA_SKILL_STORE` 指向其 store。Studio 用 `studio_load_skills` 或 `interview load_skills`，執行圖用 `base.skill.load`。三者使用同一個 Documa loader。遇到 `needs_narrowing` 時依 Documa 的候選與原因處理。工作流內附的 `skills/` 保存確認過的來源版本與檔案。重新建置附帶技能的 v1 工作流來源時，底座以暫存的 Documa catalog 依其技能依賴載入。技能文字本身無法授權外部動作。
+常駐技能由同版套件提供，`skill_section` 使用其獨立的 Documa 目錄。若步驟需要額外技能，先將完整版本附到工作流來源 `skills/<id>/`，安裝後隨流程保存在 `skills/<id>.skill`，並依定稿對應交由 Documa 載入。`studio_load_skills`、`interview load_skills` 與 `base.skill.load` 使用同一個 Documa loader。另需使用宿主管理的受信目錄時，可設定 `ROUTINEKEEL_DOCUMA_SKILL_STORE`。遇到 `needs_narrowing` 時依 Documa 的候選與原因處理。技能文字本身無法授權外部動作。
 
 Studio CLI 支援 `interview next_batch|reply_batch` 及既有單題操作，參數透過 `--payload` 傳入。底座 CLI 使用相同操作名。另有 `interview stream` 可逐行接收含 text 的 JSON 文字增量，立即輸出 delta，正常收束時才輸出 completed。此入口不會保存回答。
 

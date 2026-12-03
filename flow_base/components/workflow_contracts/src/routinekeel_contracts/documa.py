@@ -6,6 +6,7 @@ import math
 import os
 import shutil
 import subprocess
+import sys
 from dataclasses import dataclass
 from importlib.resources import as_file, files
 from pathlib import Path
@@ -36,6 +37,7 @@ DOCUMA_CONFIG = frozenset({"ROUTINEKEEL_DOCUMA", "ROUTINEKEEL_DOCUMA_SKILL_STORE
 _PROCESS_ENV = frozenset(
     {
         "SYSTEMROOT",
+        "TIKTOKEN_CACHE_DIR",
         "WINDIR",
         "COMSPEC",
         "PATHEXT",
@@ -59,8 +61,17 @@ _PROCESS_ENV = frozenset(
 )
 
 
+def _managed_documa():
+    environment = Path(sys.prefix) / ".routinekeel-documa"
+    return environment / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+
+
 def documa_cli(workspace):
-    observed = os.environ.get("ROUTINEKEEL_DOCUMA") or shutil.which("documa")
+    managed = _managed_documa()
+    observed = os.environ.get("ROUTINEKEEL_DOCUMA")
+    if not observed and managed.is_file() and (Path(sys.prefix) / ".routinekeel-documa/ready.json").is_file():
+        return managed
+    observed = observed or shutil.which("documa")
     executable = Path(observed or "")
     if (
         not executable.is_absolute()
@@ -70,7 +81,7 @@ def documa_cli(workspace):
     ):
         raise StudioError(
             "DOCUMA_UNAVAILABLE",
-            "請安裝 Documa，或設定 ROUTINEKEEL_DOCUMA 的絕對執行檔路徑。",
+            "請先準備 RoutineKeel 隨附的 Documa，或設定 ROUTINEKEEL_DOCUMA 的絕對執行檔路徑。",
         )
     return executable.resolve()
 
@@ -78,7 +89,10 @@ def documa_cli(workspace):
 def call_documa(
     executable, *arguments, directory, timeout=120, allow_unsuccessful=False
 ):
-    return _run_documa([str(executable), *map(str, arguments)], arguments[0], directory=directory,
+    launcher = [str(executable)]
+    if executable == _managed_documa():
+        launcher.extend(["-I", "-B", "-X", "utf8", "-m", "documa.cli"])
+    return _run_documa([*launcher, *map(str, arguments)], arguments[0], directory=directory,
                        timeout=timeout, allow_unsuccessful=allow_unsuccessful)
 
 
@@ -87,6 +101,9 @@ def _run_documa(command, operation, *, directory, timeout=120, allow_unsuccessfu
         key: value for key, value in os.environ.items() if key.upper() in _PROCESS_ENV
     }
     environment.update(PYTHONUTF8="1", PYTHONIOENCODING="utf-8")
+    encoding_cache = Path(sys.prefix) / ".routinekeel-documa" / "tokenizer"
+    if encoding_cache.is_dir():
+        environment["TIKTOKEN_CACHE_DIR"] = str(encoding_cache)
     try:
         result = subprocess.run(
             command,
@@ -94,11 +111,9 @@ def _run_documa(command, operation, *, directory, timeout=120, allow_unsuccessfu
             capture_output=True,
             check=False,
             timeout=timeout,
-            encoding="utf-8",
-            errors="strict",
             env=environment,
         )
-        payload = json.loads(result.stdout)
+        payload = json.loads(result.stdout.decode("utf-8"))
         if isinstance(payload, dict) and (
             (result.returncode == 0 and payload.get("status", "ok") == "ok")
             or (
@@ -121,7 +136,9 @@ def document_provider(workspace, directory):
     if not isinstance(version, str) or not version:
         raise StudioError("DOCUMA_FAILED", "Documa 未回報可核對的版本。")
     try:
-        with executable.open("rb") as source:
+        identity = (Path(sys.prefix) / ".routinekeel-documa/ready.json"
+                    if executable == _managed_documa() else executable)
+        with identity.open("rb") as source:
             implementation = hashlib.file_digest(source, "sha256").hexdigest()
     except OSError as exc:
         raise StudioError("DOCUMA_UNAVAILABLE", "無法核對 Documa 執行檔。") from exc
@@ -186,6 +203,8 @@ def selective_pdf_ocr_provider(executable, version, directory):
     if version != "0.9.0":
         return None
     scripts = executable.parent
+    launcher = (scripts / ("documa.exe" if os.name == "nt" else "documa")
+                if executable == _managed_documa() else executable)
     if os.name == "nt":
         interpreters = (scripts / "python.exe", scripts.parent / "python.exe") if scripts.name.lower() == "scripts" else (
             scripts / "python.exe",
@@ -196,7 +215,7 @@ def selective_pdf_ocr_provider(executable, version, directory):
         if not python.is_file():
             continue
         try:
-            probed = _ocr_worker(python, "probe", executable, version, directory=directory, timeout=10)
+            probed = _ocr_worker(python, "probe", launcher, version, directory=directory, timeout=10)
         except StudioError:
             continue
         installation = probed.get("fingerprint")
@@ -389,3 +408,30 @@ def load_skill_bundle(executable, store, task, skill_names, *, max_tokens=None):
         directory=store,
         allow_unsuccessful=True,
     )
+
+
+def index_skill_catalog(executable, store, root, root_name):
+    call_documa(executable, "skills", "root-add", root_name, root, "--store-dir", store,
+                directory=store.parent)
+    call_documa(executable, "skills", "sync", "--store-dir", store, directory=store.parent)
+
+
+def read_skill_resource(executable, store, skill_id, member):
+    chunks = []
+    cursor = 0
+    while True:
+        result = call_documa(
+            executable, "skills", "read-resource", skill_id, member, "--store-dir", store,
+            "--max-tokens", 8000, "--cursor", cursor, directory=store,
+        )
+        if not isinstance(result.get("content"), str):
+            break
+        chunks.append(result["content"])
+        continuation = result.get("continuation")
+        if not continuation:
+            return "".join(chunks)
+        next_cursor = continuation.get("start")
+        if not isinstance(next_cursor, int) or next_cursor <= cursor:
+            break
+        cursor = next_cursor
+    raise StudioError("DOCUMA_SKILL_LOAD", f"Documa 未完整讀取技能檔案 {member}。")

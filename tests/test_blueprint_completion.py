@@ -1,7 +1,9 @@
+import io
 import json
 import time
 import zipfile
 from hashlib import sha256
+from pathlib import Path
 
 import pytest
 from flow_base.core.service import WorkflowService
@@ -474,6 +476,24 @@ def test_manual_skill_supplement_keeps_reviewed_entry_and_exposes_script(tmp_pat
     assert skill["members"]["scripts/review.py"] == sha256(script).hexdigest()
     read = service.install_workflow(draft_id=imported["draft_id"], member="skills/review/scripts/review.py")
     assert read["text"] == script.decode()
+    key = imported["draft_id"]
+    resolution = service.resolve_blueprint_capabilities(key)
+    candidate = service.install_workflow(
+        draft_id=key, resolution={"capability_fingerprint": resolution["fingerprint"]}
+    )
+    assert candidate["status"] == "verified", candidate
+    with zipfile.ZipFile(candidate["archive"]) as release:
+        packaged = release.read("graph_copy/skills/review.skill")
+        assert b"Documa Skill Loader" in release.read("graph_copy/AGENTS.md")
+    with zipfile.ZipFile(io.BytesIO(packaged)) as skill_archive:
+        assert skill_archive.read("SKILL.md") == entry
+        assert skill_archive.read("scripts/review.py") == script
+        assert skill_archive.read("assets/font.ttf") == b"fixture"
+    installed = service.install_workflow(
+        draft_id=key, build_id=candidate["build_id"], install_hash=candidate["install_hash"]
+    )
+    assert installed["status"] == "installed"
+    assert (Path(installed["folder"]) / "skills/review.skill").read_bytes() == packaged
     with zipfile.ZipFile(path, "w") as archive:
         archive.writestr("design/blueprint.json", json.dumps(graph))
         archive.writestr("design/skills/review/SKILL.md", b"changed reviewed content")

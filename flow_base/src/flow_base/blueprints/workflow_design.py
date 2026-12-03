@@ -58,11 +58,23 @@ def _tool_inventory(snapshot):
 
 
 def _host_contract(workspace):
-    from .host_skill import skill_index
+    from .host_skill import (
+        DIAGRAM_NAME,
+        DIAGRAM_SECTION,
+        DOCUMA_NAME,
+        DOCUMA_SECTION,
+        LOADER_NAME,
+        LOADER_SECTION,
+        builtin_skill_index,
+        skill_index,
+    )
 
     text = {"type": "string"}
     return {
         "host_skill": skill_index("design"),
+        "diagram_skill": builtin_skill_index(DIAGRAM_NAME, DIAGRAM_SECTION),
+        "document_skill": builtin_skill_index(DOCUMA_NAME, DOCUMA_SECTION),
+        "skill_loader": builtin_skill_index(LOADER_NAME, LOADER_SECTION),
         "server": {
             "name": "routinekeel", "transport": "stdio", "command": sys.executable,
             "args": ["-m", "flow_base", "--workspace", str(workspace.root), "mcp-stdio"],
@@ -71,15 +83,19 @@ def _host_contract(workspace):
         "reply_source": "actual_user_message",
         "conversation_presentation": "Pass presentation=conversation when starting a host-guided job.",
         "operations": {
-            "skill_section": "Read the current stage from host_skill.sections using payload.section.",
+            "skill_section": (
+                "Load the current stage through Documa using payload.section from host_skill.sections. "
+                "Use diagram_skill.section, document_skill.section or skill_loader.section to load each entry, "
+                "and optional payload.member for a relative reference."
+            ),
             "start": "name, task, intent (build or install), presentation, request_id",
             "versions": "workflow_id for the current installed version and verified local candidates",
             "start_update": "workflow_id of the currently installed workflow, optional name/task, and request_id",
             "questions": "work_id, optional domains",
             "reply": "text response with question_id, domain, and the actual user_text",
             "prepare": (
-                "Read the design skill section and prepare the workflow before discovering tools. "
-                "For every user revision suggestion, follow the user-level Mermaid skill, set "
+                "Read the design section and the built-in Mermaid skill before drafting or revising. "
+                "Prepare the workflow before discovering tools. For every user revision suggestion, set "
                 "reopen_draft=true, and display the full current flowchart and draft sections."
             ),
             "confirm_draft": "Record approval of the displayed Mermaid and draft sections before tool discovery or tests.",
@@ -815,7 +831,7 @@ def workflow_design(service, operation, work_id=None, payload=None):
         from .host_skill import skill_section
 
         require(work_id is None, "內建技能指引不需提供工作識別碼。")
-        return skill_section(body)
+        return skill_section(body, service.workspace.root)
     runtime = service.workspace.runtime
     store = CompletionStore(runtime)
     if operation == "find":
