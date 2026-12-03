@@ -6,6 +6,13 @@
 - 從儲存庫根執行開發驗證，使用獨立候選包留存測試和回復證據。資料庫遷移先備份並驗證還原。版本庫及發行包只收對應來源與交付內容，私人設定、資料、模型、成果和運行環境另存。
 - 依本次實際答覆及收據判斷進度。可逆且具證據的工作由宿主與應用程式接續。付費、外傳、發布、清除與私人環境變更依具體內容及現有授權處理。
 
+## 開發宿主與測試
+
+- 以 Codex 與 Claude Code 為主要開發宿主。宿主整合優先涵蓋兩者，專案準則以本檔為準。
+- 新功能先在原生 Windows 完成開發與驗證，回歸也只在 Windows 執行。WSL、macOS 與 Linux 的測試延期至使用者明確要求當次跨平台驗證。
+- 每次變更累計最多執行 50 個不重複的回歸測例。pytest 以 node ID 計數，參數化項目各算一例，重跑同一例不增加抽樣數。先選涵蓋本次變更與原故障的直接測例，再依風險補足受影響入口、錯誤路徑、共用契約與既有相容性。同風險按 node ID 排序，執行前確認清單與總數，交付時回報範圍與結果。
+- 未經使用者對當次整庫測試明確授權，禁止啟動整庫測試，包括透過腳本、CI 或拆批執行。維護文件、既有開發計畫與子樹指引均受本節測試範圍和上限約束。必要驗證超出範圍時，先回報未覆蓋項目，取得授權後再執行。
+
 ## 常駐技能
 
 - 每次開啟或恢復 RoutineKeel 專案對話，先確認同版內建的 [routinekeel-internal](skills/routinekeel-internal/SKILL.md)、[mermaid-diagram](skills/mermaid-diagram/SKILL.md)、[documa-evidence](skills/documa-evidence/SKILL.md) 與 [documa-skill-loader](skills/documa-skill-loader/SKILL.md)。操作安裝工作區時，以該環境的 `workflow_design host_contract`（MCP）或 `workflow-design host_contract`（CLI）為準。
