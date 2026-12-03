@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 from flow_base.core.service import WorkflowService
+from routinekeel_contracts.documa import documa_cli
 from workflow_studio.contracts import StudioError
 from workflow_studio.conversation.facade import dispatch
 from workflow_studio.service import StudioService
@@ -66,6 +67,10 @@ def finalize(studio, root, proposal, review):
 
 
 def test_real_importer_round_trip_immutable_export_and_reopen(tmp_path, workflow_design_review):
+    try:
+        documa_cli(tmp_path)
+    except StudioError:
+        pytest.skip("Documa is required for the reviewed-skill integration")
     skill = tmp_path / "source-skill"
     (skill / "scripts").mkdir(parents=True)
     (skill / "assets").mkdir()
