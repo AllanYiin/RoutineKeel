@@ -61,6 +61,17 @@ python tools/verify_n8n_import.py --n8n /path/to/isolated/n8n --output dist/n8n-
 
 需要暫停新預覽與套用時，將 `ROUTINEKEEL_N8N_IMPORT_DISABLED` 設為 `1`，重啟宿主後可繼續查閱原校閱。只暫停第一版對映時，將 `ROUTINEKEEL_N8N_MAPPING_V1_DISABLED` 設為 `1`，保留靜態預覽、原草案及既有安裝。設定值回復後重新核對同一來源與版次，再進行下一次校閱。
 
+## ToolAnything 整合驗收
+
+先按 [CSV 範例](../examples/toolanything/README.md) 準備鎖版的選用執行環境。底座與 ToolAnything 分用各自的 Python。定向測試與效能校驗都在隔離目錄進行。
+
+```sh
+uv run --locked --project flow_base --extra mcp --group dev python -m pytest tests/test_host_mcp_dispatch.py tests/test_host_mcp_dispatch_batch.py tests/test_graph_scheduler.py
+<installed-candidate-python> tools/verify_toolanything.py --output <new-native-workdir> --provider-python <toolanything-python> --baseline-python <prior-python> --baseline-label <prior-candidate> --candidate-sha256 <candidate-zip-sha256>
+```
+
+Windows 及 WSL 原生檔案系統共用候選 ZIP。量測器保存 A/A、逐項／批次和舊版／候選單次的每組耗時、實際啟動數、呼叫數及回執。先查 `comparison.json` 的樣本數與門檻狀態，再採用批次選項。若需停止批次，從受信來源撤回 `batch_reuse` 並更新清冊與綁定，既有待辦仍可由單次入口查詢與接續。完整門檻見 [整合驗收條件](specs/toolanything-integration/technical.md#驗收條件及測試矩陣)。
+
 ## GitHub 發行
 
 手動啟動 `Build and release packages` 時，選擇 `product_only` 可單獨驗收整合產品。建置產出一份完整 ZIP，Windows、Linux 及 macOS 都使用這份 ZIP，並留下各自的日誌及收據。
