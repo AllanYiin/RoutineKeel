@@ -29,8 +29,12 @@ _UNSAFE_FIELDS = {"__proto__", "constructor", "prototype"}
 _TYPES = {"string": str, "number": (int, float), "boolean": bool}
 _END = object()
 _RUNTIME_OVERRIDES = {
-    "executeOnce": False, "alwaysOutputData": False, "retryOnFail": False,
-    "continueOnFail": False, "onError": "stopWorkflow", "disabled": False,
+    "executeOnce": False,
+    "alwaysOutputData": False,
+    "retryOnFail": False,
+    "continueOnFail": False,
+    "onError": "stopWorkflow",
+    "disabled": False,
 }
 
 
@@ -59,11 +63,15 @@ def _read(data):
         raise StudioError("IMPORT_SOURCE_LIMIT", "來源超過 8 MiB。")
     try:
         workflow = json.loads(
-            data.decode("utf-8-sig"), object_pairs_hook=_unique_pairs,
-            parse_float=_number, parse_constant=_reject_nonfinite,
+            data.decode("utf-8-sig"),
+            object_pairs_hook=_unique_pairs,
+            parse_float=_number,
+            parse_constant=_reject_nonfinite,
         )
     except (UnicodeError, ValueError, RecursionError) as error:
-        raise StudioError("IMPORT_SOURCE_INVALID", "來源須為有效 UTF-8 JSON，且不能有重複欄位或非有限數字。") from error
+        raise StudioError(
+            "IMPORT_SOURCE_INVALID", "來源須為有效 UTF-8 JSON，且不能有重複欄位或非有限數字。"
+        ) from error
     if not isinstance(workflow, dict):
         raise StudioError("IMPORT_SOURCE_INVALID", "來源須為一個 n8n 工作流物件。")
     stack = [iter((workflow,))]
@@ -88,15 +96,20 @@ def _scalar(value, kind):
         return type(value) in (int, float) and -(2**53 - 1) <= value <= 2**53 - 1
     if type(value) is not _TYPES[kind]:
         return False
-    return kind != "string" or (len(value) <= 65536 and not value.startswith(("=", "asset:"))
-                                 and not any(0xD800 <= ord(char) <= 0xDFFF for char in value))
+    return kind != "string" or (
+        len(value) <= 65536
+        and not value.startswith(("=", "asset:"))
+        and not any(0xD800 <= ord(char) <= 0xDFFF for char in value)
+    )
 
 
 def _supported_set(parameters):
-    if (parameters.keys() - {"mode", "assignments", "includeOtherFields", "options"}
-            or parameters.get("mode", "manual") != "manual"
-            or parameters.get("includeOtherFields", False) is not False
-            or parameters.get("options", {}) not in ({}, {"dotNotation": False})):
+    if (
+        parameters.keys() - {"mode", "assignments", "includeOtherFields", "options"}
+        or parameters.get("mode", "manual") != "manual"
+        or parameters.get("includeOtherFields", False) is not False
+        or parameters.get("options", {}) not in ({}, {"dotNotation": False})
+    ):
         return False
     assignments = parameters.get("assignments")
     if not isinstance(assignments, dict) or assignments.keys() != {"assignments"}:
@@ -109,10 +122,18 @@ def _supported_set(parameters):
         if not isinstance(field, dict) or field.keys() - {"id", "name", "value", "type"}:
             return False
         name, value, kind = (field.get(key) for key in ("name", "value", "type"))
-        if (not isinstance(name, str) or not _FIELD.fullmatch(name) or name in seen or name in _UNSAFE_FIELDS
-                or not isinstance(kind, str)):
+        if (
+            not isinstance(name, str)
+            or not _FIELD.fullmatch(name)
+            or name in seen
+            or name in _UNSAFE_FIELDS
+            or not isinstance(kind, str)
+        ):
             return False
-        if not (_scalar(value, kind) or (kind in _TYPES and isinstance(value, str) and _EXPRESSION.fullmatch(value))):
+        if not (
+            _scalar(value, kind)
+            or (kind in _TYPES and isinstance(value, str) and _EXPRESSION.fullmatch(value))
+        ):
             return False
         seen.add(name)
     return True
@@ -122,25 +143,45 @@ def _supported_if(parameters):
     if parameters.keys() - {"conditions", "options"} or parameters.get("options", {}) != {}:
         return False
     condition = parameters.get("conditions")
-    if not isinstance(condition, dict) or condition.keys() != {"combinator", "conditions", "options"}:
+    if not isinstance(condition, dict) or condition.keys() != {
+        "combinator",
+        "conditions",
+        "options",
+    }:
         return False
     rules = condition["conditions"]
     options = condition["options"]
-    if (condition["combinator"] != "and" or not isinstance(rules, list) or len(rules) != 1
-            or not isinstance(options, dict) or options.keys() - {"caseSensitive", "leftValue", "typeValidation", "version"}
-            or options.get("caseSensitive") is not True or options.get("typeValidation") != "strict"
-            or options.get("leftValue", "") != "" or options.get("version", 4) != 4):
+    if (
+        condition["combinator"] != "and"
+        or not isinstance(rules, list)
+        or len(rules) != 1
+        or not isinstance(options, dict)
+        or options.keys() - {"caseSensitive", "leftValue", "typeValidation", "version"}
+        or options.get("caseSensitive") is not True
+        or options.get("typeValidation") != "strict"
+        or options.get("leftValue", "") != ""
+        or options.get("version", 4) != 4
+    ):
         return False
     rule = rules[0]
     if not isinstance(rule, dict) or rule.keys() - {"id", "leftValue", "rightValue", "operator"}:
         return False
     operator, left = rule.get("operator"), rule.get("leftValue")
-    if not isinstance(operator, dict) or operator.keys() != {"type", "operation"} or not isinstance(left, str):
+    if (
+        not isinstance(operator, dict)
+        or operator.keys() != {"type", "operation"}
+        or not isinstance(left, str)
+    ):
         return False
     kind = operator["type"]
     expression = _EXPRESSION.fullmatch(left)
-    return (isinstance(kind, str) and operator["operation"] == "equals" and expression is not None
-            and PREDICATE_FIELD.fullmatch(expression[1]) is not None and _scalar(rule.get("rightValue"), kind))
+    return (
+        isinstance(kind, str)
+        and operator["operation"] == "equals"
+        and expression is not None
+        and PREDICATE_FIELD.fullmatch(expression[1]) is not None
+        and _scalar(rule.get("rightValue"), kind)
+    )
 
 
 def _typed_output(kind, parameters, incoming_fields):
@@ -171,11 +212,13 @@ def _diagram(nodes, edges):
         "  classDef workflowStep fill:#dbeafe,stroke:#1d4ed8,stroke-width:2px,color:#102a52",
     ]
     for node in nodes:
-        left, right = {"entry": ('(["', '"])'), "decision": ('{"', '"}'), "task": ('["', '"]')}[node["kind"]]
-        lines.append(f'  {node["source_node_id"]}{left}{node["label"]}{right}:::workflowStep')
+        left, right = {"entry": ('(["', '"])'), "decision": ('{"', '"}'), "task": ('["', '"]')}[
+            node["kind"]
+        ]
+        lines.append(f"  {node['source_node_id']}{left}{node['label']}{right}:::workflowStep")
     for edge in edges:
         label = f'|"{edge["label"]}"|' if edge["label"] else ""
-        lines.append(f'  {edge["from"]} -->{label} {edge["to"]}')
+        lines.append(f"  {edge['from']} -->{label} {edge['to']}")
     return "\n".join(lines)
 
 
@@ -194,11 +237,16 @@ def preview_n8n(data):
         nonlocal issue_count
         issue_count += 1
         if len(issues) < 200:
-            issues.append({
-                "code": code, "source_pointer": pointer, "source_node_id": ref, "severity": "blocking",
-                "affected_behavior": "只保留來源結構供校閱",
-                "next_action": "修訂來源後重新預覽，或在草案重新設計這段流程。",
-            })
+            issues.append(
+                {
+                    "code": code,
+                    "source_pointer": pointer,
+                    "source_node_id": ref,
+                    "severity": "blocking",
+                    "affected_behavior": "只保留來源結構供校閱",
+                    "next_action": "修訂來源後重新預覽，或在草案重新設計這段流程。",
+                }
+            )
 
     if raw.get("pinData") or raw.get("staticData"):
         issue("IMPORT_SOURCE_STATE", "/")
@@ -209,7 +257,9 @@ def preview_n8n(data):
     types_to_check = {}
     for index, node in enumerate(nodes):
         pointer = f"/nodes/{index}"
-        if not isinstance(node, dict) or any(not isinstance(node.get(k), str) or not node[k] for k in ("id", "name", "type")):
+        if not isinstance(node, dict) or any(
+            not isinstance(node.get(k), str) or not node[k] for k in ("id", "name", "type")
+        ):
             raise StudioError("IMPORT_SOURCE_INVALID", "節點須有唯一名稱、識別與型別。")
         name, source_id, kind = (node[k] for k in ("name", "id", "type"))
         if name in names or source_id in source_ids:
@@ -225,13 +275,21 @@ def preview_n8n(data):
         source_ids.add(source_id)
         identities.add(ref)
         definition = _NODES.get(kind)
-        normalized.append({"source_node_id": ref, "target_node_id": ref, "source_pointer": pointer,
-                           "label": definition[1] if definition else "未支援節點",
-                           "kind": "decision" if kind == IF else ("entry" if kind == MANUAL else "task")})
+        normalized.append(
+            {
+                "source_node_id": ref,
+                "target_node_id": ref,
+                "source_pointer": pointer,
+                "label": definition[1] if definition else "未支援節點",
+                "kind": "decision" if kind == IF else ("entry" if kind == MANUAL else "task"),
+            }
+        )
         if node.get("credentials") or node.get("webhookId"):
             issue("IMPORT_EXTERNAL_BINDING", pointer, ref)
-        if any(type(node.get(key, default)) is not type(default) or node.get(key, default) != default
-               for key, default in _RUNTIME_OVERRIDES.items()):
+        if any(
+            type(node.get(key, default)) is not type(default) or node.get(key, default) != default
+            for key, default in _RUNTIME_OVERRIDES.items()
+        ):
             issue("IMPORT_RUNTIME_OVERRIDE", pointer, ref)
         if kind == MANUAL:
             trigger.append(ref)
@@ -245,7 +303,11 @@ def preview_n8n(data):
         parameters = node.get("parameters", {})
         if not isinstance(parameters, dict):
             raise StudioError("IMPORT_SOURCE_INVALID", "節點參數須為 JSON 物件。")
-        compatible = not parameters if kind == MANUAL else (_supported_set(parameters) if kind == SET else _supported_if(parameters))
+        compatible = (
+            not parameters
+            if kind == MANUAL
+            else (_supported_set(parameters) if kind == SET else _supported_if(parameters))
+        )
         if not compatible:
             issue("IMPORT_UNSUPPORTED_PARAMETERS", pointer, ref)
         else:
@@ -271,9 +333,14 @@ def preview_n8n(data):
                 edge_count += 1
                 if edge_count > MAX_EDGES:
                     raise StudioError("IMPORT_SOURCE_LIMIT", "來源超過 4,000 條連線。")
-                if (not isinstance(item, dict) or not isinstance(item.get("node"), str)
-                        or item["node"] not in names or item.get("type") != "main"
-                        or type(item.get("index")) is not int or item["index"] != 0):
+                if (
+                    not isinstance(item, dict)
+                    or not isinstance(item.get("node"), str)
+                    or item["node"] not in names
+                    or item.get("type") != "main"
+                    or type(item.get("index")) is not int
+                    or item["index"] != 0
+                ):
                     issue("IMPORT_UNSUPPORTED_CONNECTION", "/connections", names[parent])
                     continue
                 start, end = names[parent], names[item["node"]]
@@ -285,8 +352,17 @@ def preview_n8n(data):
                     continue
                 outgoing[start].add(end)
                 incoming[end] += 1
-                edges.append({"from": start, "to": end, "source_output": output, "source_connection_index": slot,
-                              "label": ("符合" if output == 0 else "不符合") if kinds[start] == IF else ""})
+                edges.append(
+                    {
+                        "from": start,
+                        "to": end,
+                        "source_output": output,
+                        "source_connection_index": slot,
+                        "label": ("符合" if output == 0 else "不符合")
+                        if kinds[start] == IF
+                        else "",
+                    }
+                )
     roots = {ref for ref in outgoing if not incoming[ref]}
     if len(trigger) != 1 or roots != set(trigger):
         issue("IMPORT_ENTRY_UNSUPPORTED", "/nodes")
@@ -326,10 +402,18 @@ def preview_n8n(data):
         issue("IMPORT_UNREACHABLE_NODE", "/connections")
 
     return {
-        "format": "n8n", "profile": PROFILE, "source_sha256": hashlib.sha256(data).hexdigest(),
-        "mapping_version": MAPPING_VERSION, "normalizer_version": NORMALIZER_VERSION,
-        "status": "blocked" if issues else "review_required", "nodes": normalized, "edges": edges,
-        "issues": issues, "issue_count": issue_count, "diagram": _diagram(normalized, edges), "executable": False,
+        "format": "n8n",
+        "profile": PROFILE,
+        "source_sha256": hashlib.sha256(data).hexdigest(),
+        "mapping_version": MAPPING_VERSION,
+        "normalizer_version": NORMALIZER_VERSION,
+        "status": "blocked" if issues else "review_required",
+        "nodes": normalized,
+        "edges": edges,
+        "issues": issues,
+        "issue_count": issue_count,
+        "diagram": _diagram(normalized, edges),
+        "executable": False,
     }
 
 
@@ -342,7 +426,18 @@ def read_source(workspace, relative):
     if path.suffix.lower() != ".json":
         raise StudioError("IMPORT_SOURCE_INVALID", "請選取工作區內的 n8n JSON 檔。")
     try:
-        chain = tuple(reversed((path, *(parent for parent in path.parents if parent.is_relative_to(root) and parent != root))))
+        chain = tuple(
+            reversed(
+                (
+                    path,
+                    *(
+                        parent
+                        for parent in path.parents
+                        if parent.is_relative_to(root) and parent != root
+                    ),
+                )
+            )
+        )
         for part in chain:
             reject_links(part)
         initial = path.lstat()
@@ -350,7 +445,12 @@ def read_source(workspace, relative):
             raise StudioError("IMPORT_SOURCE_INVALID", "匯入來源須為工作區內的一般檔案。")
         if initial.st_size > MAX_BYTES:
             raise StudioError("IMPORT_SOURCE_LIMIT", "來源超過 8 MiB。")
-        flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+        flags = (
+            os.O_RDONLY
+            | getattr(os, "O_BINARY", 0)
+            | getattr(os, "O_NOFOLLOW", 0)
+            | getattr(os, "O_NONBLOCK", 0)
+        )
         with os.fdopen(os.open(path, flags), "rb") as stream:
             if not os.path.samestat(initial, os.fstat(stream.fileno())):
                 raise StudioError("IMPORT_SOURCE_UNAVAILABLE", "選取的來源在開啟時已更換。")
@@ -358,8 +458,12 @@ def read_source(workspace, relative):
             for part in chain:
                 reject_links(part)
             current = path.lstat()
-            if (not os.path.samestat(initial, current) or initial.st_mtime_ns != current.st_mtime_ns
-                    or initial.st_size != current.st_size or len(data) != initial.st_size):
+            if (
+                not os.path.samestat(initial, current)
+                or initial.st_mtime_ns != current.st_mtime_ns
+                or initial.st_size != current.st_size
+                or len(data) != initial.st_size
+            ):
                 raise StudioError("IMPORT_SOURCE_UNAVAILABLE", "選取的來源在讀取時已更換。")
     except OSError as error:
         raise StudioError("IMPORT_SOURCE_UNAVAILABLE", "讀不到選取的工作區 n8n 來源。") from error

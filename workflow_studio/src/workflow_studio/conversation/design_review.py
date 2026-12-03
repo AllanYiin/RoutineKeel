@@ -33,10 +33,19 @@ PRESENTATION_VERSION = 2
 _STEP_CONTROL = {
     "switch": ("選擇符合條件的路徑", {"分支": "routes", "判定錯誤": "on_error"}),
     "join": ("依已宣告策略匯合", {"匯合策略": "policy"}),
-    "foreach": ("逐項處理並彙整結果", {"數量上限": "max_items", "資源上限": "limits", "單項失敗": "on_item_failure"}),
-    "repeat_until": ("重複更新，達標後輸出", {
-        "輪數上限": "max_iterations", "資源上限": "limits", "超限處理": "on_limit", "無進展": "progress",
-    }),
+    "foreach": (
+        "逐項處理並彙整結果",
+        {"數量上限": "max_items", "資源上限": "limits", "單項失敗": "on_item_failure"},
+    ),
+    "repeat_until": (
+        "重複更新，達標後輸出",
+        {
+            "輪數上限": "max_iterations",
+            "資源上限": "limits",
+            "超限處理": "on_limit",
+            "無進展": "progress",
+        },
+    ),
 }
 
 
@@ -121,7 +130,11 @@ def inventory(model):
         for name, port in outputs.items():
             _put(variables, f"output/{path}/{name}", None, "other", "derived", port=port)
         protected = imported_node(node.id, model.provenance)
-        display = redact_source_node(node.model_dump(mode="json"), model.provenance) if protected else None
+        display = (
+            redact_source_node(node.model_dump(mode="json"), model.provenance)
+            if protected
+            else None
+        )
         if node.kind == "task":
             parameters = display["parameters"] if protected else node.parameters
             tools[path] = {
@@ -144,7 +157,9 @@ def inventory(model):
             )
         if hasattr(node, "condition"):
             value = node.condition.value
-            display_condition = display["condition"] if protected else node.condition.model_dump(mode="json")
+            display_condition = (
+                display["condition"] if protected else node.condition.model_dump(mode="json")
+            )
             _put(
                 variables,
                 f"condition/{path}",
@@ -316,7 +331,9 @@ def review_sections(proposal):
         "process": (
             "工作步驟、分支與復原",
             {
-                "逐步輸入輸出合約": step_contract_checklist(display_graph, (final or draft)["steps"]),
+                "逐步輸入輸出合約": step_contract_checklist(
+                    display_graph, (final or draft)["steps"]
+                ),
                 "所有步驟與資料契約": display_nodes,
                 "人工校閱": decisions["review"],
                 "失敗或中斷後的處理": decisions["recovery"],
