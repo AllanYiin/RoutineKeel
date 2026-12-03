@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1040" height="460" viewBox="0 0 1040 460" role="img" aria-labelledby="title desc">
+  <title id="title">RoutineKeel 與 ToolAnything 的整合邊界</title>
+  <desc id="desc">本機 CLI 進入 RoutineKeel 派送，核對受信來源及授權，按既有領取和回執契約呼叫獨立的 ToolAnything stdio 子程序。選用批次只重用該批的連線。</desc>
+  <defs>
+    <marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+      <path d="M 0 1 L 7 4 L 0 7 z" fill="#345772"/>
+    </marker>
+  </defs>
+  <rect width="1040" height="460" rx="16" fill="#f4f8fb"/>
+  <g font-family="Microsoft JhengHei, Noto Sans TC, sans-serif" fill="#102b41">
+    <text x="36" y="48" font-size="24" font-weight="700">RoutineKeel 呼叫 ToolAnything</text>
+    <text x="36" y="78" font-size="15" fill="#345772">工作流權限與結果保存在 RoutineKeel，工具由獨立子程序提供。</text>
+
+    <rect x="36" y="130" width="168" height="145" rx="12" fill="#fff" stroke="#bccfdd"/>
+    <text x="54" y="163" font-size="18" font-weight="700">本機宿主</text>
+    <text x="54" y="198" font-size="15">單次派送（預設）</text>
+    <text x="54" y="233" font-size="15">批次預覽與執行</text>
+
+    <rect x="236" y="111" width="486" height="200" rx="12" fill="#e5f0f7" stroke="#7eabc8"/>
+    <text x="258" y="145" font-size="18" font-weight="700">RoutineKeel</text>
+    <text x="258" y="174" font-size="15">每項重新核對來源、授權與工具契約</text>
+    <rect x="258" y="191" width="442" height="43" rx="6" fill="#fff" stroke="#bccfdd"/>
+    <text x="272" y="219" font-size="15">工作流待辦 → 領取 → 呼叫 → 保存並核對回執</text>
+    <text x="258" y="269" font-size="15" fill="#214e70">批次由前景命令持有連線，結束即關閉。</text>
+
+    <rect x="774" y="130" width="230" height="145" rx="12" fill="#fff" stroke="#bccfdd"/>
+    <text x="796" y="163" font-size="18" font-weight="700">ToolAnything</text>
+    <text x="796" y="198" font-size="15">鎖版的獨立執行環境</text>
+    <text x="796" y="233" font-size="15">本機 MCP stdio 子程序</text>
+
+    <rect x="246" y="352" width="212" height="72" rx="8" fill="#fff" stroke="#bccfdd"/>
+    <text x="263" y="381" font-size="15" font-weight="700">宿主受信設定</text>
+    <text x="263" y="405" font-size="14">來源與工具授權</text>
+
+    <rect x="498" y="352" width="212" height="72" rx="8" fill="#fff" stroke="#bccfdd"/>
+    <text x="515" y="381" font-size="15" font-weight="700">原有工作與回執</text>
+    <text x="515" y="405" font-size="14">Run、成果與中斷對帳</text>
+  </g>
+  <g stroke="#345772" stroke-width="2" fill="none">
+    <path d="M 204 207 H 233" marker-end="url(#arrow)"/>
+    <path d="M 725 193 H 770" marker-end="url(#arrow)"/>
+    <path d="M 771 221 H 727" marker-end="url(#arrow)"/>
+    <path d="M 352 350 V 314" marker-end="url(#arrow)"/>
+    <path d="M 604 313 V 349" marker-end="url(#arrow)"/>
+  </g>
+</svg>
