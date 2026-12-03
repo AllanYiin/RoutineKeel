@@ -2,7 +2,7 @@
 
 ## SNAPSHOT — 當前狀態
 
-最後更新：2026-12-03T22:10+08:00
+最後更新：2026-12-04T01:03+08:00
 交接狀態：verified
 
 ### 目標與授權範圍
@@ -12,6 +12,10 @@
 工作流效率與 n8n 匯入依 devloop 完成本機候選。
 
 依 devloop 落實動態工作流工具 Stage 0–7。涵蓋 Dynamic MCP、雙宿主、追加工具、快照及快取觀測；付費外部量測維持待授權。
+
+依 devloop 執行已確認的 ToolAnything 整合 Stage 0–5，首版納入選用單批連線重用與雙平台量測。
+
+產品標準發行只交付產品整包。流程圖分享包於儲存庫之外另交付，並由接收端重新綁定工具。
 
 ### 目前進度
 
@@ -23,7 +27,17 @@ PR #22 已合併。後續草稿 PR #23（8f295418）修正 7 檔 Ruff 格式，G
 
 動態工具 Stage 0–5 完成。r1 Windows 底座 1,325 通過、52 跳過，Studio 615 全過。實測雙宿主固定 MCP、換版、逐段文字與斷線續作。r2 588fc6e4… 修正受管追加前綴與位置，42 項定向、Windows 離線安裝及回退通過。已保存同候選的放行來源快照，WSL 延期。
 
+ToolAnything Stage 0–3 已完成 Windows 基準、真實 CSV 安裝與 Run、診斷及批次。五個待辦共用一條 stdio 並逐項留回執。Stage 4 Windows／WSL 整庫已啟動，WSL 已安裝固定 ToolAnything 與 MCP。文件的正式放行證據待雙平台量測。
+
+同版候選 SHA-256 713a3e445ae6c372db5b299456046cac8d4da001d69d6b998ab05e33f1d68750 已完成包裝、雙宿主 manifest 及 WSL 已安裝整包驗收。Windows 安裝與整庫、WSL 整庫與 CSV Run 仍在各自程序。正式量測依序等候 Windows → WSL 先前程序結束。
+
+兩個舊範例及其專屬配套已移出新產品包。0.4.6 本機候選通過封裝掃描與五項候選回歸。
+
 ### 下一步
+
+ToolAnything 先查 Windows 安裝 31039、整庫 4441、WSL 候選 54054、WSL CSV 及舊版準備 98337、正式量測控制器 23182／19574，並對照 dist/toolanything-devloop 的各自收據。觀察逾時不重啟。原生整庫有既有檔案複製測例逾時，保留原證據並定位。
+
+ToolAnything 先核對 dist/toolanything-devloop 的同版候選、Windows／WSL 整庫與安裝回執。續跑各平台 A/A、批次及單次正式配對，結果寫回整合驗證文件。
 
 動態工具：放行前依 r2-final-release-pin.json 對同一候選執行 Windows／WSL 整庫，WSL 依指示延期。起點為 docs/specs/cache-aware-dynamic-tools/verification.md。
 
@@ -59,6 +73,8 @@ PR #23 待完整 CI。macOS 來源回歸逾時仍待追查。
 - 首個互通方向採 n8n → RoutineKeel。鎖定 n8n 2.49.9 與 Mermaid 11.12.0。
 - Windows／WSL 各完成 160 對整合效能比較，維持 adopt_default=false。
 - 動態工具預設固定 MCP 探索，具名清單另行啟用。原生追加的真實快取改善未量測，採用仍為 false。
+- ToolAnything 獨立環境以受信 stdio 清冊接入。單次是預設，批次限同一工作與來源，逐項重驗後沿原回執對帳。
+- 完整產品發行拒絕內嵌流程或另附流程分包。
 
 ### LANDMINES
 
@@ -71,6 +87,9 @@ PR #23 待完整 CI。macOS 來源回歸逾時仍待追查。
 - 最新交付包的 Windows A/A 基準有三對佇列失敗，24 次隔離重播皆未重現，原因未確認。
 - Windows／WSL 整庫初輪與修正後重驗各保留，高噪音指標及原始失敗收據仍可查。
 - Windows Codex App Server 的早期逾時與存取拒絕已留證。隔離設定切斷其他 MCP、插件及鉤子後，stdio 與本機 WebSocket 複驗通過。
+- ToolAnything Windows 單組開發效能值沒有放行效力。WSL 首次封裝因上游 Documa 建置來源網址失效，使用既存同雜湊來源重建。
+- WSL 早期全測缺同版夾具，已終止重複程序並保留 v3 原生整庫。v3 早期套件 CLI 案例出現 40 秒逾時，探查時有 jbd2 日誌等待。
+- 本輪 Windows 整包自檢逾時，獨立 CLI 的工作流與工具註冊清冊均為空。現有 Mermaid 技能文件仍引用缺少的 SVG。
 
 ### 證據索引
 
@@ -85,60 +104,17 @@ PR #23 待完整 CI。macOS 來源回歸逾時仍待追查。
 - dist/rk-reliability/stage8/verification.md
 - dist/rk-reliability/stage9/verification.md
 - dist/rk-reliability/stage10/verification.md
-- dist/rk-reliability/stage11/verification.md
-- dist/rk-reliability/stage11/installed-wsl-aligned/acceptance.json
-- dist/rk-reliability/stage11/continuation.json
-- dist/rk-reliability/stage11/installed-windows-aligned/acceptance.json
-- dist/rk-reliability/stage12/issue-drafts.md
-- dist/rk-reliability/stage11/installed-matrix-reconciled.json
-- dist/rk-reliability/stage12/packaged-guide-qa.json
-- dist/rk-reliability/stage11/formal-performance-evidence.json
-- dist/rk-reliability/stage11/adoption-windows-wsl.json
-- dist/rk-reliability/stage12/runtime-ocr-dev-dependency-qa.json
-- dist/rk-reliability/stage12/delivery-final-build.json
-- dist/rk-reliability/stage12/delivery-native-reconciled.json
-- dist/rk-reliability/stage12/packaged-subtitle-checkpoint.json
 - docs/specs/reliability-and-release/implementation-verification.md
-- dist/rk-reliability/stage11/windows-source-regression-reconciled.json
-- dist/rk-reliability/stage12/delivery-matrix-reconciled.json
-- dist/rk-reliability/stage12/delivery-migration-reconciled.json
-- dist/rk-reliability/stage12/delivery-windows-wheels-reconciled.json
-- dist/rk-reliability/stage12/delivery-blackbox-reconciled.json
-- dist/rk-reliability/stage12/delivery-windows-regressions-reconciled.json
-- dist/rk-reliability/stage12/candidate-ci-review/scope.json
-- dist/rk-reliability/stage12/candidate-ci-review/source-equivalence.json
-- dist/rk-reliability/stage12/candidate-ci-rehearsal-wsl.json
-- dist/rk-reliability/stage12/candidate-ci-rehearsal-installation.json
-- dist/rk-reliability/stage12/delivery-remote-state.json
-- dist/rk-reliability/stage12/delivery-source-suites-cross-environment.json
-- dist/rk-reliability/stage12/wsl-full-suites/receipt.json
 - docs/specs/formal-host-delivery/technical.md
-- dist/formal-host-delivery/stage0-verification.json
-- dist/formal-host-delivery/stage0-replay.json
-- dist/formal-host-delivery/stage1-verification.json
-- dist/formal-host-delivery/stage3-candidate-progress.json
-- dist/formal-host-delivery/stage3-incident-replay.json
-- dist/formal-host-delivery/studio-revised-draft-receipt.json
-- dist/formal-host-delivery/studio-draft-r9-review.md
-- dist/rk-reliability/stage12/delivery-local-evidence-final.json
-- dist/rk-reliability/stage12/earlier-windows-e-studio-reconciled.json
-- dist/formal-host-delivery/studio-r9-confirmation-receipt.json
-- dist/formal-host-delivery/studio-r11-finalization-receipt.json
-- dist/formal-host-delivery/studio-r11-media-qualification-receipt.json
-- dist/formal-host-delivery/stage3-provider-binding-gate.xml
+- dist/formal-host-delivery/ 下的 stage0-verification.json、stage0-replay.json、stage1-verification.json、stage3-candidate-progress.json、stage3-incident-replay.json、studio-revised-draft-receipt.json、studio-draft-r9-review.md、studio-r9-confirmation-receipt.json、studio-r11-finalization-receipt.json、studio-r11-media-qualification-receipt.json、stage3-provider-binding-gate.xml
 - dist/rknative/formal-r4/receipt.json
 - dist/formal-host-delivery/stage3-r4-incident-replay.json
 - docs/specs/formal-host-delivery/verification.md
-- dist/rk-reliability/stage12/delivery-performance/delivery-adoption-summary.json
-- dist/rk-reliability/stage12/delivery-performance/windows-baseline-queue-diagnostics/receipt.json
-- dist/rk-reliability/stage12/candidate-ci-review/pr-body.md
-- dist/formal-host-delivery/studio-provider-binding-readiness.json
-- dist/formal-host-delivery/stage3-r6-studio-local-bindings-restored.json
+- dist/formal-host-delivery/ 下的 studio-provider-binding-readiness.json、stage3-r6-studio-local-bindings-restored.json
 - docs/specs/workflow-efficiency-and-import/verification.md
 - docs/specs/workflow-efficiency-and-import/implementation-plan.md
 - dist/candidate-workflow-interop-final/release/versions.json
-- dist/devloop-workflow-interop/stage7/windows-installed-n8n.json
-- dist/devloop-workflow-interop/stage7/wsl-installed-n8n.json
+- dist/devloop-workflow-interop/stage7/ 下的 windows-installed-n8n.json、wsl-installed-n8n.json
 - https://github.com/AllanYiin/RoutineKeel/actions/runs/47032531237
 - https://github.com/AllanYiin/RoutineKeel/pull/23
 - docs/specs/cache-aware-dynamic-tools/verification.md
@@ -146,6 +122,14 @@ PR #23 待完整 CI。macOS 來源回歸逾時仍待追查。
 - dist/dynamic-workflow-tools/stage6/windows-r1-claude/claude-loopback-receipt.json
 - dist/dynamic-workflow-tools/stage6/windows-r1-suite-summary.json
 - dist/dynamic-workflow-tools/stage7/r2-final-release-pin.json
+- docs/specs/toolanything-integration/verification.md
+- dist/toolanything-devloop/source-overlay-v1.json
+- dist/rk-reliability/stage11/ 與 stage12/ 原始收據；逐案定位見上一版快照與文件驗證索引。
+- dist/toolanything-devloop/release-v3/SHA256SUMS
+- dist/toolanything-devloop/native-logs-v3/installed-receipt.json
+- dist/toolanything-devloop/ 下的 windows-comparison-v3.status、native-comparison-v3.status
+- dist/workflow-free-final-audit.json
+- dist/workflow-free-source-20261204/dist/candidate-product-only-clean-20261204/release/versions.json
 
 ### VALIDATION
 
@@ -178,6 +162,11 @@ PR #23 待完整 CI。macOS 來源回歸逾時仍待追查。
 - 動態工具 Windows 原生雙宿主 MCP — PASS：dist/dynamic-workflow-tools/stage7/windows-r1-dual-host-acceptance.json
 - 動態工具 Windows Codex App Server 兩種傳輸 — PASS：本機 WebSocket 與 stdio 各實測六個固定 MCP 動作及 3 段文字通知。
 - 動態工具 r1 WSL 重驗 — NOT_RUN：依使用者指示延期
+- ToolAnything Stage 0–3 Windows — PASS：基準 18 項、真實 CSV Run、診斷 2 項、批次／圖形排程 15 項，另驗證競態、取消與邊界。
+- ToolAnything 雙平台正式效能 — NOT_RUN：開發單組已跑；同版候選及兩平台正式配對收據待完成。
+- ToolAnything WSL 同版整包安裝 — PASS：713a3e44… 的 native-logs-v3/installed-receipt.json；Windows 只確認 manifest，安裝仍進行。
+- 產品封裝移除舊流程 — PASS：單一產品 ZIP，SHA-256 f7d1e1e58060…，掃描 1534 個內外層項目。實際收據見 dist/workflow-free-final-audit.json。
+- Windows 整包啟動檢查 — FAIL：隔離探測的完整啟動逾時。離線補跑已安裝服務套件，產品自檢仍逾時。CLI 回讀清冊為空。
 
 # HISTORY
 
@@ -1810,3 +1799,24 @@ Windows Codex App Server 使用隔離模型替身，分別用 stdio 和本機 We
 <!-- devnote-review:3b6b83d73dce5bcda2017b5a -->
 
 受管 OpenAI 前綴與 Anthropic 追加位置補強，r2 的 42 項 Windows 定向及實裝測試通過。以產品 ZIP、1,026 個來源檔案快照與字幕測例鎖準備雙平台整庫輸入，Windows 預檢與 Bash 語法已過。WSL 延期。
+
+
+## [2026-12-04T00:39+08:00] ToolAnything 選用接入與批次初驗
+
+<!-- devnote-review:b2380e48d0b69fa010f5c50e -->
+
+已確認的批次功能、Windows 定向回歸及真實 CSV 路徑通過。Windows／WSL 整庫及候選驗收已接續，正式採用仍待證據。
+
+
+## [2026-12-04T00:54+08:00] ToolAnything 同候選封包及 WSL 整包驗收
+
+<!-- devnote-review:5884be07ae585455b6c2d343 -->
+
+候選從隔離提交 5d9f972b 封裝。套件清單與 WSL 安裝、離線重啟、CLI／MCP 及回復通過。Windows 安裝、兩平台整庫與 A/A／正式比較仍進行，尚未放行批次採用。
+
+
+## [2026-12-04T01:03+08:00] 產品候選移除隨附流程
+
+<!-- devnote-review:2b205a4375ddda08dd29628f -->
+
+取消兩個舊範例的產品發行與自動探索建置，保留共用能力。未來流程圖分享包於另行交付後依接收環境重新綁定工具。 0.4.6 本機候選通過封裝範圍與指紋校驗。
