@@ -99,7 +99,10 @@ def test_nested_source_secrets_and_executable_expressions_are_never_echoed(sourc
         (b"", "IMPORT_SOURCE_INVALID"),
         (b'{"nodes": [], "nodes": []}', "IMPORT_SOURCE_INVALID"),
         (b'{"nodes": NaN}', "IMPORT_SOURCE_INVALID"),
-        (b'{"value":' + b"[null," * 65 + b"{}" + b"]" * 65 + b"}", "IMPORT_SOURCE_LIMIT"),
+        (
+            b'{"value":' + b"[null," * 65 + b"{}" + b"]" * 65 + b"}",
+            "IMPORT_SOURCE_LIMIT",
+        ),
         (b" " * (MAX_BYTES + 1), "IMPORT_SOURCE_LIMIT"),
     ],
 )

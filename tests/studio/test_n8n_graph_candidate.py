@@ -30,7 +30,8 @@ def test_candidate_build_and_installed_runtime_preserve_selected_arm(
     imported = service.install_workflow(archive=tmp_path / "source.zip")["draft_id"]
     resolved = service.resolve_blueprint_capabilities(imported, offline=True)
     candidate = service.install_workflow(
-        draft_id=imported, resolution={"capability_fingerprint": resolved["fingerprint"]}
+        draft_id=imported,
+        resolution={"capability_fingerprint": resolved["fingerprint"]},
     )
     assert candidate["status"] == "verified"
     assert service.workspace.discover(read_only=True) == {}
@@ -72,7 +73,10 @@ def test_candidate_rejects_effect_unknown_fanout_and_replaced_mapping(tmp_path):
     with pytest.raises(StudioError, match="受阻"):
         compile_graph(json.dumps(raw).encode(), workflow_id="n8n_fixture", golden_cases=[])
     graph = compile_graph(_FIXTURE.read_bytes(), workflow_id="n8n_fixture", golden_cases=[])
-    graph["nodes"][0]["parameters"]["fields"]["message"] = {"type": "string", "field": "unbound"}
+    graph["nodes"][0]["parameters"]["fields"]["message"] = {
+        "type": "string",
+        "field": "unbound",
+    }
     from flow_base.graph.capabilities import resolve_graph
 
     report = resolve_graph(graph, tmp_path, offline=True)
