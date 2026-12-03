@@ -9,7 +9,7 @@
 | 首版範圍 | 本次已確認首版包括 ToolAnything 接入、可辨識的契約重驗提示，以及選用的單批連線重用。 |
 | 產品邊界 | ToolAnything 定義並提供開放的工具介面。RoutineKeel 維持工作流、工具綁定、領取、授權、Run、Artifact 與回執的權威。兩庫獨立發行，ToolAnything 使用獨立、預先安裝且鎖版的 Python 環境。 |
 | 基準 | 已實測 RoutineKeel 0.4.6 候選 588fc6e435f43acd3c873c9e2fe94accff1f47d2803f89a6f119ab064ecd9cb7、ToolAnything 0.1.0 提交 16b9f0f9eb6947540a54594a148f1cd32860e287、MCP SDK 2.3.0 與 Windows CPython 3.12.11。實作時另存最新候選來源與相依清單。 |
-| 首個合格工具 | 供應商名稱 standard.data.csv_inspect，以宿主路由 toolanything.csv_inspect 綁定，只使用合成 CSV 字串。Windows 已實測相容。WSL 與新的批次功能仍待驗收。 |
+| 首個合格工具 | 供應商名稱 standard.data.csv_inspect，以宿主路由 toolanything.csv_inspect 綁定，只使用合成 CSV 字串。Windows 與 WSL 的實裝單次執行已驗證。Windows 批次功能與程序清理已驗證。批次採用依同一候選的雙平台正式效能門檻判定。見[驗證紀錄](verification.md)。 |
 | 執行條件 | 批次是操作者明確列出的 2–16 個當前可派送待辦，限同一工作區、宿主身分、Graph session、已安裝版本、MCP stdio 來源與來源設定世代。首版不跨 session、不自動等候下游或即時湊批。 |
 
 ### 背景、目標與範圍

@@ -151,7 +151,7 @@ MCP 使用 `install_workflow`，同名 JSON 參數，將 CLI 的三個文件參�
 
 ### ToolAnything 與選用的本機批次派送
 
-ToolAnything 使用獨立的鎖版環境及專用 `TOOLANYTHING_HOME`。從受信目錄設定絕對執行檔與工具白名單，再用既有工具綁定及試做確認具名輸出。[CSV 範例](../../examples/toolanything/README.md)
+ToolAnything 使用獨立的鎖版環境及專用 `TOOLANYTHING_HOME`。從受信目錄設定絕對執行檔與工具白名單，再用既有工具綁定及試做確認具名輸出。CSV 範例與鎖版設定位於 RoutineKeel 原始碼儲存庫的 `examples/toolanything/`，步驟見該目錄的 `README.md`。
 
 `host-dispatch` 是預設。若宿主為本機、零費用、無副作用且無額外權限的工具明示加入 `grants[工具名].batch_reuse = true`，可為同一工作中的 2–16 項已就緒待辦預覽批次。設定變更後應透過既有預檢、解析或單次工作流準備刷新工具清冊及綁定。清單採第 1 版 UTF-8 JSON，內容為 `schema_version` 與依派送順序排列的 `task_ids`。從 `workflow-task <session_id> status` 查原始待辦識別，再按次序執行：
 
