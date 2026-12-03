@@ -427,7 +427,8 @@ def _run_workflow(runtime, task, workflow, source, output, *, run_id, offline=Fa
             ACTIVE.get().environment_ready(prepared)
             snapshot = {'runtime': __version__, 'task': task.manifest.id, 'task_version': task.manifest.version,
                         'flow_id': task.flow_id, 'run_id': run_id,
-                        'task_hash': task.fingerprint, 'job_id': job, 'workflow': workflow.model_dump(),
+                        'task_hash': task.fingerprint, 'package_sha256': task.manifest.sha256,
+                        'job_id': job, 'workflow': workflow.model_dump(),
                         'input_hash': input_hash, 'source': location(source), 'prepared': prepared}
             atomic_json(work / 'snapshot.json', snapshot)
             ctx = Context(runtime, workflow, source, work, job, prepared, offline, logs, task.flow_id, run_id)

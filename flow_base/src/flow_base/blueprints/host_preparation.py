@@ -22,6 +22,10 @@ from routinekeel_contracts.privacy import contains_private_data
 from ..graph.capabilities import capability_observation, live_tool
 from ..graph.external import read_observation
 from ..graph.portable import _contract_rejections
+from ..graph.production_provenance import (
+    matches_production_provider,
+    production_provider_rules,
+)
 from ..graph.toolchain_plan import observed_tools, search_toolchains
 from ..outputs import reject_links
 from ..runtime import FlowError, atomic_json, digest, read_json
@@ -137,14 +141,15 @@ def _scope(
     }
 
 
-def offers(service, state, graph, gaps):
+def offers(service, state, graph, gaps, *, tool_snapshot=None):
     if state["offline"] or not any(gap["kind"] == "capability" for gap in gaps):
         return
-    catalog, observation = capability_observation(service.workspace.root)
+    catalog, observation = tool_snapshot() if tool_snapshot is not None else capability_observation(service.workspace.root)
     if not any(isinstance(row, dict) and row.get("host_preparation") for row in catalog.values()):
         return
     model, _ = validate_blueprint(graph)
     rules, tasks = graph_requirements(model), graph_task_paths(model)
+    providers = production_provider_rules(graph)
     for gap in gaps:
         node = gap["location"]
         rule = rules.get(node)
@@ -158,6 +163,10 @@ def offers(service, state, graph, gaps):
             record = catalog.get(tool, {})
             if record.get("allowed") is not True or not record.get("host_preparation"):
                 continue
+            if node in providers and not matches_production_provider(
+                {**record, "tool": tool, "provider": "desktop_host"}, providers[node],
+            ):
+                continue
             try:
                 adapter = ImplementationAdapter.model_validate(record["portable"])
                 if adapter.locus != "host_mediated" or (
@@ -170,7 +179,7 @@ def offers(service, state, graph, gaps):
                     adapter, tasks[node], rule, state["offline"], record.get("destination")
                 ):
                     setups.append(setup)
-                elif rule.portability == "flexible":
+                elif node not in providers and rule.portability == "flexible":
                     potential[tool] = setup
             except (FlowError, ValidationError, KeyError, TypeError):
                 continue

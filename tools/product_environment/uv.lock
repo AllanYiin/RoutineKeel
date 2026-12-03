@@ -165,6 +165,7 @@ provides-extras = ["mcp"]
 [package.metadata.requires-dev]
 dev = [
     { name = "build", specifier = ">=1.2,<2" },
+    { name = "pillow", specifier = "==13.0.0" },
     { name = "pytest", specifier = ">=8,<10" },
 ]
 
@@ -475,7 +476,7 @@ wheels = [
 
 [[package]]
 name = "routinekeel-contracts"
-version = "1.0.0"
+version = "1.1.0"
 source = { editable = "../../flow_base/components/workflow_contracts" }
 dependencies = [
     { name = "packaging" },

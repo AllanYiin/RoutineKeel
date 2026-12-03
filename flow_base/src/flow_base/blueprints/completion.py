@@ -2,6 +2,7 @@
 
 import re
 from datetime import UTC, datetime
+from functools import cache
 from zipfile import BadZipFile
 
 from ..runtime import FlowError, digest
@@ -43,7 +44,8 @@ def _capability_gap(item, decision, outcome, choice, refused):
     actions = ["refresh_environment", "review_compatible_adapter"]
     if decision.get("status") == "needs_qualification":
         actions = ["qualify_adapter", *actions]
-    if item["code"] == "OPTIONAL_DECISION_REQUIRED":
+    optional = decision.get("required") is False
+    if optional:
         actions.append("review_alternative_delivery")
     report = outcome.get("report") or {}
     reported_adapter = report.get("adapter")
@@ -100,6 +102,7 @@ def _capability_gap(item, decision, outcome, choice, refused):
         observation=decision.get("observation"),
         qualification_scope=outcome.get("scope") if report else None,
         qualification_report=report or None,
+        **({"required": False} if optional else {}),
     )
 
 
@@ -107,14 +110,21 @@ def _preflight(service, state, *, advance_search=False):
     key = state["draft_id"]
     if key is None:
         return state
+    from ..graph.capabilities import capability_observation
     from ..graph.toolchain_search import PlanningSearch
+
+    @cache
+    def tool_snapshot():
+        return capability_observation(service.workspace.root, refresh=not state["offline"])
 
     search = PlanningSearch(
         service.workspace.runtime, state.get("toolchain_searches", {}), advance=advance_search,
         selections=state.get("adapter_choices"),
         suggestions=state.get("toolchain_suggestions"),
     )
-    report, validated_graph = service._blueprint_readiness(key, offline=state["offline"], planning_search=search)
+    report, validated_graph = service._blueprint_readiness(
+        key, offline=state["offline"], planning_search=search, tool_snapshot=tool_snapshot,
+    )
     decisions = {item["node"]: item for item in report.get("portable_decisions", [])}
     graph = validated_graph if state["blueprint_schema_version"] == 2 else None
     attempts = state.get("qualification", {})
@@ -142,8 +152,8 @@ def _preflight(service, state, *, advance_search=False):
     if graph is not None:
         from .host_preparation import offers
 
-        _suggest_replacements(service, state, graph, gaps, decisions)
-        offers(service, state, graph, gaps)
+        _suggest_replacements(service, state, graph, gaps, decisions, tool_snapshot)
+        offers(service, state, graph, gaps, tool_snapshot=tool_snapshot)
         for gap in gaps:
             if gap["code"] == "WAITING_FOR_OTHER_BINDINGS":
                 continue
@@ -217,7 +227,8 @@ def _preflight(service, state, *, advance_search=False):
 
         tasks, rules = {}, {}
         if any(gap["kind"] == "capability" for gap in gaps):
-            tasks, rules = binding_options.describe(service.workspace.root, graph, state, gaps)
+            tasks, rules = binding_options.describe(service.workspace.root, graph, state, gaps,
+                                                    tool_snapshot=tool_snapshot)
     for change in state.get("design_choice_changes", []):
         action = (
             "choose_case_strategy" if change["key"] == "case_strategy" else
@@ -290,11 +301,15 @@ def _preflight(service, state, *, advance_search=False):
     return updated
 
 
-def _suggest_replacements(service, state, graph, gaps, decisions):
+def _suggest_replacements(service, state, graph, gaps, decisions, tool_snapshot):
+    from ..graph.production_provenance import production_provider_rules
+
+    providers = production_provider_rules(graph)
     targets = [
         gap
         for gap in gaps
         if gap["kind"] in {"capability", "builder"} and gap["location"] not in decisions
+        and gap["location"] not in providers
     ]
     if not targets:
         return
@@ -309,7 +324,7 @@ def _suggest_replacements(service, state, graph, gaps, decisions):
         key = gap["location"]
         if key in tasks:
             decision = replacement_decision(
-                key, tasks[key], service.workspace.root, offline=state["offline"]
+                key, tasks[key], service.workspace.root, offline=state["offline"], observation=tool_snapshot()
             )
             gap["candidates"] = decision["candidates"]
             gap["candidate_rejections"] = decision["rejections"]
@@ -378,7 +393,9 @@ def _has_preparation(state):
     return (
         state.get("draft_id") is not None and state.get("blueprint_schema_version") == 2
         and state["status"] not in RUNNING and any(
-            row["kind"] == "capability" and any(
+            row["kind"] == "capability" and (
+                row.get("required", True) or row["location"] in state.get("binding_selections", {})
+            ) and any(
                 item.get("recipe_id") for item in row.get("candidate_rejections", [])
             ) for row in state["gaps"]
         )
@@ -405,12 +422,16 @@ def _qualify(service, state, checkpoint, *, retry=False):
     selections = {}
     toolchain_plans = {}
     selected_local_writes = set()
+    selected_automatic = {
+        row["node"] for row in state.get("binding_plan", {}).get("automatic_work", []) if row.get("selection")
+    }
     hosted = {
         row["node"] for row in state.get("binding_plan", {}).get("automatic_work", [])
         if row["handled_by"] == "host_model"
     }
     for decision in state["portable_decisions"]:
         node = decision["node"]
+        automatic_allowed = decision.get("required", True) or node in selected_automatic
         choice = decisions.get(node, {})
         preparation_choice = state.get("binding_selections", {}).get(node, {})
         allowed = {
@@ -437,9 +458,9 @@ def _qualify(service, state, checkpoint, *, retry=False):
         ):
             selections[node] = choice["adapter"]
             selected_local_writes.add(node)
-        elif len(automatic) == 1:
+        elif automatic_allowed and len(automatic) == 1:
             selections[node] = automatic[0]
-        elif node in hosted:
+        elif automatic_allowed and node in hosted:
             eligible_hosts = [
                 row["adapter"] for row in decision["candidates"]
                 if row["adapter"] in allowed and row["locus"] == "host_mediated"
@@ -541,8 +562,8 @@ def _receive_source(service, state, archive, key):
 def _apply_workflow_choices(service, current, origin, *, reuse_review=False):
     from .workflow_questions import tool_option_scope
 
-    changes = []
-    for answer in origin["confirmed_choices"]:
+    changes, selections, reviewed_texts = [], [], {}
+    for answer in sorted(origin["confirmed_choices"], key=lambda row: row["key"] != "case_strategy"):
         key = answer["key"]
         if key == "case_strategy":
             review = current.get("case_review", {})
@@ -560,7 +581,7 @@ def _apply_workflow_choices(service, current, origin, *, reuse_review=False):
             continue
         node = key.removeprefix("tool:")
         plan = current.get("binding_plan", {})
-        offers = [*plan.get("tool_selection", []), *plan.get("automatic_work", [])]
+        offers = [*plan.get("tool_selection", []), *plan.get("automatic_work", []), *plan.get("optional_review", [])]
         offer = next((row for row in offers if row["node"] == node), None)
         contract, selectable = tool_option_scope(offer) if offer is not None else (None, [])
         selected = next((row for row in selectable if row["id"] == answer["value"]), None)
@@ -568,14 +589,16 @@ def _apply_workflow_choices(service, current, origin, *, reuse_review=False):
             changes.append({"key": key, "previous": answer["title"],
                             "available": [row["title"] for row in selectable]})
             continue
-        current = _select_bindings(service, current, {
-            "selections": [{
-                "gap_id": offer["gap_id"], "scope_hash": offer["scope_hash"], "option_id": answer["value"],
-            }],
-            "user_text": answer["user_text"],
+        selections.append({
+            "gap_id": offer["gap_id"], "scope_hash": offer["scope_hash"], "option_id": answer["value"],
         })
+        reviewed_texts[offer["gap_id"]] = answer["user_text"]
     if changes:
-        current = _preflight(service, {**current, "design_choice_changes": changes})
+        current = {**current, "design_choice_changes": changes}
+    if selections:
+        return _select_bindings(service, current, {"selections": selections}, reviewed_texts=reviewed_texts)
+    if changes:
+        return _preflight(service, current)
     return current
 
 
@@ -839,13 +862,14 @@ def _adapter_selection(state, gap, payload, action):
     return {**state, "adapter_choices": choices, "declined_adapters": declined}
 
 
-def _select_bindings(service, live, payload):
+def _select_bindings(service, live, payload, *, reviewed_texts=None):
     from pydantic import ValidationError
 
     from .binding_options import BindingSelection
 
     rows = payload.get("selections")
-    require(isinstance(rows, list) and 0 < len(rows) <= 50, "請勾選至少一項工具方案。")
+    require(isinstance(rows, list) and 0 < len(rows) <= (len(live["gaps"]) if reviewed_texts else 50),
+            "請勾選至少一項工具方案。")
     gaps = {gap["id"]: gap for gap in live["gaps"]}
     answers = dict(live.get("binding_selections", {}))
     seen = set()
@@ -865,15 +889,16 @@ def _select_bindings(service, live, payload):
         require(option and option.get("selectable", True), "請選擇目前可採用的工具方案。")
         key = gap["location"]
         answered_nodes.add("tool:" + key)
+        user_text = reviewed_texts[selection.gap_id] if reviewed_texts is not None else payload["user_text"]
         answers[key] = {
             "option_id": option["id"], "scope_hash": selection.scope_hash,
-            "user_text": payload["user_text"],
+            "user_text": user_text,
         }
         if option["approach"] == "observed_preparation":
             answers[key].update(preparation_id=option["preparation_id"], adapter=option["adapter"])
         if option["approach"] == "observed_adapter":
             live = _adapter_selection(
-                live, gap, {**payload, "adapter": option["adapter"]}, "select_adapter"
+                live, gap, {"user_text": user_text, "adapter": option["adapter"]}, "select_adapter"
             )
         elif key in live.get("adapter_choices", {}):
             live = {**live, "adapter_choices": {

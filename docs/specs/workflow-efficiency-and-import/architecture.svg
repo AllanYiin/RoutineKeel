@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 834" role="img" aria-labelledby="title desc">
+  <title id="title">RoutineKeel 流程轉換、校閱與執行架構</title>
+  <desc id="desc">本機 n8n 檔案經靜態對映進入 Studio，依公開 Graph 投影供校閱。通過品質、權限與資格後才進入底座執行；事件單向回饋畫面。</desc>
+  <rect width="900" height="834" fill="#F8FAFC"/>
+  <g font-family="Microsoft JhengHei, Noto Sans TC, sans-serif" fill="#0F172A">
+    <text x="44" y="54" font-size="27" font-weight="700">從本機來源到受管交付</text>
+    <rect x="44" y="75" width="15" height="15" rx="2" fill="#DBEAFE" stroke="#1D4ED8" stroke-width="2"/>
+    <text x="68" y="88" font-size="14">Studio 與任務資料</text>
+    <rect x="220" y="75" width="15" height="15" rx="2" fill="#FEF3C7" stroke="#92400E" stroke-dasharray="4 3" stroke-width="2"/>
+    <text x="245" y="88" font-size="14">底座共用功能</text>
+    <rect x="44" y="108" width="530" height="405" rx="15" fill="#FFF" stroke="#CBD5E1"/>
+    <rect x="44" y="534" width="530" height="256" rx="15" fill="#FFF" stroke="#CBD5E1"/>
+    <text x="66" y="139" font-size="17" font-weight="700">Workflow Studio</text>
+    <text x="66" y="564" font-size="17" font-weight="700">Keel 底座</text>
+    <g font-size="16" font-weight="700">
+      <rect x="101" y="155" width="418" height="52" rx="8" fill="#DBEAFE" stroke="#1D4ED8" stroke-width="2"/>
+      <text x="122" y="187">選取本機 n8n JSON 或建立需求草案</text>
+      <rect x="101" y="249" width="418" height="63" rx="8" fill="#DBEAFE" stroke="#1D4ED8" stroke-width="2"/>
+      <text x="122" y="275">靜態對映及來源預覽</text>
+      <text x="122" y="296" font-size="13" font-weight="400">保留來源指紋，逐步說明不相容、敏感欄位及待決事項</text>
+      <rect x="101" y="353" width="418" height="62" rx="8" fill="#DBEAFE" stroke="#1D4ED8" stroke-width="2"/>
+      <text x="122" y="380">版本化 Graph 與圖義投影</text>
+      <text x="122" y="400" font-size="13" font-weight="400">同版生成 TD 圖、分支表、差異與展示指紋</text>
+      <rect x="101" y="456" width="418" height="42" rx="8" fill="#DBEAFE" stroke="#1D4ED8" stroke-width="2"/>
+      <text x="122" y="482">以實際答覆確認流程及送交定稿</text>
+      <rect x="101" y="588" width="418" height="58" rx="8" fill="#FEF3C7" stroke="#92400E" stroke-dasharray="6 4" stroke-width="2"/>
+      <text x="122" y="613">必要能力補強、資格及安裝</text>
+      <text x="122" y="631" font-size="13" font-weight="400">重用有效收據，保留選用項的決定</text>
+      <rect x="101" y="692" width="418" height="67" rx="8" fill="#FEF3C7" stroke="#92400E" stroke-dasharray="6 4" stroke-width="2"/>
+      <text x="122" y="718">受管派送、執行與正式交付</text>
+      <text x="122" y="741" font-size="13" font-weight="400">核對案件、授權、工具身份、品質及同次成果</text>
+    </g>
+    <g fill="none" stroke="#334155" stroke-width="2">
+      <path d="M310 207V249"/><path d="M310 312V353"/><path d="M310 415V456"/>
+      <path d="M310 498V588"/><path d="M310 646V692"/>
+      <path d="M519 280 H610" stroke-dasharray="5 4"/>
+      <path d="M519 722 H636 V684" stroke-dasharray="5 4"/>
+    </g>
+    <path id="arrows" d="M305 240H315L310 249Z M305 344H315L310 353Z M305 447H315L310 456Z M305 579H315L310 588Z M305 683H315L310 692Z M600 275V285L609 280Z M631 693H641L636 684Z" fill="#334155"/>
+    <g font-size="12" fill="#334155">
+      <text x="324" y="236">離線讀取</text><text x="324" y="339">已知行為與損失</text>
+      <text x="324" y="442">當版展示</text><text x="324" y="549">校閱與核准收據</text>
+      <text x="324" y="674">候選與綁定收據</text>
+    </g>
+    <rect x="609" y="240" width="245" height="81" rx="9" fill="#F1F5F9" stroke="#64748B"/>
+    <text x="627" y="268" font-size="16" font-weight="700">匯入阻礙與損失報告</text>
+    <text x="627" y="293" font-size="13">可保存待修草案，等待確認</text>
+    <rect x="609" y="600" width="245" height="84" rx="9" fill="#F1F5F9" stroke="#64748B"/>
+    <text x="627" y="628" font-size="16" font-weight="700">桌面及對話狀態</text>
+    <text x="627" y="653" font-size="13">持久事件和游標，直接顯示回饋</text>
+  </g>
+</svg>

@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -48,6 +49,8 @@ def parser():
     c.add_argument('--config', type=Path)
     c.add_argument('--offline', action='store_true')
     c.add_argument('--idempotency-key')
+    c.add_argument('--case-id')
+    c.add_argument('--execution-spec-hash')
     for name in ('execution-status', 'execution-result', 'execution-cancel'):
         c = commands.add_parser(name, help='以 execution_id 查詢或取消佇列工作')
         c.add_argument('execution_id')
@@ -93,6 +96,10 @@ def parser():
         c.add_argument('--output', type=Path, required=name in ('demo', 'cache-export'),
                        help='預設為目前流程 outputs 內的工作資料夾；明確指定可另存')
         c.add_argument('--offline', action='store_true')
+        if name in ('plan', 'run'):
+            c.add_argument('--case-id')
+        if name == 'run':
+            c.add_argument('--execution-spec-hash')
         if name == 'cache-export':
             c.add_argument('--resource', action='append', required=True)
     c = commands.add_parser('ask', help='將自然語言轉成計畫；--execute 執行')
@@ -109,10 +116,13 @@ def parser():
     c = commands.add_parser('agent-workflow', help='探索已安裝工作流或接續工作')
     for field in ('execution-id','session-id','proposal-id'):
         c.add_argument('--'+field)
+    c.add_argument('--case-action', choices=('open', 'status'))
+    for field in ('case-id', 'work-id', 'workflow-id'):
+        c.add_argument('--'+field)
     c = commands.add_parser('workflow-evolution', help='提出、比較與核准工作流修訂')
     c.add_argument('session_id')
     c.add_argument('operation', choices=['propose','get','prepare','prepare_efficiency','efficiency_waiver','finalize','export',
-                                         'compare','activate','reject','rollback'])
+                                         'preview_cases','compare','recheck_cases','note_exception','activate','reject','rollback'])
     c.add_argument('--payload', type=Path, required=True)
     c = commands.add_parser('workflow-quality', help='預覽品質判定、保存回饋及版本化設定')
     c.add_argument('session_id')
@@ -132,6 +142,9 @@ def parser():
     c.add_argument('--cases', type=Path)
     c.add_argument('--build-id')
     c.add_argument('--install-hash')
+    c.add_argument('--preflight-sha256', help='綁定匯入前預檢的套件與本機觀測')
+    c = commands.add_parser('workflow-preflight', help='唯讀檢查工作流套件與本機環境')
+    c.add_argument('--archive', type=Path, required=True)
     c = commands.add_parser('workflow-task', help='取得工作流待辦、回傳結果或退回重做')
     c.add_argument('session_id')
     c.add_argument('operation', choices=[
@@ -159,6 +172,26 @@ def parser():
     c.add_argument('--version-reference', help='與 --work-id 搭配，縮小到 workflow_id@version')
     c.add_argument('--cursor')
     c.add_argument('--limit', type=int, default=50)
+    c = commands.add_parser('evidence-bundle', help='預覽、匯出或離線查驗 Run 的可攜證據')
+    evidence = c.add_subparsers(dest='evidence_operation', required=True)
+    for operation in ('preview', 'export'):
+        action = evidence.add_parser(operation)
+        action.add_argument('--run-id', required=True)
+        action.add_argument('--format', choices=('json', 'zip'), default='json')
+        action.add_argument('--omit', action='append', default=[])
+        action.add_argument('--output', type=Path, required=operation == 'export')
+        action.add_argument('--proof-bundle', type=Path)
+        action.add_argument('--proof-commit')
+        action.add_argument('--proof-asset-sha256')
+        if operation == 'export':
+            action.add_argument('--scope-sha256', required=True)
+    action = evidence.add_parser('verify')
+    action.add_argument('--bundle', type=Path, required=True)
+    action.add_argument('--artifact', action='append', default=[], metavar='ARTIFACT_ID=FILE')
+    action.add_argument('--release-asset', type=Path)
+    action.add_argument('--trusted-root', type=Path)
+    action.add_argument('--expected-sha256')
+    evidence.add_parser('cancel').add_argument('--scope-sha256', required=True)
     for name, help_text in (
         ('doctor', '唯讀檢查本機環境與狀態'),
         ('diagnose', '依 run_id 查執行、診斷與最後事件'),
@@ -432,7 +465,7 @@ def _workflow_payload(args, default=None):
     return read_json(args.payload) if args.payload else default
 
 
-def main(argv=None):
+def main(argv=None, *, user_turn_source=None):
     arguments = sys.argv[1:] if argv is None else list(argv)
     index = 0
     if arguments and arguments[0] == '--workspace':
@@ -457,11 +490,24 @@ def main(argv=None):
     workspace = Workspace(args.workspace)
     runtime = workspace.runtime
     command = args.command or ('chat' if sys.stdin.isatty() else 'list')
-    if command not in {'doctor', 'workflow-timeline', 'mcp-stdio'} and (error := product_upgrade_error(workspace.root)):
+    if command == 'evidence-bundle':
+        return evidence_cli(workspace, args)
+    if command not in {'doctor', 'workflow-timeline', 'workflow-preflight', 'mcp-stdio'} and (
+            error := product_upgrade_error(workspace.root)):
         emit({'ok': False, 'error': error})
         return 2
+    if command == 'workflow-preflight' or (command == 'install-workflow' and args.archive is not None
+                                           and args.preflight_sha256 is not None):
+        from .workflow_sources import checked_package_path
+
+        try:
+            args.archive = checked_package_path(workspace.root / args.archive.expanduser())
+        except FlowError as exc:
+            emit(exc.as_dict())
+            return 2
     service = WorkflowService(workspace, authorized_external_paths=[
-        getattr(args, 'input', None), getattr(args, 'output', None), getattr(args, 'archive', None)])
+        getattr(args, 'input', None), getattr(args, 'output', None), getattr(args, 'archive', None)],
+        user_turn_source=user_turn_source)
     try:
         if command == 'studio':
             from .studio import studio_request, studio_terminal
@@ -486,7 +532,7 @@ def main(argv=None):
         if command == 'mcp-stdio':
             from .adapters.mcp_stdio import run_stdio
             try:
-                run_stdio(workspace.root)
+                run_stdio(workspace.root, user_turn_source=user_turn_source)
                 return 0
             except FlowError as exc:
                 print(f'{exc.code}: {exc}', file=sys.stderr)
@@ -534,7 +580,9 @@ def main(argv=None):
         elif command in {'doctor', 'diagnose', 'logs', 'explain-error', 'export-diagnostics'}:
             return diagnostic_command(workspace, args)
         elif command == 'agent-workflow':
-            result=service.agent_workflow(execution_id=args.execution_id,session_id=args.session_id,proposal_id=args.proposal_id)
+            result = service.agent_workflow(execution_id=args.execution_id, session_id=args.session_id,
+                                            proposal_id=args.proposal_id, case_action=args.case_action,
+                                            case_id=args.case_id, work_id=args.work_id, workflow_id=args.workflow_id)
         elif command == 'workflow-evolution':
             result = service.workflow_evolution(args.session_id,args.operation,read_json(args.payload))
         elif command == 'workflow-quality':
@@ -557,12 +605,25 @@ def main(argv=None):
                     raise FlowError('USER_CONFIRMATION_REQUIRED', '這次資格檢查未獲確認。')
                 review = BindingReview(result["request_hash"], challenge)
                 result = service.approve_blueprint_degradation(args.source_draft_id, args.draft_id, review)
+        elif command == 'workflow-preflight':
+            try:
+                result = service.workflow_preflight(args.archive)
+            except FlowError as exc:
+                from .observability.errors import explain_exception
+
+                emit({'ok': False, 'error': {'code': exc.code, 'message': explain_exception(exc)['user_message'],
+                                            'error_id': None}})
+                return 2
+            except Exception:  # noqa: BLE001 -- preflight must not write diagnostics on failure
+                emit({'ok': False, 'error': {'code': 'UNEXPECTED_ERROR', 'message': '無法完成唯讀套件預檢。'}})
+                return 3
         elif command == 'install-workflow':
             if args.archive is None:
                 result = service.install_workflow(draft_id=args.draft_id,
                     resolution=read_json(args.resolution) if args.resolution else None,
                     cases=read_json(args.cases) if args.cases else None, build_id=args.build_id,
-                    install_hash=args.install_hash, member=args.member, offset=args.offset)
+                    install_hash=args.install_hash, member=args.member, offset=args.offset,
+                    preflight_sha256=args.preflight_sha256)
             else:
                 from .blueprints.installer import read_archive
                 from .outputs import reject_links
@@ -572,7 +633,8 @@ def main(argv=None):
                 supplied = args.archive.expanduser()
                 reject_links(supplied if supplied.is_absolute() else workspace.root / supplied)
                 archive = service._path(supplied, allow_external=True)
-                checksum = hashlib.sha256(read_archive(archive)).hexdigest()
+                checksum = (service.preflight_install_sha256(supplied, args.preflight_sha256)
+                            if args.preflight_sha256 is not None else hashlib.sha256(read_archive(archive)).hexdigest())
                 result = service.workflow_design('import_workflow', payload={
                     'archive': str(archive), 'archive_sha256': checksum,
                     'intent': 'install', 'request_id': 'install-workflow:' + checksum,
@@ -620,7 +682,8 @@ def main(argv=None):
             result = service.submit_workflow(SubmitRequest(
                 task=args.task, source=args.input, output=args.output,
                 overrides=config, offline=args.offline,
-                idempotency_key=args.idempotency_key)).model_dump()
+                idempotency_key=args.idempotency_key, expected_spec_hash=args.execution_spec_hash,
+                case_id=args.case_id)).model_dump()
         elif command == 'execution-status':
             result = service.get_workflow_status(args.execution_id)
         elif command == 'execution-result':
@@ -649,14 +712,17 @@ def main(argv=None):
                 result['routing_note'] = '常用語句比對並非完整語意理解；複雜需求請用宿主 Agent dispatch 或 --router llm。執行前請檢查參數。'
         elif command == 'plan':
             config = read_json(args.config) if args.config else {}
-            result = service.plan_workflow(PlanRequest(task=args.task, source=args.input,
+            planned = service.plan_workflow(PlanRequest(task=args.task, source=args.input,
                 output=args.output, overrides=config, offline=args.offline,
-                allow_external_paths=True)).plan
+                allow_external_paths=True, case_id=args.case_id))
+            result = planned.plan
+            if args.case_id:
+                result = {**result, 'execution_spec_hash': planned.execution_spec_hash}
         elif command == 'run':
             config = read_json(args.config) if args.config else {}
             result = service.run_workflow_sync(StartRequest(task=args.task, source=args.input,
                 output=args.output, overrides=config, offline=args.offline,
-                allow_external_paths=True))
+                allow_external_paths=True, case_id=args.case_id, expected_spec_hash=args.execution_spec_hash))
         elif command == 'prepare':
             config = read_json(args.config) if args.config else {}
             result = service.prepare_workflow(args.task, overrides=config, offline=args.offline)
@@ -690,3 +756,42 @@ def main(argv=None):
     except Exception as exc:  # noqa: BLE001 -- the command boundary emits a diagnostic and a failure exit code
         emit_error(runtime, exc, 'UNEXPECTED_ERROR')
         return 1
+
+
+def evidence_cli(workspace, args):
+    from .observability.evidence_bundle import allowed_path
+
+    operation = args.evidence_operation
+    selected = []
+    try:
+        if operation == 'verify':
+            artifacts = {}
+            for assignment in args.artifact:
+                name, separator, path = assignment.partition('=')
+                if not separator or not path or name in artifacts:
+                    raise FlowError('INVALID_CONFIGURATION', '成果使用不重複的 ARTIFACT_ID=FILE。')
+                artifacts[name] = path
+            selected = [args.bundle, args.release_asset, args.trusted_root, *artifacts.values()]
+            request = {'bundle': args.bundle, 'artifacts': artifacts, 'release_asset': args.release_asset,
+                       'trusted_root': args.trusted_root, 'expected_sha256': args.expected_sha256}
+        elif operation == 'cancel':
+            request = {'scope_sha256': args.scope_sha256}
+        else:
+            proof_values = [args.proof_bundle, args.proof_commit, args.proof_asset_sha256]
+            proof = dict(zip(('bundle', 'commit', 'asset_sha256'), proof_values, strict=True)) if any(proof_values) else None
+            selected = [args.output, args.proof_bundle]
+            request = {'run_id': args.run_id, 'format': args.format, 'omit': args.omit, 'destination': args.output,
+                       'scope_sha256': getattr(args, 'scope_sha256', None), 'proof': proof}
+        granted = frozenset(Path(os.path.abspath(workspace.root / Path(value).expanduser()))
+                            for value in selected if value is not None)
+        for path in granted:
+            allowed_path(workspace, path, granted)
+        result = WorkflowService(workspace, authorized_external_paths=granted).evidence_bundle(operation, **request)
+        emit({'ok': True, 'result': result})
+        return 0
+    except FlowError as exc:
+        emit({'ok': False, 'error': {'code': exc.code, 'message': str(exc)}})
+        return 2
+    except KeyboardInterrupt:
+        emit({'ok': False, 'error': {'code': 'INTERRUPTED', 'message': '證據操作已中斷。'}})
+        return 130

@@ -1,12 +1,22 @@
 import copy
 import hashlib
 import json
+from pathlib import Path
 
 import pytest
 from compiler_helpers import build_ir, execute_package
 from ir_cases import valid_ir
 
 pytest.importorskip("PIL", reason="Runtime package fixtures require Studio source dependencies")
+
+
+def test_product_manifest_compatibility_tracks_studio_schema_in_studio_environment(monkeypatch):
+    from workflow_studio.storage.migrations import SCHEMA_VERSION
+
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2] / "tools"))
+    from release import product_compatibility
+
+    assert product_compatibility()["studio_schema"] == SCHEMA_VERSION
 
 
 def test_generated_copy_executes_and_caches_via_workflow_service(tmp_path):

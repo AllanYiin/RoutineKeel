@@ -136,6 +136,33 @@ def test_failed_required_qualification_cannot_write_current_lock(tmp_path, fault
     assert not service.workspace.discover(read_only=True)
 
 
+def test_inputless_local_qualification_requires_an_exact_output():
+    from flow_base.graph.qualification import _adapter_cases
+
+    requirement = {"id": "constant", "capability": "audio.empty_tracks", "required": True,
+                   "portability": "flexible", "execution_loci": ["local_runtime"],
+                   "constraints": {"offline_only": True}}
+    task = {"id": "constant", "kind": "task", "capability": "audio.empty_tracks", "capability_version": "1.0.0",
+            "inputs": {}, "outputs": {"tracks": {"type": "array", "items": {"type": "object"}}},
+            "permissions": [], "side_effect": "none", "capability_requirement": requirement}
+    cases = [{"id": "empty", "inputs": {}, "expected": {"tracks": []}}]
+    assert _adapter_cases(Task.model_validate(task), cases)[0].expected == {"tracks": []}
+
+    for override in (
+        {"permissions": ["workspace.write"], "side_effect": "local_write"},
+        {"capability_requirement": {**requirement, "execution_loci": ["host_mediated"]}},
+        {"capability_requirement": {**requirement, "constraints": {"offline_only": False}}},
+        {"inputs": {"source": {"source": "input://text", "port": {"type": "string"}}}},
+    ):
+        with pytest.raises(ValueError, match="invalid suite"):
+            _adapter_cases(Task.model_validate({**task, **override}), cases)
+
+    with pytest.raises(ValueError, match="invalid suite"):
+        _adapter_cases(Task.model_validate(task), [
+            {"id": "shape_only", "inputs": {}, "expected_schema": {"tracks": {"type": "array"}}},
+        ])
+
+
 @pytest.mark.parametrize(
     "code,wrong_output", [
         ("ENV_MISSING", False), ("OFFLINE_RESOURCE_MISSING", False), ("ENV_MISSING", True),
@@ -335,6 +362,30 @@ def test_host_data_with_separate_qualification_waits_when_disconnected(
         service.resolve_blueprint_capabilities(key)["portable_decisions"][0]["code"]
         == "BINDING_STALE"
     )
+
+
+def test_production_binding_candidates_cannot_replace_the_approved_provider(observed_inventory):  # noqa: F811
+    graph = reader_blueprint()
+    graph["quality_contract"]["production_provenance"] = {
+        "version": 1, "providers": {"rwp_reader": {
+            "tool": "provider.model", "tool_version": "1.0.0",
+            "source_id": "trusted-source", "provider_tool": "read_report",
+        }},
+    }
+    tool = adapter("provider.model")
+    tool.update(source_id="trusted-source", provider_tool="read_report")
+    workspace = observed_inventory(tool)
+    service, key = draft(workspace, graph)
+    approved = service.resolve_blueprint_capabilities(key)["portable_decisions"][0]
+    assert any(row["adapter"] == "provider.model@1.0.0" for row in approved["candidates"])
+
+    tool["provider_tool"] = "preview_report"
+    observed_inventory(tool)
+    rejected = service.resolve_blueprint_capabilities(key)["portable_decisions"][0]
+    assert not rejected["candidates"] and "toolchain_planning" not in rejected
+    assert any(row["code"] == "PRODUCTION_PROVIDER_BINDING_REQUIRED" for row in rejected["rejections"])
+    with pytest.raises(FlowError):
+        service.preview_binding_qualification(key, {"rwp_reader": "provider.model@1.0.0"})
 
 
 def test_optional_fallback_requires_new_and_approved_delivery(tmp_path):

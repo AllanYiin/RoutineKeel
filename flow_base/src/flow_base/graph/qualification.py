@@ -3,11 +3,15 @@
 import json
 import subprocess
 import sys
-from dataclasses import dataclass
 from inspect import Parameter, signature
 
 from jsonschema.exceptions import SchemaError
 from pydantic import Field, JsonValue, ValidationError
+from routinekeel_contracts.adapter_sdk import (
+    AdapterError,
+    BindingReview,
+    supports_sdk_version,
+)
 from routinekeel_contracts.bindings import (
     EnvironmentBinding,
     EnvironmentLock,
@@ -30,14 +34,7 @@ from .portable import (
     local_entry,
     resolve_requirement,
 )
-
-
-@dataclass(frozen=True)
-class BindingReview:
-    """Confirmation from the local operator adapter, bound to the shown request."""
-
-    request_hash: str
-    evidence: str
+from .production_provenance import production_provider_rules
 
 
 class AdapterCase(Contract):
@@ -91,11 +88,13 @@ def _plan(ws, graph, draft_id, selections, *, offline=False, case_supplies=None,
     ):
         raise FlowError("INVALID_CONFIGURATION", "請指定藍圖中各必要能力的目標 Adapter。")
     choices = {}
+    providers = production_provider_rules({"quality_contract": graph.quality_contract})
     for key, adapter in sorted(selections.items()):
         decision, candidates = resolve_requirement(
             key, tasks[key], rules[key], ws.root, offline=offline,
             workflow=graph.workflow.model_dump(mode="json"),
             selected_plan=(toolchain_plans or {}).get(key),
+            provider_rule=providers[key] or {} if key in providers else None,
         )
         choice = candidates.get(adapter) if isinstance(adapter, str) else None
         if not choice or not choice[0]["allowed"] or choice[1] is None:
@@ -147,6 +146,8 @@ def execute_local(binding, node, inputs, parameters, *, workspace=None, checkpoi
         outputs = execute_prepared(workspace, binding, inputs, parameters)
     else:
         adapter = ImplementationAdapter.model_validate(binding["portable_adapter"])
+        if not supports_sdk_version(adapter.sdk_version):
+            raise FlowError("ADAPTER_SDK_UNSUPPORTED", "本機底座不支援此 Adapter 的 SDK 版本。")
         live = local_entry(adapter)
         if live is None or live[1] != binding["implementation_hash"]:
             raise FlowError("BINDING_STALE", "本機 Adapter 指紋已更改。")
@@ -168,7 +169,14 @@ def execute_local(binding, node, inputs, parameters, *, workspace=None, checkpoi
             context["checkpoint_dir"] = checkpoint_dir
         if "cancel_requested" in keyword_only:
             context["cancel_requested"] = cancel_requested
-        outputs = handler(inputs, parameters, **context)
+        try:
+            outputs = handler(inputs, parameters, **context)
+        except AdapterError as error:
+            if error.code not in adapter.error_codes:
+                raise FlowError("CONTRACT_MISMATCH", "Adapter 回報未宣告的失敗類型。") from None
+            if error.code == "input_rejected":
+                raise FlowError("ADAPTER_INPUT_REJECTED", "Adapter 拒絕不符合契約的輸入。") from None
+            raise FlowError("ADAPTER_EXECUTION_FAILED", "Adapter 未能完成本機運算。") from None
     if not isinstance(outputs, dict) or outputs.keys() != node["outputs"].keys():
         raise FlowError("CONTRACT_MISMATCH", "Adapter 交付埠與合約不同。")
     for key, value in outputs.items():
@@ -178,13 +186,24 @@ def execute_local(binding, node, inputs, parameters, *, workspace=None, checkpoi
 
 
 def _adapter_cases(node, raw_cases):
-    if not isinstance(raw_cases, list) or not 2 <= len(raw_cases) <= 20:
+    rule = getattr(node, "capability_requirement", None)
+    inputless_local = (
+        rule is not None
+        and not node.inputs
+        and node.side_effect == "none"
+        and not node.permissions
+        and rule.execution_loci == ["local_runtime"]
+        and rule.constraints.offline_only
+    )
+    minimum = 1 if inputless_local else 2
+    if not isinstance(raw_cases, list) or not minimum <= len(raw_cases) <= 20:
         raise ValueError("invalid suite")
     cases = [AdapterCase.model_validate(item) for item in raw_cases]
     positives = [case for case in cases if case.expected_error is None]
     if (
         len({case.id for case in cases}) != len(cases)
-        or len({content_hash(case.inputs) for case in positives}) < 2
+        or len({content_hash(case.inputs) for case in positives}) < minimum
+        or (inputless_local and any(case.expected is None for case in positives))
         or any(
             sum(value is not None for value in (case.expected, case.expected_schema, case.expected_error)) != 1
             for case in cases
@@ -218,7 +237,10 @@ def validate_adapter_cases(ws, draft_id, key, raw_cases):
         if len(canonical_json(raw_cases)) > 2 * 1024**2:
             raise ValueError("suite exceeds limit")
     except (ValidationError, TypeError, ValueError) as exc:
-        raise FlowError("INVALID_CONFIGURATION", "請提供獨立預期值與至少兩組不同的 Adapter 輸入。") from exc
+        raise FlowError(
+            "INVALID_CONFIGURATION",
+            "有輸入的 Adapter 請提供至少兩組不同輸入與獨立預期值。無輸入的本機離線 Adapter 請提供確切預期輸出。",
+        ) from exc
 
 
 def _measure(node, binding, raw_cases, limit_ms=None, *, workspace=None):

@@ -28,7 +28,7 @@ uv run --locked --project workflow_studio --group dev python -m pytest tests/stu
 在各目標平台以同一份候選包執行下列命令。Windows 使用 PowerShell 7，macOS 與 Linux 使用系統的 `sh`。輸出目錄每次使用新名稱。
 
 ```sh
-python tools/verify_product_release.py --release dist/candidate-rk-consolidation-s5-r1/release --output dist/product-acceptance
+python tools/verify_product_release.py --release dist/candidate-rk-next-0.4.6-rc1/release --output dist/product-acceptance
 ```
 
 驗收會校驗 ZIP、確認空快取的缺件收據、準備及重啟共用環境，並檢查 CLI 說明、MCP 工具清單與舊命令的接續提示。它也檢查草案是否要求本版確認、改版後舊確認是否失效，以及 Studio 逐段串流與中斷狀態。升級、重送及回復使用測試草案、Run、事件與成果來驗證，包含過期升級範圍及錯誤回復範圍的拒絕收據。
@@ -36,6 +36,18 @@ python tools/verify_product_release.py --release dist/candidate-rk-consolidation
 可用 `--seed-cache` 指定本機已備妥的相依快取，測試離線準備。整包啟用自檢會透過 CLI 建立草案，並由 MCP 讀回。輸出保留各步日誌與 `receipt.json`。
 
 既有工作區升級前，先停寫並備份底座的 `state.sqlite3`、Studio 的 `studio.sqlite3`、工作流來源、已安裝流程和成果。用整包根目錄啟動器取得升級預覽，依預覽的範圍雜湊套用。需要回復時用升級識別碼取得狀態和回復範圍雜湊。已安裝工作流自己的套件更新仍沿用該次更新收據。[命令與範例](../flow_base/docs/user-guide.md)
+
+## n8n 匯入與效率驗收
+
+匯入預覽與純資料對映可離線執行。重跑雙引擎案例時，使用隔離的 n8n 2.49.9、Node 24.13.0 與本庫的 Studio 開發環境。測具只會送入其內建的安全合成案例。以同一份原始資料比較每步順序、輸出、分支及效果。
+
+```sh
+python tools/verify_n8n_import.py --n8n /path/to/isolated/n8n --output dist/n8n-equivalence.json
+```
+
+`tools/compare_workflow_finalization.py compare --help` 列出冷、暖 A/B 的基線、候選和 A/A 收據參數。各追加樣本及效能判定按環境保存。整庫回歸使用具名候選時，先將 `ROUTINEKEEL_TEST_RELEASE_DIR` 設為該候選的 `release` 目錄。量測、門檻與採用結果見 [本機驗證紀錄](specs/workflow-efficiency-and-import/verification.md)。
+
+需要暫停新預覽與套用時，將 `ROUTINEKEEL_N8N_IMPORT_DISABLED` 設為 `1`，重啟宿主後可繼續查閱原校閱。只暫停第一版對映時，將 `ROUTINEKEEL_N8N_MAPPING_V1_DISABLED` 設為 `1`，保留靜態預覽、原草案及既有安裝。設定值回復後重新核對同一來源與版次，再進行下一次校閱。
 
 ## GitHub 發行
 
@@ -52,6 +64,6 @@ python tools/verify_product_release.py --release <下載目錄> --provenance-com
 
 離線驗證同時提供 `--offline --bundle <建置證明>` 及 `--trusted-root <獨立可信根>`。舊 ZIP 以 `--historical` 校驗原雜湊並記錄 `provenance_unavailable`。候選、來源不可用或未完成驗證的狀態可由 JSON 查詢。[GitHub 驗證選項](https://cli.github.com/manual/gh_attestation_verify)
 
-0.4.6 整合候選的本機交付以 Windows 收據為依據，Linux、macOS 由後續系統執行原生驗收。正式發布需要在 `main` 手動啟動同一工作流程，勾選 `publish_release`，並通過既有發行檢查及三平台整包驗收。`product_only` 模式只產出驗收證據。以提交與套件雜湊比對遠端產物和驗收收據。[目前支援範圍](../flow_base/docs/known-issues.md)
+0.4.6 整合候選需以同一 ZIP 核對三平台結果。Windows 與 WSL 的本機收據可查，最新原生 Linux、macOS 及九格 wheel 依當次候選逐項核對。正式發布需完成走查與授權，再在 `main` 手動啟動同一工作流程並勾選 `publish_release`。`product_only` 模式產出候選驗收資料。以提交與套件雜湊比對遠端產物和驗收收據。[目前支援範圍](../flow_base/docs/known-issues.md)
 
 使用者從 Releases 下載 `RoutineKeel-workspace-*.zip` 更新整個產品。可另外下載需要的工作流包。各元件內的 `source.zip` 供離線查閱。要建置及測試整個專案，請從同一提交取出完整 GitHub 原始碼。

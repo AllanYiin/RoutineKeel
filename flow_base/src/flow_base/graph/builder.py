@@ -8,6 +8,12 @@ from routinekeel_contracts.skill_files import SKILL_BUNDLE
 from ..blueprints.source import require
 from ..runtime import FlowError, digest
 from .capabilities import resolve_graph
+from .production_provenance import (
+    production_binding_gaps,
+    require_production_binding,
+    requires_design_review,
+)
+from .records import check_source_import
 from .runtime_environment import binding_environment, runtime_mismatch
 
 
@@ -23,7 +29,7 @@ def verify_pattern_admission(graph, workspace):
         require(receipt.get("verified") is True, "缺少目前有效的 Pattern 與 Pack 資格。")
 
 
-def preflight_graph(graph, workspace, *, offline=False, planning_search=None):
+def preflight_graph(graph, workspace, *, offline=False, planning_search=None, tool_snapshot=None):
     environment = binding_environment(workspace)
     if environment["status"] == "mismatch":
         return {
@@ -32,15 +38,21 @@ def preflight_graph(graph, workspace, *, offline=False, planning_search=None):
             "binding_environment": environment, "fingerprint": environment["runtime_id"],
         }
     resolved = resolve_graph(graph, workspace, offline=offline, planning_search=planning_search,
-                             require_model_measurement=True)
+                             require_model_measurement=True, tool_snapshot=tool_snapshot)
     cases = graph["quality_contract"].get("golden_cases")
     build_gaps = trial_case_gaps(cases, graph["outputs"])
+    if requires_design_review(graph):
+        build_gaps.append({"code": "PRODUCTION_DESIGN_REVIEW_REQUIRED",
+                           "reason": "正式製作的來源與成片審查條件須隨本版工作流重新確認。"})
+    build_gaps.extend(production_binding_gaps(graph, resolved["bindings"]))
     admission_failed = False
-    try:
-        verify_pattern_admission(graph, workspace)
-    except FlowError as error:
-        build_gaps.append({"code": error.code, "reason": str(error), "stage": "pattern_admission"})
-        admission_failed = True
+    for stage, check in (("source_import", check_source_import),
+                         ("pattern_admission", lambda candidate: verify_pattern_admission(candidate, workspace))):
+        try:
+            check(graph)
+        except FlowError as error:
+            build_gaps.append({"code": error.code, "reason": str(error), "stage": stage})
+            admission_failed = True
     build_gaps.extend(
         {"code": "GRAPH_UNSUPPORTED", "node": key, "reason": "Graph Builder 尚未支援此原生能力。"}
         for key, binding in resolved["bindings"].items()
@@ -63,6 +75,9 @@ def preflight_graph(graph, workspace, *, offline=False, planning_search=None):
 def build_graph(source, requested, cases, workspace, *, attachments=None, coverage=None, offline=False,
                 deferred_acceptance=None):
     graph = source["graph"]
+    check_source_import(graph)
+    if requires_design_review(graph):
+        raise FlowError("PRODUCTION_DESIGN_REVIEW_REQUIRED", "正式製作的來源與成片審查條件尚未由本版設計核准。")
     environment = binding_environment(workspace)
     if environment["status"] == "mismatch":
         gap = runtime_mismatch(environment)
@@ -125,6 +140,8 @@ def build_graph(source, requested, cases, workspace, *, attachments=None, covera
 
 
 def compile_plan_tree(graph, source_hash, workspace, resolved, *, documents=None):
+    bindings = resolved["bindings"]
+    require_production_binding(graph, bindings)
     if any(
         n["kind"] not in {"task", "human_review", "switch", "join", "foreach", "repeat_until"}
         or (
@@ -135,7 +152,6 @@ def compile_plan_tree(graph, source_hash, workspace, resolved, *, documents=None
         for n in graph["nodes"]
     ):
         raise FlowError("GRAPH_UNSUPPORTED", "此執行版本尚不支援所選控制節點或工具。")
-    bindings = resolved["bindings"]
     dependencies = {}
     _, order = validate_blueprint(graph, dependencies=dependencies)
     plan = {

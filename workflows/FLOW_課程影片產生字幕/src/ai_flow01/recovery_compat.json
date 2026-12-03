@@ -55,7 +55,7 @@
     }
   ],
   "resume": {
-    "worker_sha256_lf": "63d29cb3e668299c8c16322ad64701f7ad16f38bbe92f5a4e61614b72ed60035",
+    "worker_sha256_lf": "08e2dabafeeff281cbd7aa92ad88bf77c8bffaa4e9bb80d92cbaa179515f43db",
     "signature_worker": "c4889cd2601129783927035edc2e919d162c8db0861dc415909c12d7e73e6490",
     "accepted_workers": [
       "c4889cd2601129783927035edc2e919d162c8db0861dc415909c12d7e73e6490",

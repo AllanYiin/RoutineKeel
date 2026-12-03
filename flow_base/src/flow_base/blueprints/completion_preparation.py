@@ -64,11 +64,14 @@ def _prepare_authorized(workspace, configuration, approved, recipe, offline):
 
 
 def prepare_missing_adapters(service, state, checkpoint, *, retry=False):
+    from ..graph.production_provenance import production_provider_rules
+
     workspace = service.workspace
     graph, _ = validate_blueprint(
         service.install_workflow(draft_id=state["draft_id"])["source"]["graph"]
     )
     tasks, rules = graph_task_paths(graph), graph_requirements(graph)
+    providers = production_provider_rules({"quality_contract": graph.quality_contract})
     catalog, observation = capability_observation(workspace.root)
     if observation["status"] != "current":
         return state
@@ -86,6 +89,8 @@ def prepare_missing_adapters(service, state, checkpoint, *, retry=False):
         if (
             gap["kind"] != "capability"
             or node not in rules
+            or node in providers
+            or not rules[node].required and not choice
             or rules[node].portability == "unresolved"
             or not requested and any(item["allowed"] for item in gap["candidates"])
         ):

@@ -20,6 +20,7 @@ from agent_guidance import (
     write_package_guide,
     write_workspace_guide,
 )
+from product_upgrade import COMPATIBILITY_READER_VERSION
 
 ROOT = Path(__file__).resolve().parents[1]
 DIST = ROOT / 'dist'
@@ -28,6 +29,28 @@ BASE = PRODUCT / 'flow_base'
 STUDIO = PRODUCT / 'workflow_studio'
 RELEASE_CHANNELS = {'candidate': '開發候選', 'release': '正式發行資產'}
 PROVENANCE_FILES = {'provenance.json', 'provenance-trusted-root.jsonl'}
+
+
+def source_assignment(path, name):
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    value, = (node.value for node in tree.body if isinstance(node, ast.Assign)
+              and any(isinstance(target, ast.Name) and target.id == name for target in node.targets))
+    return value
+
+
+def product_compatibility():
+    runtime = BASE / "src/flow_base/storage/migrations"
+    final_migration = source_assignment(runtime / "__init__.py", "MIGRATIONS").elts[-1].id
+    studio = STUDIO / "src/workflow_studio/storage/migrations/__init__.py"
+    contracts = BASE / "components/workflow_contracts"
+    package = contracts / "src/routinekeel_contracts/runtime_environment.py"
+    return {
+        "runtime_schema": ast.literal_eval(source_assignment(runtime / f"{final_migration}.py", "VERSION")),
+        "studio_schema": ast.literal_eval(source_assignment(studio, "SCHEMA_VERSION")),
+        "contract_version": project_info(contracts)[1],
+        "workflow_package_format": ast.literal_eval(source_assignment(package, "WORKFLOW_PACKAGE_FORMAT")),
+        "min_reader_version": COMPATIBILITY_READER_VERSION,
+    }
 
 
 def sha(path):
@@ -261,6 +284,7 @@ def write_product_assets(workspace, version, channel):
         "version": version,
         "channel": channel,
         "components": versions,
+        "compatibility": product_compatibility(),
         "requirements": relative(requirements),
         "wheels": [relative(wheel) for wheel in wheels],
         "media": relative(media),
@@ -313,6 +337,9 @@ def write_workspace_archive(staging, reports, channel):
         '只有指定的業務判斷、關鍵校閱或對外授權需要回覆。\n\n'
         '[對話操作與真人走查](flow_base/user-guide.md) · [本機 MCP 設定](flow_base/mcp-local.md) · '
         '[支援範圍](flow_base/known-issues.md)\n\n'
+        '要移入 n8n JSON，可從本機工作台點選「匯入 n8n」，或在宿主讀取遮蔽預覽。'
+        '校閱並開啟原草案後，依正常規則定稿、試做及安裝。'
+        '[n8n 匯入步驟](workflow_studio/docs/host-conversation.md#匯入-n8n-json)\n\n'
         '宿主指引位於 workflow_studio/AGENTS.md。全包首次解壓時，workflows/ 保持空白。\n\n'
         '兩個待安裝的參考流程 ZIP 位於 examples/workflows/。想使用其中一個時，把選定的 ZIP '
         '解壓到本 RoutineKeel 根目錄，再從根目錄的共用入口執行。\n\n'
@@ -417,6 +444,8 @@ def verify_release_manifest(directory, *, expected_channel=None, allow_provenanc
             1, version, channel, dict.fromkeys(components, version),
         ):
             raise ValueError('Product manifest version, schema or channel mismatch')
+        if 'compatibility' in manifest and manifest['compatibility'] != product_compatibility():
+            raise ValueError('Product manifest compatibility does not match its source contracts')
         wheel_names = [*manifest['wheels'], manifest['media']]
         required_files = {manifest['requirements'], 'product-bootstrap.py', 'product-upgrade.py', *wheel_names}
         if not required_files <= manifest['files'].keys():

@@ -26,8 +26,8 @@
 
 1. 呼叫 `host_contract`，讀 `host_skill.entry` 與當前階段後，用 `start` 建立工作，採 `presentation=conversation`。保存底座回傳的工作 ID 與版次。
 2. 用 `questions` 取得需要釐清的題目，從宿主選擇題、是非題或文字方塊收下實際答覆。宿主缺少對應元件時，接受同一則對話中的選項名稱、是非答覆或文字。
-3. 用 `prepare` 草擬目標、輸入、交付、步驟、順序、分支和驗收意圖。首次提出及每次流程修改後，都在對話展示當版完整的 `proposal.mermaid_markdown`。展示 `scope`、`process` 與 `acceptance`，請使用者確認流程。收到「確認流程」或同等的明確回覆後，用 `confirm_draft` 保存當版提案、Mermaid、章節指紋和實際回覆。流程變更會撤銷先前的確認。
-4. 確認初稿後才以 `plan_tools` 盤點本機候選、技能、模型及待研究參數。此時再查找、比較與試測工具。補充技能可沿原 `work_id` 使用 `attach` 後重跑 `prepare`，流程內容相同時沿用初稿確認。
+3. 首次 `prepare` 前，主動逐步擬好前置條件、具名輸入輸出、分支、失敗復原與驗收細節。依交付品質先排除已知不達標的執行方式，缺少可達標方法就列出能力缺口。首稿和每次收到工作流修改建議時，宿主都依 `~/.agents/skills/mermaid-diagram/SKILL.md` 繪製當版完整流程圖。收到修改建議後在原 `work_id` 呼叫 `prepare`，帶入 `reopen_draft: true`，即使圖的結構相同也撤銷先前確認。展示當版 `proposal.mermaid_markdown`、`scope`、`process` 與 `acceptance`。收到「確認流程」或同等的明確回覆後，用 `confirm_draft` 保存當版提案、Mermaid、章節指紋和實際回覆。
+4. 確認初稿後才以 `plan_tools` 盤點本機候選、技能、模型及待研究參數。此時再查找、比較與試測工具。必要能力優先，`optional_review` 在安裝前決定納入本版或回到設計。補充技能可沿原 `work_id` 使用 `attach` 後重跑 `prepare`，流程內容相同時沿用初稿確認。
 5. 用 `review` 整理定稿。展示定稿 `proposal.mermaid_markdown` 和所有 `review_sections`，包括工具與能力綁定、詞彙表、底座負責的步驟、失敗去向、重試或恢復和驗收。較長章節用 `review_section` 讀取，分頁沿用當版 `revision`、章節及 `next_offset`。收到本次獨立的送交確認後，依 `submit_for_finalization_example` 轉交本版圖、章節指紋和實際回覆。工具或案例選擇置於 `answers`，肯定用 `decision=approve`，拒絕用 `decision=decline`。
 6. 用 `status` 取回實際進度。需要補件時以 `resolve` 沿原工作提交具名證據。補齊 Adapter 或工具環境後，可用 `refresh_environment` 續作。試做程序停止且顯示 `next_action=advance` 時，使用目前版次和新請求 ID 繼續原工作。顯示「工作流已定稿」後，以 `plan_workflow` 和 `submit_workflow` 執行指定版本。佇列 Worker 沿用底座的 `queue-worker`。
 7. 分享時用 `preview_share` 讀取內容、目的位置和範圍指紋，再由 `export_share` 送交實際確認及技能清單。接收端用 `import_share` 匯入可攜工作流版本，沿同一工作完成本機工具校閱與重新驗證。
@@ -38,7 +38,13 @@
 
 ### 對話範例
 
-使用者說「把每次輸入存成原文與大寫兩份結果」。宿主先展示從輸入到兩份交付的 Mermaid，列出 `Gear` 應得到原文 `Gear` 和大寫 `GEAR`，請使用者確認流程。若增加一個文字正規化步驟，先展示修正後的完整圖，再取得本版流程確認。確認後才查找文字處理能力，最後展示定稿的完整安排並收取送交決定。
+流程圖固定採 TD。初稿只有工作流本身。定稿的工作流節點用藍色實線，底座共用節點用琥珀色虛線，並各自加上文字標籤。
+
+若提案回傳 `diagram_projection.paged_review=true`，使用 `review_diagram` 帶原工作、版次與 `view` 讀取語義分頁。下一頁使用原版次及 `next_cursor`。需要展示完整圖時用同一操作帶 `format=mermaid` 取得當版來源。核准仍提交完整圖雜湊和當版章節證據。
+
+條件節點以菱形顯示比較欄位、條件及各分支。逐項迴圈畫出還有項目、全部處理完畢及超限出口。依條件重複的迴圈畫出每輪檢查、達標出口、未達標回頭線及次數、逾時或資源上限。選用無新進展判定時也顯示設定輪數。下游連線由迴圈的成功出口接出。
+
+使用者說「把每次輸入存成原文與大寫兩份結果」。宿主先展示從輸入到兩份交付的 Mermaid，列出 `Gear` 應得到原文 `Gear` 和大寫 `GEAR`，並寫明空白輸入的處理。若使用者提議改動空白輸入的驗收條件，即使步驟相同，宿主也依 Mermaid 指引重新繪製整張圖，展示當版條件並重取流程確認。確認後才查找文字處理能力，最後展示定稿的完整安排並收取送交決定。
 
 定稿成功後，使用者可以說「用這版執行 `Gear`」、「安裝這一版」或「把這版匯出分享」。原請求已有安裝授權時，查看同一工作的安裝收據。後續才決定安裝時，先用 `preview_install` 展示目標工作區、版本及目前安裝狀態，取得明確同意後用 `install` 送交當版範圍指紋和實際答覆。
 
@@ -63,6 +69,24 @@
 工作區內的舊版工作流來源 ZIP 可用 `workflow_design import_workflow` 匯入。填寫 `archive`、`intent` 及 `request_id`，可另提供 `archive_sha256` 比對來源。移轉其他工作區的定稿分享包使用 `import_share`。
 
 兩種匯入都會建立可續作的工作流。用原 `work_id` 開啟 `preview_import_bindings`，展示接收端的工具、資料對映及驗收選擇，取得實際確認後以 `confirm_import_bindings` 接續。建立、試跑、安裝和分享上均使用工作流的版次及實際收據。對外授權以本次操作的確認為準。
+
+### 匯入 n8n JSON
+
+將來源 JSON 放在目前工作區內。桌面工作台的「匯入 n8n」可選檔、顯示遮蔽後的 TD 流程圖與文字清單、開啟草案及重查同一匯入識別碼。大型來源可從節點與連線文字清單校閱。對話及 CLI 使用下列操作。
+
+1. 用 `preview_import_source` 傳入 `format="n8n"`、工作區相對 `path` 與 `request_id`。例如 CLI 執行 `flow_base --workspace . workflow-design preview_import_source --payload import-preview.json`，該參數檔可填 `{"format":"n8n","path":"imports/manual.json","request_id":"preview-manual"}`。展示遮蔽圖、分支出口及問題位置。
+2. 用 `apply_import_source` 傳入原 `import_id`、`expected_revision`、`report_sha256` 及新 `request_id`，取得原 `work_id` 與 `design_revision`。`import_source_status` 可查原校閱及其設計工作。來源已更換時以新請求重新預覽，可填 `previous_import_id` 保存關聯。
+3. 可對映的來源用 `prepare_imported_source` 傳入原 `work_id`，附當版 `expected_revision`、原 `report_sha256`、新 `request_id`。把使用者給的成功條件及試做預期分別帶入 `success_criteria` 和 `golden_cases`。展示當版初稿並取得實際確認，再走正常工具規劃、定稿送交及獨立安裝核准。
+4. `blocked` 可以沿原工作索引問題並手動修訂。`cancel_import_source` 接受同一 `import_id`、`expected_revision`、`report_sha256` 與新 `request_id`，用於取消尚未開啟的校閱。
+
+| 可轉換範圍 | 首版行為 |
+| --- | --- |
+| n8n 2.49.9 手動觸發 v1 | 單一入口，產出一筆空物件作起始資料 |
+| Edit Fields v3.5 | 單筆手動映射，最多 64 個已知型別的常值、直接 `$json.field` 引用或具名欄位更名 |
+| IF v2.4 | 最多一個嚴格等值條件，字串區分大小寫，真假各一路，保留原出口索引 |
+| Code、HTTP、憑證、動態表達式、多筆或迴圈 | 保存遮蔽後的原位置與受阻原因，可在同一草案重設相應步驟 |
+
+預覽及開啟草案的 `executable` 為 `false`。正式導入常值留在本機工作，預覽遮蔽憑證、路徑、設定常值及條件判斷值。原始 JSON 由擁有者保留，預覽後換檔須重新校閱。
 
 ### 工作流補強與接續
 

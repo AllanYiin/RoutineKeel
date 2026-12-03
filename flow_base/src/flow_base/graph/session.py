@@ -19,9 +19,13 @@ from routinekeel_contracts.references import parse_reference
 from ..blueprints.sessions import ASSET, Session, refs
 from ..blueprints.source import require
 from ..efficiency import collection_enabled
+from ..presentation import ACTIVE, GRAPH_NODE_LABELS
 from ..runtime import FlowError, atomic_json, digest, read_json
-from .capabilities import resolve_graph
+from .capabilities import BUILTINS, resolve_graph
 from .controls import gate_map, predicate_value, readiness
+from .production_provenance import require_production_binding
+from .records import CAPABILITY as RECORD_CAPABILITY
+from .records import assign
 
 
 def checked_value(value, port):
@@ -59,6 +63,79 @@ def graph_run_status(state):
     if all(node["status"] in {"succeeded", "skipped"} or key in handled for key, node in nodes.items()):
         return "complete"
     return "failed" if any(node["status"] == "failed" for node in nodes.values()) else "running"
+
+
+_NODE_FAILURE_EVENTS = {
+    "declined", "iteration_stopped", "model_output_invalid", "model_review_invalid",
+    "model_revision_invalid", "output_check_failed", "reconciled", "resource_overrun", "toolchain_failed",
+}
+
+
+def _feedback_event(event):
+    return "failed" if event in _NODE_FAILURE_EVENTS else event
+
+
+def graph_feedback(state):
+    events = []
+    for row in reversed(state.get("audit", [])):
+        event = _feedback_event(row["event"])
+        if row["node_id"] is not None and event in GRAPH_NODE_LABELS:
+            events.append({
+                "sequence": row["sequence"], "step": row["node_id"], "event": event,
+                "label": GRAPH_NODE_LABELS[event],
+            })
+            if len(events) == 12:
+                break
+    return list(reversed(events))
+
+
+def graph_progress_page(session_id, state, payload):
+    limit = payload.get("limit", 50)
+    cursor = payload.get("cursor")
+    require(set(payload) <= {"cursor", "limit"} and type(limit) is int and 1 <= limit <= 200,
+            "流程進度查詢參數不符")
+    audit = state.get("audit", [])
+    high_watermark = len(audit)
+    start = 0
+    reset_required = False
+    if cursor is not None:
+        require(isinstance(cursor, dict) and cursor.keys() == {"session_id", "sequence"}
+                and isinstance(cursor.get("session_id"), str)
+                and type(cursor.get("sequence")) is int and cursor["sequence"] >= 0,
+                "流程進度游標格式不符")
+        reset_required = cursor["session_id"] != session_id or cursor["sequence"] > high_watermark
+        # A continuation has a fresh sequence space. Its current state is the new starting point.
+        start = high_watermark if reset_required else cursor["sequence"]
+    stop = min(start + limit, high_watermark)
+    events = []
+    for row in audit[start:stop]:
+        node = row["node_id"]
+        event = _feedback_event(row["event"])
+        label = GRAPH_NODE_LABELS.get(event)
+        if row["event"] in {"waiting", "iteration_waiting"}:
+            event, label = "waiting", "等待下一步"
+        if node is not None and label:
+            events.append({"sequence": row["sequence"], "step": node, "event": event,
+                           "label": label, "timestamp_utc": row["timestamp_utc"]})
+    return {
+        "session_id": session_id, "run_id": state.get("run_id"), "status": graph_run_status(state),
+        "step_progress": graph_progress(state), "events": events,
+        "next_cursor": {"session_id": session_id, "sequence": stop},
+        "high_watermark": high_watermark, "has_more": stop < high_watermark,
+        "reset_required": reset_required,
+    }
+
+
+def graph_progress(state):
+    nodes = state["nodes"]
+    active = [{"step": key, "status": row["status"]} for key, row in nodes.items()
+              if row["status"] in {"ready", "running", "waiting"}]
+    return {
+        "total": len(nodes), "completed": sum(row["status"] == "succeeded" for row in nodes.values()),
+        "skipped": sum(row["status"] == "skipped" for row in nodes.values()),
+        "failed": sum(row["status"] == "failed" for row in nodes.values()),
+        "active_steps": active[:8], "active_count": len(active),
+    }
 
 
 def pure_builtin_outputs(tool, values, outputs):
@@ -187,7 +264,8 @@ class GraphSession(Session):
         require(digest(parent["outputs"]) == parent["outputs_hash"], "依賴產物指紋不同")
         return parent["outputs"][ref.port]
 
-    def checkpoint(self, state, node_id, event, **details):
+    @staticmethod
+    def _append_audit(state, node_id, event, details):
         state["audit"].append(
             {
                 "sequence": len(state["audit"]) + 1,
@@ -197,7 +275,21 @@ class GraphSession(Session):
                 **details,
             }
         )
+
+    def checkpoint(self, state, node_id, event, **details):
+        self._append_audit(state, node_id, event, details)
         atomic_json(self.path, state)
+        reporter = ACTIVE.get()
+        feedback = _feedback_event(event)
+        if (
+            node_id is not None and feedback in GRAPH_NODE_LABELS and reporter is not None
+            and reporter.run_id == state.get("run_id") and not state.get("owner_session")
+        ):
+            try:
+                reporter.graph_node(node_id, feedback)
+            except (FlowError, OSError, TimeoutError):
+                # Progress output cannot invalidate an already persisted step.
+                pass
 
     def cancellation(self, state):
         marker = self.folder / "cancel-request.json"
@@ -440,6 +532,13 @@ class GraphSession(Session):
             if node.get("parameters")
             else digest([values, tested]),
         )
+        provenance = state["plan"]["graph"]["quality_contract"].get("production_provenance")
+        consumers = provenance.get("consumers") if isinstance(provenance, dict) else None
+        if isinstance(consumers, dict) and key in consumers:
+            record["consumed_inputs"] = {
+                name: {"source": bindings[name]["source"], "sha256": digest(value)}
+                for name, value in values.items()
+            }
         self.checkpoint(
             state, key, "running", attempt=record["attempt"], inputs_hash=record["inputs_hash"]
         )
@@ -493,6 +592,7 @@ class GraphSession(Session):
             return
         tool = node["capability"]
         binding = state["bindings"][key]
+        require_production_binding(state["plan"]["graph"], state["bindings"], node_id=key)
         from .base_steps import LOCAL_STEPS, execute_local_step
 
         if tool in LOCAL_STEPS and binding["provider"] == "builtin":
@@ -565,7 +665,10 @@ class GraphSession(Session):
         cache_key = None
         if (state.get("profile", {}).get("settings", {}).get("cache_pure_tasks") is True
                 and binding["provider"]=="builtin" and node["side_effect"]=="none"):
-            cache_key = digest([tool, binding, values, node["outputs"], state["plan_hash"]])
+            cache_scope = [tool, binding, values, node["outputs"], state["plan_hash"]]
+            if node.get("parameters"):
+                cache_scope.append(node["parameters"])
+            cache_key = digest(cache_scope)
             for previous in state["nodes"].values():
                 if previous.get("cache_key")==cache_key and previous["status"]=="succeeded":
                     require(digest(previous["outputs"])==previous["outputs_hash"],"純計算快取指紋不符")
@@ -583,7 +686,8 @@ class GraphSession(Session):
             evidence = {"kind": "local_cache", "source": reusable["source"]} if hit else {"kind": "local_execution"}
             self.complete_node(state, node, reusable["outputs"], evidence)
             return
-        outputs = pure_builtin_outputs(tool, values, node["outputs"])
+        outputs = (assign(values, node["parameters"]) if tool == RECORD_CAPABILITY
+                   else pure_builtin_outputs(tool, values, node["outputs"]))
         if cache_key is not None:
             record["cache_key"]=cache_key
         self.complete_node(state, node, outputs, {"kind": "local_execution"})
@@ -653,7 +757,14 @@ class GraphSession(Session):
             if disposition != "ready":
                 continue
             record["status"] = "ready"
-            self.checkpoint(state, key, "ready")
+            # Pure builtins can restart from pending. Persist ready with the
+            # following running/failure boundary, before computing any output.
+            binding = state["bindings"].get(key, {})
+            if (binding.get("provider") == "builtin" and binding.get("tool") in BUILTINS
+                    and binding.get("side_effect") == "none" and not binding.get("permissions")):
+                self._append_audit(state, key, "ready", {})
+            else:
+                self.checkpoint(state, key, "ready")
             try:
                 self.execute(state, node)
             except Exception as exc:  # noqa: BLE001 -- preserve the node failure checkpoint for adapter errors
@@ -703,12 +814,15 @@ class GraphSession(Session):
         nodes = state["nodes"]
         waits = list(state.get("pending_tasks", {}).values())
         status = graph_run_status(state)
+        progress = graph_progress(state)
         result = {
             "session_id": self.id,
             "workflow_id": state["plan"]["workflow"],
             "version": state["plan"]["version"],
             "status": status,
-            "completed_steps": sum(n["status"] == "succeeded" for n in nodes.values()),
+            "completed_steps": progress["completed"],
+            "step_progress": progress,
+            "feedback_events": graph_feedback(state),
             "pending": waits[0] if waits else None,
             "pending_tasks": waits,
             "revision": digest(state),
@@ -909,7 +1023,9 @@ class GraphSession(Session):
                 state["requests"][request_id] = stamp
                 del state["pending_tasks"][task["id"]]
                 self.complete_node(
-                    state, node, outputs, {"kind": "review", "user_text": evidence["user_text"]}
+                    state, node, outputs, {"kind": "review", "user_text": evidence["user_text"],
+                                           **({"host_review": evidence["host_review"]}
+                                              if "host_review" in evidence else {})}
                 )
                 return self.advance(state)
             else:
@@ -955,7 +1071,8 @@ class GraphSession(Session):
         task = state["pending_tasks"].get(payload.get("task_id"))
         require(task is not None, "待辦不存在或已完成")
         key = task["step"]
-        node = next(n for n in state["plan"]["graph"]["nodes"] if n["id"] == key)
+        graph = state["plan"]["graph"]
+        node = next(n for n in graph["nodes"] if n["id"] == key)
         record = state["nodes"][key]
         if operation in {"authorize", "decline"}:
             allowed_kind = task["kind"] == "authorize_external" or (
@@ -974,6 +1091,8 @@ class GraphSession(Session):
                     and payload.get("payload_hash") == task["payload_hash"],
                     "核准資料或範圍不符",
                 )
+            if operation == "authorize":
+                require_production_binding(graph, state["bindings"], node_id=key)
             record["decision"] = {
                 "origin": "desktop_conversation",
                 "task_id": task["id"],
@@ -984,6 +1103,7 @@ class GraphSession(Session):
                 "user_text": payload["user_text"],
                 "decision": operation,
                 "timestamp_utc": datetime.now(UTC).isoformat(),
+                **({"host_approval": payload["host_approval"]} if "host_approval" in payload else {}),
             }
             del state["pending_tasks"][task["id"]]
             state["requests"][request_id] = stamp
@@ -998,6 +1118,7 @@ class GraphSession(Session):
             require(not (self.folder / "cancel-request.json").exists(), "工作已要求取消")
             if task.get("claimed"):
                 return self.view(state)
+            require_production_binding(graph, state["bindings"], node_id=key)
             from .model_budget import require_verified_budget
 
             try:
@@ -1204,7 +1325,9 @@ class GraphSession(Session):
                 state,
                 node,
                 outputs,
-                {"kind": "host_receipt", "receipt": receipt["provider_receipt"]},
+                {"kind": "host_receipt", "receipt": receipt["provider_receipt"],
+                 "observation_key": task["idempotency_key"], "scope_hash": task["scope_hash"],
+                 "simulation": simulation},
             )
         else:
             del state["pending_tasks"][task["id"]]

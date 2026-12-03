@@ -8,6 +8,7 @@ import time
 import uuid
 from contextlib import closing, contextmanager
 from datetime import UTC, datetime
+from itertools import islice
 from pathlib import Path
 from threading import Lock
 from weakref import WeakValueDictionary
@@ -230,41 +231,86 @@ class EventRecorder:
             raise FlowError('EVENT_PERSIST_FAILED', '關鍵事件無法在操作前落盤', name=payload.get('name')) from exc
 
     def read(self, *, cursor=None, limit=100):
-        """Scan retained JSONL so a crash between fsync and SQLite index loses no event."""
+        """Read persisted JSONL using a verified seek hint or an existing event ID."""
         if not self.logdir.exists():
-            return {'events': [], 'next_cursor': cursor, 'has_more': False, 'truncated': False}
+            return self._read_unlocked(cursor=cursor, limit=limit)
         with _event_lock(self.logdir / 'flight.lock'):
             return self._read_unlocked(cursor=cursor, limit=limit)
 
     def _read_unlocked(self, *, cursor=None, limit=100):
         if limit < 1:
             raise ValueError('limit must be positive')
-        retained = []
-        for path in self._files():
-            with path.open('rb') as source:
-                for raw in source:
-                    try:
-                        event = json.loads(raw)
-                    except (ValueError, UnicodeError):
-                        continue
-                    retained.append(event)
-        start = 0
+        paths = self._files()
+        records = self._records(paths)
+        event_id = cursor
         missing_cursor = False
-        if cursor is not None:
-            match = next((index for index, item in enumerate(retained) if item.get('event_id') == cursor), None)
-            if match is None:
-                missing_cursor = True
-            else:
-                start = match + 1
-        selected = retained[start:start+limit]
+        position = None
+        if isinstance(cursor, dict):
+            if (cursor.keys() != {'run_id', 'event_id', 'segment', 'offset'} or cursor['run_id'] != self.run_id
+                    or not isinstance(cursor['event_id'], str) or not isinstance(cursor['segment'], str)
+                    or type(cursor['offset']) is not int or cursor['offset'] < 0):
+                raise FlowError('INVALID_CONFIGURATION', '事件游標不屬於目前 Run 或格式無效')
+            event_id = cursor['event_id']
+            position = self._verify_position(paths, cursor)
+            if position is not None:
+                index, offset = position
+                records = self._records(paths[index:], offset=offset)
+        if event_id is not None and position is None and not any(
+            item.get('event_id') == event_id for item, _, _ in records
+        ):
+            missing_cursor = True
+            records = self._records(paths)
+        page = list(islice(records, limit + 1))
+        records.close()
+        selected = page[:limit]
         manifest = self.logdir / 'flight_manifest.json'
         try:
             rotated_away = bool(json.loads(manifest.read_text(encoding='utf-8')).get('truncated')) if manifest.exists() else False
         except (OSError, ValueError):
             rotated_away = False
-        return {'events': selected,
-                'next_cursor': selected[-1].get('event_id') if selected else (None if missing_cursor else cursor),
-                'has_more': start+limit < len(retained), 'truncated': rotated_away or missing_cursor}
+        next_id = None if missing_cursor else event_id
+        next_position = cursor if isinstance(cursor, dict) and not missing_cursor else None
+        if selected:
+            last, segment, offset = selected[-1]
+            next_id = last.get('event_id')
+            next_position = {'run_id': self.run_id, 'event_id': next_id, 'segment': segment, 'offset': offset}
+        return {'events': [item for item, _, _ in selected], 'next_cursor': next_id,
+                'next_position': next_position, 'has_more': len(page) > limit,
+                'truncated': rotated_away or missing_cursor, 'reset_required': missing_cursor}
+
+    @staticmethod
+    def _decode_event(raw):
+        try:
+            item = json.loads(raw)
+        except (ValueError, UnicodeError):
+            return None
+        return item if isinstance(item, dict) else None
+
+    def _records(self, paths, *, offset=0):
+        for index, path in enumerate(paths):
+            with path.open('rb') as source:
+                if index == 0 and offset:
+                    source.seek(offset)
+                while True:
+                    start = source.tell()
+                    raw = source.readline()
+                    if not raw:
+                        break
+                    item = self._decode_event(raw)
+                    if item is not None:
+                        yield item, path.name, start
+
+    def _verify_position(self, paths, cursor):
+        for index, path in enumerate(paths):
+            if path.name != cursor['segment'] or cursor['offset'] >= path.stat().st_size:
+                continue
+            with path.open('rb') as source:
+                source.seek(cursor['offset'])
+                item = self._decode_event(source.readline())
+                if item is not None and item.get('event_id') == cursor['event_id'] and item.get('run_id') == self.run_id:
+                    return index, source.tell()
+        # Rotation can move a cursor to a new segment. Find the durable ID rather than skipping forward.
+        return None
 
     def rebuild_index(self):
         if not self.logdir.exists():

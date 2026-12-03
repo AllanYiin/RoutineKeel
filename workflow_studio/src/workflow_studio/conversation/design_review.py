@@ -7,20 +7,18 @@ from urllib.parse import urlsplit
 
 from pydantic import Field, JsonValue, ValidationError
 from routinekeel_contracts.base_steps import (
-    BOUNDARIES,
     DESIGN_KEY,
     DOCUMENT_INDEXES,
-    TASKS,
     VERSION,
     catalog,
     design_steps,
 )
 from routinekeel_contracts.execution_review import ExecutionReview, reviewed_graph_hash, step_paths
-from routinekeel_contracts.graph_validator import port_for, validate_blueprint, validate_structure
+from routinekeel_contracts.graph_validator import port_for, validate_blueprint
 from routinekeel_contracts.models import Contract
-from routinekeel_contracts.references import parse_reference
 
 from ..contracts import StudioError
+from .diagram_projection import project_diagram, render_mermaid
 from .interviews import digest
 from .research import verify_source
 
@@ -32,6 +30,14 @@ _THRESHOLD = re.compile(
 )
 _LOCI = {"local_runtime", "host_mediated", "external_service", "deferred"}
 PRESENTATION_VERSION = 2
+_STEP_CONTROL = {
+    "switch": ("選擇符合條件的路徑", {"分支": "routes", "判定錯誤": "on_error"}),
+    "join": ("依已宣告策略匯合", {"匯合策略": "policy"}),
+    "foreach": ("逐項處理並彙整結果", {"數量上限": "max_items", "資源上限": "limits", "單項失敗": "on_item_failure"}),
+    "repeat_until": ("重複更新，達標後輸出", {
+        "輪數上限": "max_iterations", "資源上限": "limits", "超限處理": "on_limit", "無進展": "progress",
+    }),
+}
 
 
 class ResearchSource(Contract):
@@ -55,77 +61,6 @@ class StepDecision(Contract):
 
 def fail(message):
     raise StudioError("BLUEPRINT_BLOCKED", message)
-
-
-def _diagram(model, *, final):
-    lines = ["flowchart TD"]
-    if final:
-        for graph_id, capability in (
-            ("rk_input", "base.input.check"),
-            ("rk_documa", "base.document.index"),
-            ("rk_output", "base.output.check"),
-            ("rk_delivery", "base.delivery.prepare"),
-        ):
-            lines.append(f'  {graph_id}["底座 · {BOUNDARIES[capability][0]}"]')
-        lines.extend(
-            [
-                "  rk_input -->|含文件| rk_documa",
-                "  rk_output -->|符合交付條件| rk_delivery",
-                '  rk_output -. 交付未通過 .-> rk_preview["保留可用預覽與評估"]',
-            ]
-        )
-    labels = {path: "step_" + str(index) for index, (path, _) in enumerate(step_paths(model), 1)}
-    checks = model.quality_contract.get("execution_review", {}).get("critical_steps", {})
-    if final and checks:
-        lines.append('  rk_stop["停止並保存檢核證據"]')
-
-    def render(graph, prefix=""):
-        dependencies = {}
-        validate_structure(graph, max_nodes=401, dependencies=dependencies, extended=True)
-        routes = {}
-        for node in graph.nodes:
-            if node.kind == "switch":
-                for route, targets in node.routes.items():
-                    for target in targets:
-                        routes[node.id, target] = route
-        for node in graph.nodes:
-            path = prefix + node.id
-            marker = " · 人工等待" if node.kind == "human_review" else ""
-            review = checks.get(path, {}) if final else {}
-            if review.get("machine"):
-                marker += " · 機器檢核"
-            if review.get("human"):
-                marker += " · 須人工校閱"
-            capability = getattr(node, "capability", None)
-            if final and capability in TASKS:
-                label = f"底座 · {TASKS[capability][0]} · {path}{marker}"
-            else:
-                label = "工作流 · " + path + marker if final else path + marker
-            lines.append(f'  {labels[path]}["{label}"]')
-            if review.get("human") or any(
-                not rule.get("tolerate") for rule in review.get("machine", [])
-            ):
-                lines.append(f"  {labels[path]} -. 檢核未通過 .-> rk_stop")
-            if any(rule.get("tolerate") for rule in review.get("machine", [])):
-                lines.append(f'  {labels[path]} -. 容許偏差 .-> rk_note["保存待修與校閱事項"]')
-            for parent in sorted(dependencies[node.id]):
-                route = routes.get((parent, node.id))
-                link = f"-->|{route}|" if route else "-->"
-                lines.append(f"  {labels[prefix + parent]} {link} {labels[path]}")
-            if prefix and not dependencies[node.id]:
-                lines.append(f"  {labels[prefix[:-1]]} -. 子流程 .-> {labels[path]}")
-            if final and not prefix and not dependencies[node.id]:
-                lines.extend(
-                    [f"  rk_input -->|無文件| {labels[path]}", f"  rk_documa --> {labels[path]}"]
-                )
-            if hasattr(node, "body"):
-                render(node.body, path + "/")
-        if final and not prefix:
-            for value in graph.outputs.values():
-                lines.append(f"  {labels[parse_reference(value).owner]} --> rk_output")
-
-    render(model)
-    return "\n".join(dict.fromkeys(lines))
 
 
 def _put(result, key, value, category, default_kind, *, port=None):
@@ -156,6 +91,8 @@ def _field_variables(result, prefix, fields, *, model_parameter=False, default_k
 
 
 def inventory(model):
+    from ..imports.n8n_graph import imported_node, redact_source_node
+
     variables, steps, tools = {}, {}, {}
     for name, port in model.inputs.items():
         _put(
@@ -183,11 +120,14 @@ def inventory(model):
             steps[path]["prompt"] = node.prompt
         for name, port in outputs.items():
             _put(variables, f"output/{path}/{name}", None, "other", "derived", port=port)
+        protected = imported_node(node.id, model.provenance)
+        display = redact_source_node(node.model_dump(mode="json"), model.provenance) if protected else None
         if node.kind == "task":
+            parameters = display["parameters"] if protected else node.parameters
             tools[path] = {
                 "capability": node.capability,
                 "version": node.capability_version,
-                "parameters": node.parameters,
+                "parameters": parameters,
                 "permissions": node.permissions,
                 "side_effect": node.side_effect,
             }
@@ -199,19 +139,20 @@ def inventory(model):
             _field_variables(
                 variables,
                 "parameter/" + path,
-                node.parameters,
+                parameters,
                 model_parameter=node.capability.startswith(("llm.", "model.")),
             )
         if hasattr(node, "condition"):
             value = node.condition.value
+            display_condition = display["condition"] if protected else node.condition.model_dump(mode="json")
             _put(
                 variables,
                 f"condition/{path}",
-                value,
-                "threshold" if type(value) in {int, float} else "other",
+                display_condition["value"],
+                "threshold" if not protected and type(value) in {int, float} else "other",
                 "fixed",
             )
-            steps[path]["condition"] = node.condition.model_dump(mode="json")
+            steps[path]["condition"] = display_condition
         if hasattr(node, "body"):
             limit = "max_items" if node.kind == "foreach" else "max_iterations"
             _field_variables(
@@ -276,9 +217,11 @@ def research_requests(variables):
 def draft_presentation(graph):
     model, _ = validate_blueprint(graph)
     steps, variables, tools = inventory(model)
+    projection = project_diagram(model, final=False)
     return {
         "presentation_version": PRESENTATION_VERSION,
-        "diagram": _diagram(model, final=False),
+        "diagram": render_mermaid(projection),
+        "projection": projection,
         "base_step_catalog": catalog(),
         "steps": steps,
         "variables": variables,
@@ -321,11 +264,21 @@ def step_contract_checklist(graph, steps):
                 references[f"備援 / {name}"] = source
             for name, source in references.items():
                 record(source, f"{path} / {name}")
+            decision = row.get("decision", {})
+            if node["kind"] == "human_review":
+                purpose, branches = row.get("prompt", "等待人工校閱"), {"人工確認": True}
+            else:
+                purpose, fields = _STEP_CONTROL.get(node["kind"], ("依本步具名資料完成任務", {}))
+                branches = {label: node[key] for label, key in fields.items() if key in node}
             checklist[path] = {
+                "目的": decision.get("purpose", purpose),
                 "輸入": row["inputs"],
                 "其他資料來源": references,
+                "順序前置": row.get("depends_on", []),
+                "分支及例外": branches,
                 "輸出": {},
-                **({"完成條件": row["decision"]["completion"]} if "decision" in row else {}),
+                "完成條件": decision.get("completion", "符合本步合約及其下游適用的驗收條件"),
+                "驗收證據": node.get("evidence", []),
             }
             if "body" in node:
                 visit(node["body"], path + "/")
@@ -341,10 +294,14 @@ def step_contract_checklist(graph, steps):
 
 
 def review_sections(proposal):
+    from ..imports.n8n_graph import redact_source_node
+
     graph = proposal["graph"]
     decisions = proposal["decisions"]
     draft = proposal["draft_design"]
     final = proposal.get("design_review")
+    display_nodes = [redact_source_node(node, graph["provenance"]) for node in graph["nodes"]]
+    display_graph = {**graph, "nodes": display_nodes}
     groups = {
         "scope": (
             "目標、輸入與交付",
@@ -359,8 +316,8 @@ def review_sections(proposal):
         "process": (
             "工作步驟、分支與復原",
             {
-                "逐步輸入輸出合約": step_contract_checklist(graph, (final or draft)["steps"]),
-                "所有步驟與資料契約": graph["nodes"],
+                "逐步輸入輸出合約": step_contract_checklist(display_graph, (final or draft)["steps"]),
+                "所有步驟與資料契約": display_nodes,
                 "人工校閱": decisions["review"],
                 "失敗或中斷後的處理": decisions["recovery"],
                 **(
@@ -640,9 +597,11 @@ def final_presentation(repository, proposal, review):
     if "lineage" in proposal:
         composed["provenance"]["lineage"] = proposal["lineage"]
     final, _ = validate_blueprint(composed)
+    projection = project_diagram(final, final=True)
     presentation = {
         "draft_diagram": proposal["draft_design"]["diagram"],
-        "final_diagram": _diagram(final, final=True),
+        "final_diagram": render_mermaid(projection),
+        "projection": projection,
         "base_steps": design_steps(final),
         "steps": steps,
         "variables": variables,

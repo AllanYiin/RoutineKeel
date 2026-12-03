@@ -17,6 +17,28 @@ from test_mcp_stdio import call, client_for
 from test_workspace import cli
 
 
+def test_same_source_benchmark_rejects_noise_and_incomplete_pairs():
+    from tools.benchmark_workflow_finalization import _same_source_noise
+
+    fields = ("first_draft_seconds", "redraft_seconds", "qualification_and_install_seconds", "run_seconds")
+
+    def samples(increase=0):
+        return [{"sample": index, **dict.fromkeys(fields, 0.1 + (increase if index == 4 else 0))}
+                for index in range(5)]
+
+    rows = {"fixture/baseline_a": {"samples": samples()}, "fixture/baseline_b": {"samples": samples(0.03)}}
+    report = _same_source_noise(rows)["fixture"]
+    assert report["valid_pairs"] == 5
+    assert report["dimensions"]["first_draft_seconds"]["status"] == "FAIL"
+    rows["fixture/baseline_b"]["samples"][4] = {"sample": 4, "error": "timeout"}
+    assert _same_source_noise(rows)["fixture"]["dimensions"]["redraft_seconds"]["status"] == "NOT_RUN"
+    rows["fixture/baseline_b"]["samples"] = samples(0.001)
+    assert _same_source_noise(rows)["fixture"]["dimensions"]["run_seconds"]["status"] == "PASS"
+    rows["fixture/baseline_b"]["samples"][4]["sample"] = 6
+    with pytest.raises(ValueError, match="pairing index"):
+        _same_source_noise(rows)
+
+
 @pytest.mark.parametrize(("method", "first_section"), [
     ("workflow_design", "design"), ("blueprint_completion", "delivery"),
 ])
@@ -140,6 +162,57 @@ def test_design_history_rejects_invalid_cursors(tmp_path, body):
         service.workflow_design("history", state["work_id"], body)
 
 
+def test_diagram_pages_bind_cursor_to_the_displayed_revision(tmp_path):
+    service = WorkflowService(tmp_path)
+    start = service.workflow_design("start", payload={
+        "name": "圖表校閱", "task": "回傳原文與大寫", "request_id": "start-diagram",
+        "presentation": "conversation",
+    })
+    draft = _change(service, start, "prepare", graph=data_graph(), design={"rules": "保留原文"})
+    work_id = draft["work_id"]
+    first = service.workflow_design("review_diagram", work_id, {"limit": 2})
+    assert first["projection_sha256"] == draft["proposal"]["diagram_projection"]["projection_sha256"]
+    assert len(first["items"]) == 2
+    cursor = first["next_cursor"]
+    second = service.workflow_design("review_diagram", work_id, {"limit": 2, "cursor": cursor})
+    assert second["offset"] == 2 and second["page_sha256"] != first["page_sha256"]
+
+    _change(service, draft, "prepare", "revise-diagram", graph=data_graph(), design={"rules": "原文與大寫依序交付"})
+    with pytest.raises(FlowError, match="游標不屬於"):
+        service.workflow_design("review_diagram", work_id, {"limit": 2, "cursor": cursor})
+    assert service.workflow_design("review_diagram", work_id, {
+        "revision": draft["revision"], "limit": 2, "cursor": cursor,
+    }) == second
+
+
+def test_large_conversation_diagram_returns_summary_and_pinned_full_source_on_request(tmp_path):
+    service = WorkflowService(tmp_path)
+    start = service.workflow_design("start", payload={
+        "name": "多步圖表", "task": "處理 200 個節點", "request_id": "large-diagram",
+        "presentation": "conversation",
+    })
+    graph = data_graph()
+    prototype = graph["nodes"][1]
+    source = graph["outputs"]["original"]
+    for index in range(198):
+        node_id = f"copy_{index}"
+        graph["nodes"].append({
+            **prototype, "id": node_id,
+            "inputs": {"source": {**prototype["inputs"]["source"], "source": source}},
+        })
+        source = f"artifact://{node_id}/result"
+    graph["outputs"]["original"] = source
+    draft = _change(service, start, "prepare", graph=graph, design={"rules": "保留原文"})
+    proposal = draft["proposal"]
+    assert proposal["diagram_projection"]["node_count"] == 202
+    assert proposal["diagram_projection"]["paged_review"] and "mermaid_markdown" not in proposal
+    projection = service.workflow_design("review_diagram", start["work_id"], {"revision": draft["revision"]})
+    assert len(projection["items"]) == 20 and projection["next_cursor"]
+    full = service.workflow_design("review_diagram", start["work_id"], {"revision": draft["revision"], "format": "mermaid"})
+    assert full["diagram_sha256"] == proposal["draft_diagram_sha256"]
+    assert full["mermaid_markdown"].startswith("```mermaid\nflowchart TD\n")
+
+
 def test_ready_tool_preview_keeps_bindings_without_preparing_options(tmp_path, monkeypatch):
     from flow_base.blueprints import workflow_questions
 
@@ -153,6 +226,110 @@ def test_ready_tool_preview_keeps_bindings_without_preparing_options(tmp_path, m
         "tool_selection": [], "research_required": [], "automatic_work": [],
         "available_bindings": {"transform": binding},
     }
+
+
+def test_finalization_prioritizes_required_tools_and_reconciles_selections_together(monkeypatch):
+    from flow_base.blueprints import binding_options, completion
+    from flow_base.runtime import digest
+
+    def gap(node, required):
+        return {
+            "id": node, "location": node, "required": required, "scope_hash": node + "-scope",
+            "code": "BINDING_NEEDS_QUALIFICATION", "actions": [],
+            "binding_options": {
+                "handled_by": "tool_selection", "contract": {"capability": node},
+                "options": [{"id": node + "-option", "title": node, "approach": "host_tool"}],
+            },
+        }
+
+    required_nodes = ["speech", "animation", "dialogue", "mix", "subtitles", "cover", "timing", "review"]
+    optional_nodes = ["ornament", "watermark"]
+    required = [gap(node, True) for node in required_nodes]
+    gaps = required + [gap(node, False) for node in optional_nodes]
+    decisions = [{"node": node, "automatic_candidates": [node]} for node in optional_nodes]
+    plan = binding_options.binding_plan(gaps, {}, decisions)
+    assert [row["node"] for row in plan["tool_selection"]] == required_nodes
+    assert not plan["automatic_work"]
+    assert [row["node"] for row in plan["optional_review"]] == optional_nodes
+    assert all(row["recommended_option_id"] is None for row in plan["optional_review"])
+
+    checks = []
+    monkeypatch.setattr(completion, "_preflight", lambda _, state: checks.append(state) or state)
+    answers = []
+    for row in required:
+        info = row["binding_options"]
+        [option] = info["options"]
+        answers.append({
+            "key": "tool:" + row["location"], "value": option["id"],
+            "selection_hash": digest([info["contract"], option]), "title": option["title"],
+            "user_text": "同意使用 " + option["title"],
+        })
+    state = completion._apply_workflow_choices(None, {"gaps": gaps, "binding_plan": plan},
+                                               {"confirmed_choices": answers})
+    assert checks == [state]
+    assert {row["user_text"] for row in state["binding_selections"].values()} == {
+        f"同意使用 {node}" for node in required_nodes
+    }
+
+
+def test_tool_plan_uses_one_observation_and_reloads_it_next_time(tmp_path, desktop_test_catalog, monkeypatch):
+    from flow_base.graph import capabilities
+    from test_graph_review_external import external_graph
+
+    service = WorkflowService(tmp_path)
+    graph = external_graph(desktop_test_catalog)
+    start = service.workflow_design("start", payload={
+        "name": "宿主工具預檢", "task": "送出測試文字", "request_id": "shared-tool-observation",
+    })
+    draft = _change(service, start, "prepare", graph=graph, design={"rules": "先確認後派送"})
+    confirmed = _confirm_draft(service, draft)
+    read = capabilities.read_host_inventory
+    calls = []
+
+    def observe(workspace, **kwargs):
+        inventory = read(workspace, **kwargs)
+        calls.append(inventory["tools"]["test-sink"]["allowed"])
+        if len(calls) == 1:
+            revoked = json.loads(desktop_test_catalog.read_text(encoding="utf-8"))
+            revoked["tools"]["test-sink"]["allowed"] = False
+            desktop_test_catalog.write_text(json.dumps(revoked), encoding="utf-8")
+        return inventory
+
+    monkeypatch.setattr(capabilities, "read_host_inventory", observe)
+    plan = service.workflow_design("plan_tools", confirmed["work_id"])
+    assert calls == [True]
+    assert plan["configured_tools"][0]["allowed"]
+    assert plan["build_preflight"]["tools"]["available_bindings"]["copy"]["tool"] == "test-sink"
+    fresh = service.workflow_design("plan_tools", confirmed["work_id"])
+    assert calls == [True, False]
+    assert fresh["configured_tools"][0]["allowed"] is False
+    assert fresh["build_preflight"]["capability_gaps"][0]["code"] == "PERMISSION_DENIED"
+
+
+def test_completion_preflight_shares_snapshot_with_gap_diagnostics(tmp_path, desktop_test_catalog, monkeypatch):
+    from flow_base.graph import capabilities
+    from test_graph_builder import import_graph
+    from test_graph_review_external import external_graph
+
+    graph = external_graph(desktop_test_catalog)
+    service, draft_id, _ = import_graph(tmp_path, graph)
+    revoked = json.loads(desktop_test_catalog.read_text(encoding="utf-8"))
+    revoked["tools"]["test-sink"]["allowed"] = False
+    desktop_test_catalog.write_text(json.dumps(revoked), encoding="utf-8")
+    read = capabilities.read_host_inventory
+    calls = []
+
+    def observe(workspace, **kwargs):
+        calls.append(workspace)
+        return read(workspace, **kwargs)
+
+    monkeypatch.setattr(capabilities, "read_host_inventory", observe)
+    result = service.blueprint_completion("start", payload={
+        "draft_id": draft_id, "request_id": "unavailable-tool-single-observation",
+    })
+    assert calls == [service.workspace.root]
+    assert result["status"] == "needs_input"
+    assert any(gap["kind"] == "capability" and gap["code"] == "PERMISSION_DENIED" for gap in result["gaps"])
 
 
 def test_packaged_binding_guides_ignore_the_legacy_workspace_directory(tmp_path, monkeypatch):
@@ -249,6 +426,79 @@ def _change(service, state, operation, request_id=None, **payload):
     })
 
 
+def test_n8n_original_design_reaches_reviewed_install_and_run(tmp_path, workflow_design_review):
+    from pathlib import Path
+
+    source = tmp_path / "n8n.json"
+    source.write_bytes((Path(__file__).parent / "fixtures/n8n/single-item-if.json").read_bytes())
+    service = WorkflowService(tmp_path)
+    preview = service.workflow_design("preview_import_source", payload={
+        "format": "n8n", "path": source.name, "request_id": "import-preview",
+    })
+    opened = service.workflow_design("apply_import_source", payload={
+        "import_id": preview["import_id"], "report_sha256": preview["report_sha256"],
+        "expected_revision": preview["revision"], "request_id": "import-open",
+    })
+    work_id = opened["work_id"]
+    state = service.workflow_design("prepare_imported_source", work_id, {
+        "expected_revision": opened["design_revision"], "request_id": "n8n-prepare", "report_sha256": preview["report_sha256"],
+        "workflow_id": "n8n_reviewed", "design": {"rules": "保留原來源單筆條件與兩條出口"},
+        "success_criteria": ["輸出符合條件的具名 score"],
+        "golden_cases": [{"inputs": {}, "expected": {"result": {"score": 7}}}],
+    })
+    assert state["source_import"]["mapping_status"] == "exact" and state["source_import"]["mapped_graph_sha256"]
+    approved_draft = _confirm_draft(service, state)
+    tools = service.workflow_design("plan_tools", work_id)
+    assert tools["build_preflight"]["status"] == "ready"
+    review = workflow_design_review(approved_draft["proposal"])
+    critical, = review["policy"]["critical_steps"]
+    del review["variables"][f"check/{critical}/format/min"]
+    accepted = preview["redacted_preview"]["nodes"][3]["target_node_id"]
+    review["step_decisions"][critical]["critical"] = False
+    review["step_decisions"][accepted]["critical"] = True
+    review["policy"]["critical_steps"] = {accepted: {"machine": [
+        {"id": "fixture", "output": "item", "evaluator": "equals", "expected": {"score": 7}},
+    ]}}
+    final = _change(service, approved_draft, "review", review=review)
+    assert "classDef baseStep" in final["proposal"]["final_diagram"]
+    assert service.list_workflows() == []
+    service.workflow_design("submit_for_finalization", work_id, _approval(final))
+    built = _wait(service, work_id)
+    assert built["status"] == "finalized", built
+    scope = service.workflow_design("preview_install", work_id)
+    installed = _change(service, built, "install", scope_hash=scope["scope_hash"], user_text="是")
+    assert installed["finalization"]["installation"]["status"] == "installed"
+    request = tmp_path / "input.json"
+    request.write_text('{"inputs": {}}', encoding="utf-8")
+    run = service.run_workflow_sync({"task": "n8n_reviewed", "source": request})
+    assert run["blueprint"]["outputs"] == {"result": {"score": 7}}
+
+
+def test_import_source_two_hosts_open_one_original_draft(tmp_path):
+    from pathlib import Path
+
+    fixture = Path(__file__).parent / "fixtures/n8n/single-item-if.json"
+    (tmp_path / "source.json").write_bytes(fixture.read_bytes())
+    service = WorkflowService(tmp_path)
+    preview = service.workflow_design("preview_import_source", payload={
+        "format": "n8n", "path": "source.json", "request_id": "shared-preview",
+    })
+    payload = {"import_id": preview["import_id"], "expected_revision": preview["revision"],
+               "report_sha256": preview["report_sha256"], "request_id": "open-once"}
+
+    def apply():
+        return WorkflowService(tmp_path).workflow_design("apply_import_source", payload=payload)
+
+    with ThreadPoolExecutor(max_workers=2) as hosts:
+        first, second = (hosts.submit(apply) for _ in range(2))
+        assert first.result() == second.result()
+    original = first.result()
+    with pytest.raises(FlowError) as other:
+        service.workflow_design("apply_import_source", payload={**payload, "request_id": "separate-open"})
+    assert other.value.code == "REVISION_CONFLICT" and other.value.details["work_id"] == original["work_id"]
+    assert original["design_revision"] == 1 and original["executable"] is False
+
+
 def test_draft_mermaid_gates_tool_lookup_and_reopens_after_process_change(tmp_path, monkeypatch):
     from flow_base.graph import builder, capabilities
 
@@ -286,7 +536,17 @@ def test_draft_mermaid_gates_tool_lookup_and_reopens_after_process_change(tmp_pa
         _change(service, draft, "confirm_draft", proposal_id=proposal["proposal_id"],
                 shown_diagram_sha256=proposal["draft_diagram_sha256"], shown_sections=_shown(proposal),
                 user_text="請再加一個步驟")
-    approved = _confirm_draft(service, draft)
+    proof = {
+        "proposal_id": proposal["proposal_id"],
+        "shown_diagram_sha256": proposal["draft_diagram_sha256"],
+        "shown_sections": _shown(proposal),
+    }
+    with pytest.raises(FlowError, match="明確同意"):
+        _change(service, draft, "confirm_draft", "confirm-wrong-revision", **proof,
+                user_text=f"確認 Studio 第 {draft['revision'] - 1} 版草稿")
+    reply = f"確認 Studio 第 {draft['revision']} 版草稿"
+    approved = _change(service, draft, "confirm_draft", "confirm-current-revision", **proof, user_text=reply)
+    assert approved["draft_confirmation"]["user_text"] == reply
     assert not preflights and not observed
 
     tool_plan = service.workflow_design("plan_tools", draft["work_id"], {"revision": approved["revision"]})
@@ -341,6 +601,49 @@ def test_design_review_section_can_be_read_from_the_original_revision(tmp_path, 
     assert service.workflow_design("status", work_id)["revision"] == latest["revision"]
 
 
+def test_user_suggestion_reopens_draft_even_with_same_diagram_and_scope(tmp_path):
+    from flow_base.core.conversation_cases import UserTurn
+
+    turn = UserTurn("managed-thread", "not-approval", "請再等等")
+    service = WorkflowService(tmp_path, user_turn_source=lambda: turn)
+    started = service.workflow_design("start", payload={
+        "name": "文字流程", "task": "產生兩種文字", "presentation": "conversation", "request_id": "start",
+    })
+    graph = data_graph()
+    draft = _change(service, started, "prepare", graph=graph)
+    with pytest.raises(FlowError) as forged:
+        _confirm_draft(service, draft)
+    assert forged.value.code == "HOST_USER_EVENT_REQUIRED"
+    turn = UserTurn("managed-thread", "first-approval", "確認這一版流程")
+    approved = _confirm_draft(service, draft)
+    assert approved["draft_confirmation"]["host_approval"]["user_event_id"] == "first-approval"
+    work_id = approved["work_id"]
+
+    with pytest.raises(FlowError, match="布林值"):
+        _change(service, approved, "prepare", "invalid-feedback", graph=graph, reopen_draft="true")
+    assert service.workflow_design("status", work_id)["draft_confirmation"] == approved["draft_confirmation"]
+
+    revised = _change(service, approved, "prepare", "user-feedback", graph=graph, reopen_draft=True)
+    assert revised["work_id"] == work_id
+    assert revised["design_stage"] == "draft_review_required" and revised["draft_confirmation"] is None
+    before, after = draft["proposal"], revised["proposal"]
+    assert after["mermaid_markdown"] == before["mermaid_markdown"]
+    assert after["proposal_id"] != before["proposal_id"] and _shown(after) != _shown(before)
+    with pytest.raises(FlowError, match="Mermaid"):
+        service.workflow_design("plan_tools", work_id)
+    with pytest.raises(FlowError, match="校閱範圍已更新"):
+        _change(service, revised, "confirm_draft", "old-presentation", proposal_id=before["proposal_id"],
+                shown_diagram_sha256=before["draft_diagram_sha256"], shown_sections=_shown(before),
+                user_text="確認流程")
+    with pytest.raises(FlowError) as reused:
+        _confirm_draft(service, revised)
+    assert reused.value.code == "CONVERSATION_CASE_EVENT_CONFLICT"
+    turn = UserTurn("managed-thread", "revised-approval", "確認這一版流程")
+    confirmed = _confirm_draft(service, revised)
+    assert confirmed["draft_confirmation"]["scope_hash"] == approved["draft_confirmation"]["scope_hash"]
+    assert confirmed["design_stage"] == "tool_selection"
+
+
 @pytest.mark.parametrize("intent", ["build", "install"])
 def test_design_submission_delivers_runnable_version(tmp_path, workflow_design_review, intent):
     service = WorkflowService(tmp_path)
@@ -369,6 +672,11 @@ def test_design_submission_delivers_runnable_version(tmp_path, workflow_design_r
     run = service.run_workflow_sync({"task": finished["finalized"]["reference"], "source": source})
     assert run["blueprint"]["outputs"] == {"original": "reply", "upper": "REPLY"}
     assert service.get_run_status(run["run_id"])["execution_status"] == "succeeded"
+    node_events = {(row["step"], row["event"]) for row in run["blueprint"]["feedback_events"]}
+    assert {("copy", "running"), ("copy", "succeeded"), ("upper", "running"), ("upper", "succeeded")} <= node_events
+    console = service.workspace.runtime.logs / run["flow_id"] / run["run_id"] / "console.log"
+    text = console.read_text(encoding="utf-8")
+    assert "節點開始】 copy" in text and "節點完成】 upper" in text
     work_timeline = service.workflow_timeline(work_id=work_id, limit=200)
     assert run["run_id"] in work_timeline["scope"]["run_ids"]
     assert {"studio.handoff", "runtime.handoff", "runtime.events", "runtime.artifacts"}.issubset(

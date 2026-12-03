@@ -19,7 +19,7 @@ LAYOUT = 'categorized-v1'
 
 def reject_links(path):
     path = Path(path).absolute()
-    for part in (path, *path.parents):
+    for part in reversed((path, *path.parents)):
         if part.is_symlink() or (hasattr(part, 'is_junction') and part.is_junction()):
             raise FlowError('OUTPUT_LINK', '輸出路徑不可使用符號連結或 junction', path=str(part))
 

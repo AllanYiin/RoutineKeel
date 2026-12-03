@@ -8,6 +8,7 @@ import subprocess
 import sys
 from contextlib import ExitStack, redirect_stderr, redirect_stdout
 from io import StringIO
+from math import ceil
 from pathlib import Path
 from tempfile import mkdtemp
 from time import monotonic, sleep
@@ -97,7 +98,7 @@ def _legacy(workspace, graph, studio_request, review_factory, service, timeout):
     }
 
 
-def _unified(workspace, graph, _studio_request, review_factory, service, timeout):
+def _unified(workspace, graph, _studio_request, review_factory, service, timeout, *, measure_redraft=False):
     workflow = graph["workflow"]
     started = monotonic()
     state = service.workflow_design("start", payload={
@@ -106,16 +107,27 @@ def _unified(workspace, graph, _studio_request, review_factory, service, timeout
     })
     work_id = state["work_id"]
 
-    def revise(prior, operation, **payload):
+    def revise(prior, operation, *, request_id=None, **payload):
         return service.workflow_design(operation, work_id, {
-            **payload, "request_id": operation, "expected_revision": prior["revision"],
+            **payload, "request_id": request_id or operation, "expected_revision": prior["revision"],
         })
 
     draft = revise(state, "prepare", graph=graph, design={"rules": "保留原文"})
+    first_draft = monotonic()
+    redraft_seconds = None
+    if measure_redraft:
+        start_redraft = monotonic()
+        draft = revise(draft, "prepare", request_id="redraft", graph={
+            **graph, "quality_contract": {
+                **graph["quality_contract"], "success_criteria": ["保留原文並提供可核對的大寫結果"],
+            },
+        }, design={"rules": "原文保留，大寫結果須可核對"}, reopen_draft=True)
+        redraft_seconds = monotonic() - start_redraft
     proposal = draft["proposal"]
     draft = revise(draft, "confirm_draft", user_text="確認流程", proposal_id=proposal["proposal_id"],
                    shown_diagram_sha256=proposal["draft_diagram_sha256"],
                    shown_sections={key: row["sha256"] for key, row in proposal["review_sections"].items()})
+    confirmed = monotonic()
     review = revise(draft, "review", review=review_factory(draft["proposal"]))
     answers = [{
         "question_id": question["question_id"], "scope_hash": question["scope_hash"],
@@ -143,6 +155,9 @@ def _unified(workspace, graph, _studio_request, review_factory, service, timeout
         "design_seconds": round(submitted - started, 3),
         "ready_seconds": round(ready - started, 3),
         "run_seconds": round(monotonic() - ready, 3),
+        "first_draft_seconds": round(first_draft - started, 6),
+        "qualification_and_install_seconds": round(ready - confirmed, 6),
+        **({"redraft_seconds": round(redraft_seconds, 6)} if redraft_seconds is not None else {}),
         "design_confirmations": 2, "case_strategy_replies": 0,
         "case_strategy_in_same_submission": any(question["kind"] == "choice" for question in review["questions"]),
         "handoff_exports": 0, "handoff_imports": 0,
@@ -151,11 +166,41 @@ def _unified(workspace, graph, _studio_request, review_factory, service, timeout
     }
 
 
+def _same_source_noise(rows):
+    comparisons = {}
+    for name in [key.removesuffix("/baseline_a") for key in rows if key.endswith("/baseline_a")]:
+        left, right = (rows[f"{name}/baseline_{arm}"]["samples"] for arm in ("a", "b"))
+        pairs = list(zip(left, right, strict=True))
+        for first, second in pairs:
+            if first["sample"] != second["sample"]:
+                raise ValueError("A/A samples do not share the same pairing index")
+        valid = [(first, second) for first, second in pairs if "error" not in first and "error" not in second]
+        dimensions = {}
+        for field in ("first_draft_seconds", "redraft_seconds", "qualification_and_install_seconds", "run_seconds"):
+            if not valid:
+                dimensions[field] = {"status": "NOT_RUN"}
+                continue
+            baseline = statistics.median([first[field] for first, _ in valid])
+            deltas = sorted(abs(second[field] - first[field]) for first, second in valid)
+            limit = max(0.020, 0.05 * baseline)
+            p95 = deltas[ceil(len(deltas) * 0.95) - 1]
+            dimensions[field] = {
+                "baseline_p50_seconds": baseline,
+                "paired_absolute_delta_p50_seconds": statistics.median(deltas),
+                "paired_absolute_delta_p95_seconds": p95,
+                "limit_seconds": limit,
+                "status": "NOT_RUN" if len(valid) < 5 or len(valid) != len(pairs)
+                else ("PASS" if p95 <= limit else "FAIL"),
+            }
+        comparisons[name] = {"valid_pairs": len(valid), "attempted_pairs": len(pairs), "dimensions": dimensions}
+    return comparisons
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--samples", type=int, default=5)
-    parser.add_argument("--path", choices=("legacy", "unified", "paired"), default="legacy")
+    parser.add_argument("--path", choices=("legacy", "unified", "paired", "aa"), default="legacy")
     parser.add_argument("--timeout", type=int, default=90)
     parser.add_argument("--revision", help="Source revision recorded by an installed package when no Git checkout is present")
     parser.add_argument("--cold-studio-bridge", action="store_true", help="Open a fresh Studio bridge for each cold host session")
@@ -171,7 +216,15 @@ def main(argv=None):
     from test_graph_builder import data_graph
 
     measurements = {"legacy": _legacy, "unified": _unified}
-    paths = ("legacy", "unified") if args.path == "paired" else (args.path,)
+    if args.path == "aa":
+        from functools import partial
+
+        repeated = partial(_unified, measure_redraft=True)
+        measurements.update({"baseline_a": repeated, "baseline_b": repeated})
+    paths = {
+        "paired": ("legacy", "unified"),
+        "aa": ("baseline_a", "baseline_b"),
+    }.get(args.path, (args.path,))
     rows = {}
     args.output.parent.mkdir(parents=True, exist_ok=True)
     # Retain receipts even when a timed-out trial worker is still using the workspace.
@@ -214,13 +267,16 @@ def main(argv=None):
                             samples[path].append({"sample": index, "error": str(exc)})
                             print(f"{key}/{path}/{index}: {exc}", file=sys.stderr, flush=True)
             for path, measured in samples.items():
-                label = f"{key}/{path}" if args.path == "paired" else key
+                label = f"{key}/{path}" if len(paths) > 1 else key
                 rows[label] = {
                     "samples": measured,
                     "median_seconds": {
                         field: statistics.median([sample[field] for sample in measured]) if
                         all(field in sample for sample in measured) else None
-                        for field in ("design_seconds", "ready_seconds", "run_seconds")
+                        for field in ("design_seconds", "ready_seconds", "run_seconds", "first_draft_seconds",
+                                      "redraft_seconds", "qualification_and_install_seconds")
+                        if field in {"design_seconds", "ready_seconds", "run_seconds"}
+                        or any(field in sample for sample in measured)
                     },
                 }
                 print(label, rows[label]["median_seconds"], flush=True)
@@ -250,6 +306,8 @@ def main(argv=None):
             comparisons[key] = {"status": "PASS" if change >= 20 else "FAIL", "paired_ready_improvement_percent": change,
                                 "automated_processing_increase_percent": -change}
         report["comparison"] = comparisons
+    if args.path == "aa":
+        report["comparison"] = _same_source_noise(rows)
     args.output.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     return int(any("error" in sample for row in rows.values() for sample in row["samples"]))
 

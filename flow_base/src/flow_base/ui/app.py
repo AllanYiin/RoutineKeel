@@ -16,6 +16,7 @@ COLORS = {'background': '#F7F9FC', 'card': '#FFFFFF', 'text': '#172337',
           'muted': '#516074', 'accent': '#2864DC', 'success': '#167A53',
           'warning': '#A96900', 'error': '#BD3B43'}
 TERMINAL = {'succeeded', 'failed', 'cancelled', 'interrupted'}
+PROGRESS_POLL_MS = 300
 
 
 class DesktopApp:
@@ -30,11 +31,12 @@ class DesktopApp:
         self.preview = None
         self.original_image = self.display_image = None
         self.last_status = None
+        self.last_feedback = None
         self._build()
         self._refresh_workflows()
         self._refresh_history()
         self.root.after(100, self._drain_messages)
-        self.root.after(1000, self._poll_run)
+        self.root.after(PROGRESS_POLL_MS, self._poll_run)
 
     def _build(self):
         top = ttk.Frame(self.root, padding=10)
@@ -43,6 +45,7 @@ class DesktopApp:
         ttk.Button(top, text='開啟專案', command=self._choose_project).pack(side='right')
         self.project_label = ttk.Label(top, text=str(self.model.project_path), foreground=COLORS['muted'])
         self.project_label.pack(side='right', padx=12)
+        ttk.Button(top, text='匯入 n8n', command=self._open_n8n_import).pack(side='left', padx=14)
 
         panes = ttk.Panedwindow(self.root, orient='horizontal')
         panes.pack(fill='both', expand=True, padx=10, pady=(0, 10))
@@ -110,9 +113,14 @@ class DesktopApp:
         self.cancel_button = ttk.Button(actions, text='取消', command=self._cancel, state='disabled')
         self.cancel_button.pack(side='left')
         ttk.Label(center, text='計畫與進度', font=('Segoe UI', 10, 'bold')).pack(anchor='w')
+        self.run_title = ttk.Label(center, font=('Segoe UI', 18, 'bold'), foreground=COLORS['text'])
+        self.run_title.pack(anchor='w')
         self.progress_label = ttk.Label(center, text='尚未開始', foreground=COLORS['muted'])
         self.progress_label.pack(anchor='w', pady=4)
         self.plan_text = tk.Text(center, height=10, wrap='word', state='disabled')
+        self.plan_text.tag_configure('node_active', font=('Segoe UI', 10, 'bold'), foreground=COLORS['accent'])
+        self.plan_text.tag_configure('node_done', font=('Segoe UI', 10, 'bold'), foreground=COLORS['success'])
+        self.plan_text.tag_configure('node_error', font=('Segoe UI', 10, 'bold'), foreground=COLORS['error'])
         self.plan_text.pack(fill='both', expand=True)
 
         ttk.Label(right, text='已完成成果', font=('Segoe UI', 12, 'bold')).pack(anchor='w')
@@ -154,12 +162,19 @@ class DesktopApp:
             self.cancel_button.configure(state='disabled')
             self.export_button.configure(state='disabled')
             self.last_status = None
+            self.last_feedback = None
+            self.run_title.configure(text='')
             self.project_label.configure(text=str(self.model.project_path))
             self._refresh_workflows()
             self._refresh_history()
             self._write(self.error_text, '')
             self._write(self.plan_text, '')
             self.progress_label.configure(text='已開啟專案；請選擇工作流與輸入。')
+
+    def _open_n8n_import(self):
+        from .import_preview import ImportPreview
+
+        return ImportPreview(self.root, LocalUIModel(self.model.project_path))
 
     @contextmanager
     def _handle_callback_errors(self):
@@ -257,6 +272,9 @@ class DesktopApp:
             task, source, output, settings, offline))
 
     def _start(self):
+        title = next((item['title'] for item in self.available if item['id'] == self.selected_task), self.selected_task)
+        self.run_title.configure(text=title or '')
+        self.last_feedback = None
         self.progress_label.configure(text='正在提交工作…')
         self._background('start', self.model.start)
 
@@ -287,6 +305,9 @@ class DesktopApp:
                 ready = bool(plan.get('ready_to_prepare') and result.execution_spec_hash and not blocked)
                 self.start_button.configure(state='normal' if ready else 'disabled')
             elif name == 'start':
+                self.last_status = None
+                self.last_feedback = None
+                self._write(self.plan_text, '')
                 self.progress_label.configure(text=f'已提交 {result.run_id}；狀態：{result.status}')
                 self.cancel_button.configure(state='normal')
                 self.export_button.configure(state='normal')
@@ -295,10 +316,22 @@ class DesktopApp:
 
     def _poll_run(self):
         run_id = self.model.run_id
-        if run_id:
+        if run_id and self.last_status not in TERMINAL:
             with self._handle_callback_errors():
                 status = self.model.status(run_id)
                 state = status['execution_status']
+                live, feedback = self.model.feedback(run_id)
+                if feedback and feedback != self.last_feedback:
+                    self.last_feedback = feedback
+                    self.plan_text.configure(state='normal')
+                    self.plan_text.delete('1.0', 'end')
+                    for row in feedback:
+                        tag = {'succeeded': 'node_done', 'failed': 'node_error'}.get(row['event'], 'node_active')
+                        self.plan_text.insert('end', f"{row['label']}｜{row['step']}\n", tag)
+                    self.plan_text.see('end')
+                    self.plan_text.configure(state='disabled')
+                if live.get('workflow_title'):
+                    self.run_title.configure(text=live['workflow_title'])
                 if state != self.last_status:
                     self.last_status = state
                     events = self.model.service.list_run_events(run_id, limit=10)['events']
@@ -308,7 +341,7 @@ class DesktopApp:
                         self.cancel_button.configure(state='disabled')
                         self._show_run_details(run_id)
                         self._refresh_history()
-        self.root.after(1000, self._poll_run)
+        self.root.after(PROGRESS_POLL_MS, self._poll_run)
 
     def _refresh_history(self):
         self.history_list.delete(0, 'end')
@@ -327,6 +360,9 @@ class DesktopApp:
         run_id = self.history[selection[0]]['run_id']
         self.model.run_id = run_id
         self.last_status = None
+        self.last_feedback = None
+        self.run_title.configure(text='')
+        self._write(self.plan_text, '')
         self.export_button.configure(state='normal')
         self._show_run_details(run_id)
 

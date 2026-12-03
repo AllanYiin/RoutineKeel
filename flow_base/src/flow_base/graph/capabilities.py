@@ -17,34 +17,41 @@ from routinekeel_contracts.graph_validator import compatible, validate_blueprint
 
 from ..runtime import FlowError, digest
 from .base_steps import LOCAL_STEPS
+from .records import CAPABILITY as RECORD_CAPABILITY
+from .records import validate_mapping
 
-BUILTINS = {"text.copy": "string", "text.upper": "string", "json.identity": "json"}
+BUILTINS = {"text.copy": "string", "text.upper": "string", "json.identity": "json", RECORD_CAPABILITY: "object"}
 
 
 def unavailable(message, **details):
     raise FlowError("CAPABILITY_UNAVAILABLE", message, **details)
 
 
-def _host_path(workspace, configured):
+def _host_path(workspace, configured, *, local_files_only=False):
     if not configured:
         return None
     path = Path(configured)
+    if local_files_only and path.is_absolute():
+        from ..workflow_sources import checked_package_path
+
+        path = checked_package_path(path)
     if not path.is_absolute() or path.resolve().is_relative_to(Path(workspace).resolve()):
         unavailable("宿主能力目錄須來自資料工作區外的宿主設定。")
     return path
 
 
-def host_inventory_path(workspace):
+def host_inventory_path(workspace, *, local_files_only=False):
     # Only launcher configuration may name host-owned paths.
-    path = _host_path(workspace, os.environ.get("ROUTINEKEEL_HOST_CATALOG"))
+    path = _host_path(workspace, os.environ.get("ROUTINEKEEL_HOST_CATALOG"), local_files_only=local_files_only)
     if path is not None:
         return path
-    source = _host_path(workspace, os.environ.get("ROUTINEKEEL_HOST_SOURCES"))
-    return _host_path(workspace, source.with_name(source.name + ".catalog.json")) if source else None
+    source = _host_path(workspace, os.environ.get("ROUTINEKEEL_HOST_SOURCES"), local_files_only=local_files_only)
+    return (_host_path(workspace, source.with_name(source.name + ".catalog.json"), local_files_only=local_files_only)
+            if source else None)
 
 
-def read_host_inventory(workspace, *, refresh=True):
-    path = host_inventory_path(workspace)
+def read_host_inventory(workspace, *, refresh=True, local_files_only=False):
+    path = host_inventory_path(workspace, local_files_only=local_files_only)
     if path is None:
         return None
     try:
@@ -60,7 +67,11 @@ def read_host_inventory(workspace, *, refresh=True):
                 return None
             if path.stat().st_size > 2 * 1024**2:
                 unavailable("宿主能力目錄超過大小限制。")
-            data = json.loads(path.read_bytes())
+            with path.open('rb') as stream:
+                raw = stream.read(2 * 1024**2 + 1)
+            if len(raw) > 2 * 1024**2:
+                unavailable("宿主能力目錄超過大小限制。")
+            data = json.loads(raw)
         if data["version"] != 1 or not isinstance(data["tools"], dict):
             unavailable("宿主能力目錄格式無效。")
         expires = datetime.fromisoformat(data["expires_at"])
@@ -238,17 +249,20 @@ def resolve_task(node, workspace, *, offline=False, catalog=None):
             "resources": {"network": False, "model_calls": 0, "cost_micro_usd": 0},
         }
     elif node.capability in BUILTINS:
-        if node.parameters:
-            raise FlowError("GRAPH_UNSUPPORTED", "此內建工具只接受已宣告的輸入埠。")
         if node.capability_version != "1" or node.permissions or node.side_effect != "none":
             unavailable("內建工具版本、權限或副作用宣告不符。")
-        if len(node.inputs) != 1 or len(node.outputs) != 1:
-            unavailable("此內建工具需要單一輸入與輸出。")
-        source = next(iter(node.inputs.values())).port
-        target = next(iter(node.outputs.values()))
-        expected = GraphPort(type=BUILTINS[node.capability])
-        if not compatible(source, expected) or not compatible(source, target):
-            unavailable("內建工具與節點埠型別不符。")
+        if node.capability == RECORD_CAPABILITY:
+            validate_mapping(node)
+        else:
+            if node.parameters:
+                raise FlowError("GRAPH_UNSUPPORTED", "此內建工具只接受已宣告的輸入埠。")
+            if len(node.inputs) != 1 or len(node.outputs) != 1:
+                unavailable("此內建工具需要單一輸入與輸出。")
+            source = next(iter(node.inputs.values())).port
+            target = next(iter(node.outputs.values()))
+            expected = GraphPort(type=BUILTINS[node.capability])
+            if not compatible(source, expected) or not compatible(source, target):
+                unavailable("內建工具與節點埠型別不符。")
         description = {
             "provider": "builtin",
             "tool": node.capability,
@@ -348,16 +362,20 @@ def resolve_task(node, workspace, *, offline=False, catalog=None):
 
 
 def resolve_graph(payload, workspace, *, offline=False, admission=None, allow_waiting=False, planning_search=None,
-                  require_model_measurement=False):
+                  require_model_measurement=False, tool_snapshot=None):
     from .locking import read_lock
     from .model_budget import unverified_locked_model
     from .portable import graph_requirements, resolve_requirement
+    from .production_provenance import production_provider_rules
     from .qualification import graph_fingerprint
 
     graph, _ = validate_blueprint(payload)
     reviewed_tools = graph.provenance.get("design_review", {}).get("details", {}).get("tools", {})
     requirements = graph_requirements(graph)
-    observation = capability_observation(workspace, refresh=not offline) if requirements else None
+    provider_rules = production_provider_rules({"quality_contract": graph.quality_contract})
+    observation = None if callable(tool_snapshot) else tool_snapshot
+    if observation is None and requirements:
+        observation = tool_snapshot() if callable(tool_snapshot) else capability_observation(workspace, refresh=not offline)
     resolved, gaps, decisions = {}, [], []
     locked = None
     qualifications = {}
@@ -383,6 +401,7 @@ def resolve_graph(payload, workspace, *, offline=False, admission=None, allow_wa
             raise FlowError("CONTRACT_MISMATCH", f"工具執行位置與定稿不同：{key}（{expected} → {actual}）")
 
     def visit(body, prefix=""):
+        nonlocal observation
         for node in body.nodes:
             key = prefix + node.id
             if isinstance(node, Task):
@@ -391,7 +410,11 @@ def resolve_graph(payload, workspace, *, offline=False, admission=None, allow_wa
                     if rule is not None and node.capability in LOCAL_STEPS | MODEL_STEPS:
                         unavailable("底座通用步驟使用其固定的能力契約。")
                     if rule is None:
-                        binding = resolve_task(node, workspace, offline=offline)
+                        if (observation is None and callable(tool_snapshot)
+                                and node.capability not in LOCAL_STEPS and node.capability not in BUILTINS):
+                            observation = tool_snapshot()
+                        catalog = observation[0] if observation is not None else None
+                        binding = resolve_task(node, workspace, offline=offline, catalog=catalog)
                         locus = "host_mediated" if binding["provider"] == "desktop_host" else "local_runtime"
                         check_locus(key, locus)
                         resolved[key] = binding
@@ -402,6 +425,7 @@ def resolve_graph(payload, workspace, *, offline=False, admission=None, allow_wa
                             "observation": observation,
                             "workflow": graph.workflow.model_dump(mode="json"),
                             "planning_search": planning_search,
+                            "provider_rule": provider_rules[key] or {} if key in provider_rules else None,
                         }
                         decision, candidates = resolve_requirement(
                             key, node, rule, workspace,

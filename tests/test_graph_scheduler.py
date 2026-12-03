@@ -104,6 +104,38 @@ def test_checkpoint_recovers_after_process_interruption_without_repeating_other_
     )
 
 
+def test_pure_builtin_persists_running_before_output_without_separate_ready_write(tmp_path, monkeypatch):
+    from flow_base.graph import session as graph_session
+
+    runtime, plan, bindings = setup(tmp_path, data_graph())
+    session = GraphSession(runtime, "job_" + "4" * 32)
+    write = graph_session.atomic_json
+    compute = graph_session.pure_builtin_outputs
+    writes = []
+
+    def observe_write(path, value):
+        if path == session.path and value["audit"]:
+            last = value["audit"][-1]
+            writes.append((last["node_id"], last["event"]))
+        return write(path, value)
+
+    def observe_compute(tool, inputs, outputs):
+        persisted = read_json(session.path)
+        recent = persisted["audit"][-2:]
+        assert [row["event"] for row in recent] == ["ready", "running"]
+        assert recent[0]["node_id"] == recent[1]["node_id"]
+        return compute(tool, inputs, outputs)
+
+    monkeypatch.setattr(graph_session, "atomic_json", observe_write)
+    monkeypatch.setattr(graph_session, "pure_builtin_outputs", observe_compute)
+    result = GraphSession.begin(runtime, plan, {"inputs": {"text": "v"}}, tmp_path, bindings, key="4" * 32)
+    assert result["outputs"] == {"original": "v", "upper": "V"}
+    assert not any(event == "ready" for _, event in writes)
+    assert {(node, event) for node, event in writes if event == "running"} == {
+        ("copy", "running"), ("upper", "running"),
+    }
+
+
 def test_multiple_pending_review_tasks_resume_independently_and_cancel(tmp_path):
     graph = data_graph()
     review = {

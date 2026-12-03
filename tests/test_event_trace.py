@@ -65,6 +65,45 @@ def test_fsynced_event_survives_index_failure(tmp_path, monkeypatch):
         assert db.execute('SELECT count(*) FROM event_index').fetchone()[0] == 1
 
 
+def test_verified_event_positions_seek_without_decoding_history(tmp_path, monkeypatch):
+    recorder = EventRecorder(None, 'run_test', tmp_path / 'logs')
+    entries = [recorder.record('step.finished', attributes={'step_id': str(index)}) for index in range(24)]
+    first = recorder.read(limit=20)
+    start = first['next_position']
+    decoded = 0
+    original = recorder._decode_event
+
+    def track(raw):
+        nonlocal decoded
+        decoded += 1
+        return original(raw)
+
+    monkeypatch.setattr(recorder, '_decode_event', track)
+    second = recorder.read(cursor=start, limit=2)
+    assert [event['event_id'] for event in second['events']] == [row['event_id'] for row in entries[20:22]]
+    assert decoded == 4  # Verify the anchor, read two events, then look ahead once.
+    assert second['has_more'] and not second['reset_required']
+    with pytest.raises(FlowError, match='游標不屬於'):
+        recorder.read(cursor={**start, 'run_id': 'other'})
+
+
+def test_event_position_recovers_after_rotation_then_resets_if_expired(tmp_path):
+    recorder = EventRecorder(None, 'run_test', tmp_path / 'logs', max_bytes=1024, max_segments=2)
+    first = recorder.record('step.started', attributes={'step_id': 'first'})
+    start = recorder.read()['next_position']
+    for index in range(3):
+        recorder.record('step.finished', attributes={'step_id': f'step_{index}'})
+    after_rotation = recorder.read(cursor=start, limit=1)
+    assert not after_rotation['reset_required']
+    assert after_rotation['events'][0]['attributes']['step_id'] == 'step_0'
+
+    for index in range(30):
+        recorder.record('step.finished', attributes={'step_id': f'next_{index}'})
+    after_expiration = recorder.read(cursor=start)
+    assert after_expiration['truncated'] and after_expiration['reset_required']
+    assert after_expiration['events'] and all(row['event_id'] != first['event_id'] for row in after_expiration['events'])
+
+
 def test_failed_preoperation_event_prevents_operation(tmp_path, monkeypatch):
     recorder = EventRecorder(None, 'run_test', tmp_path / 'logs')
     called = []

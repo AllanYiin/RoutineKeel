@@ -57,6 +57,8 @@ RoutineKeel 想解決的是這段「從作者的方法到他人能穩定使用�
 
 整包啟動器依包內的 `product-requirements.txt` 準備鎖定相依。首次下載需要連線，已有齊備快取的工作區可以離線準備。
 
+0.4.6 整合候選內含字幕工作流 0.5.3。這份候選已完成 Windows 與 WSL 的整包安裝及本機黑箱走查。最新候選的原生 Linux、macOS 與正式發行證明各有獨立驗收。要升級舊工作區，先用啟動器取得預覽及當次範圍。 [支援範圍](flow_base/docs/known-issues.md) · [升級與回復](flow_base/docs/user-guide.md#升級舊工作區)
+
 ### 快速開始
 
 1. 在 `RoutineKeel/` 根目錄開啟下表入口，準備 Studio 與底座共用的 Python 環境。
@@ -142,6 +144,8 @@ RoutineKeel 想解決的是這段「從作者的方法到他人能穩定使用�
 綁定方式與限制見 [底座完整說明](flow_base/README.md)。
 
 ## 更新、搬移與分享
+
+要從 n8n 移入流程，可在本機工作台點選「匯入 n8n」，或請宿主預覽工作區內的 n8n JSON。先看遮蔽的 TD 流程圖與診斷，再開啟同一筆 Studio 草案。已驗證的單筆對映沿原工作完成初稿、定稿、試做與安裝。[n8n 匯入步驟](workflow_studio/docs/host-conversation.md#匯入-n8n-json) · [圖義及驗收](docs/specs/workflow-efficiency-and-import/verification.md)
 
 要交給別人使用時，請宿主「匯出分享」特定已定稿工作流。檢視分享內容與存放位置，確認後會得到 `workflow.zip`。接收端在自己的工作區匯入，重新核對當地工具和權限。手上已有舊版工作流來源 ZIP 時，可透過同一工作流入口匯入及校閱。[分享操作](flow_base/docs/user-guide.md#分享工作流) · [工作流來源匯入](workflow_studio/docs/host-conversation.md#匯入已保存的工作流來源)
 

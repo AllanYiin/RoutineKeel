@@ -9,6 +9,9 @@ from pydantic import ValidationError
 STANDARD = {
     'WORKFLOW_CHECK_FAILED': ('configuration', 'error', '關鍵輸出檢核未通過', '步驟輸出超出這版工作流確認的驗收條件。',
                               ['查看失敗步驟及其檢核紀錄。', '檢查輸入後回修該步驟。'], 'manual', ['step', 'check_ids']),
+    'TEST_FAILED': ('execution', 'error', '試做驗收未通過', '案例未通過已確認的驗收條件，或目前缺少可核對的品質判定。',
+                    ['查看各案例的試做結果與未通過原因。', '保留原收據，修正草稿或驗收條件後重跑該案例集。'],
+                    'after_fix', ['case_executed', 'measurements']),
     'DOCUMENT_QUERY': ('input', 'error', '文件查詢條件需要修正', '查詢文字、方式或文件範圍未通過檢查。',
                        ['核對查詢文字及選取的文件。', '修正查詢條件後重試。'], 'after_fix', ['validation_issue']),
     'DOCUMENT_EVIDENCE_LIMIT': ('input', 'error', '查詢證據不足', '現有的來源、查詢或證據上限無法提供必要引用。',
@@ -75,6 +78,10 @@ STANDARD = {
                                        ['預覽新版套件並核對工作流版本。', '確認差異後，以工作流更新介面採用。'], 'manual', ['workflow_id', 'version']),
     'ADAPTER_INPUT_REJECTED': ('input', 'error', 'Adapter 拒絕輸入', '案例或執行資料不符合 Adapter 可接受的內容。',
                               ['核對資料埠與欄位格式。', '保留原案例的預期結果並修正輸入或 Adapter。'], 'after_fix', ['capability_id']),
+    'ADAPTER_EXECUTION_FAILED': ('execution', 'error', 'Adapter 執行失敗', 'Adapter 回報已宣告的執行失敗。',
+                                 ['核對本機運算與相同版本的資格結果。'], 'after_fix', ['capability_id']),
+    'ADAPTER_SDK_UNSUPPORTED': ('configuration', 'error', 'Adapter SDK 版本不相容', '此底座不支援套件宣告的 SDK 版本。',
+                                ['選擇受支援的 Adapter 版本，或更新底座後重驗。'], 'after_fix', ['capability_id']),
     'ADAPTER_TIMEOUT': ('execution', 'error', 'Adapter 執行逾時', '隔離執行未在已設定的時間內完成。',
                         ['核對案例規模與 Adapter 的執行行為。', '保留逾時證據，修訂方案後重驗。'], 'after_fix', ['capability_id']),
     'TOOLCHAIN_CONSTRUCTION_BLOCKED': ('environment', 'error', 'Adapter 建置未驗收', 'Adapter 來源、資料埠或隔離執行器不符合受信配方。',
@@ -83,6 +90,20 @@ STANDARD = {
                           ['保留藍圖草稿並檢查節點種類。', '使用支援該版本的底座重新驗證。'], 'after_fix', ['blueprint_schema_version']),
     'GRAPH_INVALID': ('configuration', 'error', '流程圖驗證失敗', '流程圖的型別、依賴或路徑無法成立。',
                       ['查看錯誤指出的來源或匯合節點。', '修訂草稿並重新驗證。'], 'after_fix', ['validation_issue']),
+    'IMPORT_NOT_FOUND': ('input', 'error', '找不到來源匯入校閱', '目前工作區沒有對應的來源匯入紀錄。',
+                         ['核對匯入識別碼與工作區。', '如已更換來源，重新選取檔案並保存校閱。'], 'after_fix', ['import_id']),
+    'IMPORT_SOURCE_CHANGED': ('state', 'warning', '來源已更新', '目前檔案和已校閱的來源無法對帳。',
+                              ['重新選取來源與校閱結構。', '使用新的請求識別碼保留本次變更。'], 'after_fix', ['import_id']),
+    'IMPORT_SOURCE_INVALID': ('input', 'error', '來源檔案不符', '匯入需要工作區內可解析的 n8n JSON。',
+                              ['選取實際匯出的原始 JSON。', '核對編碼、重複鍵及來源路徑。'], 'after_fix', ['source_path']),
+    'IMPORT_SOURCE_LIMIT': ('input', 'error', '來源超過匯入上限', '檔案大小、節點、連線或巢狀深度超過上限。',
+                            ['在 n8n 將流程拆成可獨立校閱的段落，再重新匯出。'], 'after_fix', ['source_limit']),
+    'IMPORT_SOURCE_UNAVAILABLE': ('input', 'error', '無法讀取來源', '來源檔案無法安全開啟或讀取中途已變更。',
+                                  ['確認檔案及所在資料夾可讀，關閉正在覆寫的工具後重新預覽。'], 'after_fix', ['source_path']),
+    'IMPORT_UNSUPPORTED_SEMANTIC': ('configuration', 'warning', '來源流程需要修訂', '目前對映缺少此節點、分支或版本的等價證據。',
+                                    ['回到原匯入校閱查看受影響位置。', '以受支援的流程修訂草案並重新確認。'], 'after_fix', ['import_id']),
+    'IMPORT_DISABLED': ('configuration', 'warning', '來源匯入暫停', '目前設定關閉 n8n 匯入或單筆對映。',
+                        ['查看既有校閱與工作，或依維護指南核對匯入設定。'], 'manual', ['import_profile']),
     'STUDIO_UNAVAILABLE': ('environment', 'error', '訪談服務無法啟動', '未收到本機 Studio 的有效回覆。',
                            ['用發行包的 Studio 啟動器準備環境。', '確認本機 Studio Python 路徑及版本。'], 'after_fix', ['studio_environment']),
     'STUDIO_TIMEOUT': ('execution', 'error', '訪談服務回覆逾時', '目前無法確認訪談操作是否已經保存。',
@@ -127,16 +148,20 @@ STANDARD = {
 
 # Every base FlowError code is explicit here; tests compare this list with source.
 GROUPS = {
-    'INPUT_NOT_FOUND': '''FLOW_UNKNOWN INPUT_MISSING RUN_UNKNOWN EXECUTION_UNKNOWN TASK_UNKNOWN RESOURCE_MISSING DIAGNOSTIC_UNKNOWN DELIVERY_UNKNOWN''',
+    'INPUT_NOT_FOUND': '''FLOW_UNKNOWN INPUT_MISSING RUN_UNKNOWN EXECUTION_UNKNOWN TASK_UNKNOWN RESOURCE_MISSING DIAGNOSTIC_UNKNOWN DELIVERY_UNKNOWN
+        CONVERSATION_CASE_UNKNOWN''',
     'INVALID_CONFIGURATION': '''API_KEY_MISSING BUDGET_EXHAUSTED INTENT_CONFIG INTENT_PARAMETER INTENT_TASK INTENT_TRUNCATED
         OUTPUT_CONFLICT OUTPUT_LAYOUT PREFLIGHT_BLOCKED PROCESS_ARGUMENTS PROFILE_COLLISION PROFILE_INVALID
         ROUTER_DISABLED ROUTER_NOT_CONFIGURED RUN_SPEC_INVALID RUN_SPEC_MISMATCH TASK_ACTION_PARAMETERS
-        TASK_CONFIG TASK_ACTION_UNKNOWN TASK_CAPABILITY USAGE_REQUEST_ID INPUT_OR_ENVIRONMENT''',
+        TASK_CONFIG TASK_ACTION_UNKNOWN TASK_CAPABILITY USAGE_REQUEST_ID INPUT_OR_ENVIRONMENT
+        CONVERSATION_CASE_REQUIRED CONVERSATION_CASE_SCOPE_INVALID CONVERSATION_PREVIEW_REQUIRED CONVERSATION_QUEUE_REQUIRED
+        HOST_USER_EVENT_REQUIRED QUALITY_PENDING PRODUCTION_DESIGN_REVIEW_REQUIRED FORMAL_CASE_RECEIPT_REQUIRED
+        PRODUCTION_PROVIDER_BINDING_REQUIRED''',
     'DISK_SPACE_INSUFFICIENT': '''DISK_SPACE''',
     'RESOURCE_INTEGRITY_FAILED': '''ARCHIVE_INVALID ARTIFACT_LINK ARTIFACT_MISSING ARTIFACT_PATH ARTIFACT_SET_INVALID
         RESOURCE_HASH RESOURCE_REDIRECT RESOURCE_SIZE TASK_ARCHIVE TASK_INTEGRITY''',
     'DEPENDENCY_UNAVAILABLE': '''DOWNLOAD_FAILED ENV_INVALID ENV_MISSING OFFLINE_LLM OFFLINE_RESOURCE_MISSING
-        PROFILE_MISSING SUPERVISOR_HEARTBEAT TASK_PREPARE UV_MISSING PLAN_NO_STATE''',
+        PROFILE_MISSING SUPERVISOR_HEARTBEAT TASK_PREPARE UV_MISSING PLAN_NO_STATE WORKFLOW_NOT_READY''',
     'PROCESS_START_FAILED': '''PROCESS_START SUPERVISOR_IDENTITY SUPERVISOR_START''',
     'WORKER_TIMEOUT': '''PROCESS_TIMEOUT''',
     'WORKER_CRASHED': '''PROCESS_FAILED''',
@@ -144,7 +169,8 @@ GROUPS = {
     'STATE_CONFLICT': '''BUSY DB_BUSY DELIVERY_CONFLICT HUMAN_REVIEW_PRESENT IDEMPOTENCY_CONFLICT LLM_UNCERTAIN
         OUTPUT_EXISTS PROCESS_CANCELLED RUN_CANCEL_REQUESTED RUN_CONTEXT_MISMATCH RUN_CONTEXT_REQUIRED
         STATE_CONFLICT TASK_AMBIGUOUS TASK_DUPLICATE TASK_RESTART INTERRUPTED
-        SCHEMA_BACKUP_INVALID SCHEMA_MISMATCH SCHEMA_TOO_NEW RETRY_UNSAFE''',
+        SCHEMA_BACKUP_INVALID SCHEMA_MISMATCH SCHEMA_TOO_NEW RETRY_UNSAFE PREFLIGHT_STALE
+        CONVERSATION_CASE_STATE_INVALID CONVERSATION_CASE_EVENT_CONFLICT''',
     'DELIVERY_FAILED': '''DELIVERY_INCOMPLETE DELIVERY_INVALID DELIVERY_PATH DELIVERY_RECOVERY_REQUIRED
         DELIVERY_REQUIRED DELIVERY_RUN_ID DELIVERY_STAGE_EXISTS DELIVERY_TRANSACTION_EXISTS
         DELIVERY_VERSION_EXISTS''',
@@ -222,6 +248,7 @@ SPECIFIC = {
     'EVENT_LOCK_TIMEOUT': ('事件紀錄被另一程序占用過久。', ['確認同一 Run 的其他程序狀態後重試。']),
     'GC_PATH': ('清理候選含不安全連結或越界路徑。', ['保留候選，先檢查目錄與 symlink。']),
     'RETRY_UNSAFE': ('原輸入、流程版本或副作用狀態不足以證明重試安全。', ['重新檢查計畫，由使用者明確提交新 Run。']),
+    'PREFLIGHT_STALE': ('工作流套件、環境觀測或預檢有效期限已改變。', ['重新執行工作流套件預檢。']),
     'PLAN_SIDE_EFFECT': ('流程在計畫階段嘗試執行會改動狀態的操作。', ['請維護者修正 Adapter.plan，只保留唯讀檢查。']),
     'PLAN_PROBE_FAILED': ('隔離計畫程序未能完成。', ['保留本次錯誤編號，檢查流程包與本機環境。']),
 }

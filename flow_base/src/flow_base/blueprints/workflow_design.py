@@ -25,9 +25,14 @@ from .workflow_draft_review import (
     confirmed_draft,
     diagram_hash,
     draft_scope,
+    projection_page,
+    projection_summary,
     require_draft_confirmation,
+    saved_projection,
 )
 from .workflow_questions import collect_answers, confirmed_choices, reviewed_questions
+from .workflow_source_import import OPERATIONS as SOURCE_IMPORT_OPERATIONS
+from .workflow_source_import import prepare_imported_source, source_import
 
 WORK_ID = re.compile(r"design_[a-f0-9]{32}")
 RECOVERY_ID = re.compile(r"completion_[a-f0-9]{32}")
@@ -39,10 +44,8 @@ STUDIO_WRITES = {
 }
 
 
-def _tool_inventory(workspace):
-    from ..graph.capabilities import capability_observation
-
-    tools, observed = capability_observation(workspace.root)
+def _tool_inventory(snapshot):
+    tools, observed = snapshot
     fields = ("source_id", "server", "version", "provider_tool", "input_schema", "output_schema",
               "available", "allowed", "permissions", "side_effect", "receipt_id")
     return {
@@ -74,14 +77,20 @@ def _host_contract(workspace):
             "start_update": "workflow_id of the currently installed workflow, optional name/task, and request_id",
             "questions": "work_id, optional domains",
             "reply": "text response with question_id, domain, and the actual user_text",
-            "prepare": "Draft the workflow. Display its Mermaid flowchart in the conversation after every process change.",
+            "prepare": (
+                "Read the design skill section and prepare the workflow before discovering tools. "
+                "For every user revision suggestion, follow the user-level Mermaid skill, set "
+                "reopen_draft=true, and display the full current flowchart and draft sections."
+            ),
             "confirm_draft": "Record approval of the displayed Mermaid and draft sections before tool discovery or tests.",
             "plan_tools": "Preview tool bindings and configured sources after draft approval.",
             "review": "Prepare final Mermaid with bindings, glossary, base steps, error handling and acceptance.",
             "review_section": "read by work_id, section, offset and optional pinned revision before showing its hash",
+            "review_diagram": "Read a pinned semantic diagram page or request format=mermaid for its full source.",
             "answer": "question_id, scope_hash, value, and actual user_text",
             "submit_for_finalization": "Use submit_for_finalization_example with current review values and the actual reply.",
             "status": "work_id for the current decisions, unresolved work and evidence",
+            "revise": "Revise a blocked finalization in the same work; use reopen_draft=true for user feedback.",
             "history": "Use limit and after_revision for a compact revision index. Reuse through_revision across pages. Read one saved snapshot with revision.",
             "resolve": "work_id, finalization_revision, action, and required scoped evidence. Use refresh_environment after repairing a tool or adapter prerequisite.",
             "preview_install": "work_id for the finalized release and its installation scope",
@@ -93,12 +102,21 @@ def _host_contract(workspace):
             "export_share": "work_id, work revision, preview scope_hash, approved_skills, and actual user_text",
             "import_share": "archive inside the receiving workspace, intent, and request_id",
             "import_workflow": "older workflow design ZIP inside the workspace, intent, and request_id",
+            "preview_import_source": "Read a redacted n8n JSON from a workspace-relative path with a request_id.",
+            "apply_import_source": "Open an editable design with import_id, expected_revision, report_sha256 and request_id.",
+            "prepare_imported_source": "Prepare the qualified single-item n8n mapping in its linked work. Use work_id, expected_revision, report_sha256 and request_id, then present the draft for ordinary approval.",
+            "import_source_status": "Read the saved redacted review and linked work by import_id.",
+            "cancel_import_source": "Cancel an unopened review by import_id, expected_revision, report_sha256 and request_id.",
             "preview_import_bindings": "show the receiving workspace's bindings, gaps and questions for the imported work",
             "confirm_import_bindings": "expected_revision, request_id, preview scope_hash, actual user_text and local answers",
             "preview_purge": "workflow_id or design work_id and optional extra_files for the deletion scope",
             "purge": "same selector and extra_files, scope_hash and the exact confirmation from preview_purge",
         },
         "host_only_tools": "The connected host provides its authorized tools and returns evidence.",
+        "formal_execution": (
+            "Use the managed case and bound workflow for formal work. When blocked, follow next_action "
+            "on the original work. Never run a substitute directly from the host or present its output as formal."
+        ),
         "prepare_example": {
             "expected_revision": 1, "request_id": "prepare-text-example",
             "graph": {
@@ -179,6 +197,10 @@ def _save(store, current, changes, request_id, request_hash, *, handoff=None, re
 
 def _save_approval(store, state, approval, request_id, request_hash, *, field):
     evidence = {"scope_hash": approval["scope_hash"], "user_reply_sha256": digest(approval["user_text"])}
+    if "projection_sha256" in approval:
+        evidence["projection_sha256"] = approval["projection_sha256"]
+    if proof := approval.get("host_approval"):
+        evidence["host_approval"] = proof
     if field == "installation_approval":
         evidence.update(build_id=state["finalized"]["build_id"], package_sha256=approval["archive_sha256"])
     scope, intent = store.begin_handoff(
@@ -189,6 +211,18 @@ def _save_approval(store, state, approval, request_id, request_hash, *, field):
         parents.append(state["handoff_receipt_id"])
     return _save(store, state, {field: approval}, request_id, request_hash,
                  handoff=(scope, parents, evidence), receipt_slot=field)
+
+
+def _design_host_approval(service, state, operation, request_hash, user_text):
+    if service.user_turn_source is None:
+        return {}
+    from ..core.conversation_cases import cases_for
+
+    proof = cases_for(service).attest(
+        "workflow_design." + operation, state["work_id"],
+        {"revision": state["revision"], "request_sha256": request_hash}, user_text,
+    )
+    return {"host_approval": proof}
 
 
 def _studio_handoff(service, store, work_id, request_id, request_hash, operation, params):
@@ -239,6 +273,13 @@ def _public(state):
         diagram = proposal["design_review"]["final_diagram"] if is_final_review else proposal["draft_design"]["diagram"]
         diagram_fields = {f"{kind}_diagram_sha256": diagram_hash(diagram),
                           "mermaid_markdown": f"```mermaid\n{diagram}\n```"}
+        projection = saved_projection(proposal, kind)
+        if projection is not None:
+            diagram_fields["diagram_projection"] = projection_summary(projection)
+        paged = (state.get("presentation") == "conversation"
+                 and diagram_fields.get("diagram_projection", {}).get("paged_review", False))
+        if paged:
+            diagram_fields.pop("mermaid_markdown")
         public["design_stage"] = (
             ("final_review_required" if is_final_review else "tool_selection")
             if state.get("draft_confirmation") else "draft_review_required"
@@ -269,9 +310,12 @@ def _public(state):
             public["proposal"].update(diagram_fields)
             public["proposal"]["review_sections"] = sections
             if is_final_review:
-                public["proposal"]["final_diagram"] = diagram
+                if not paged:
+                    public["proposal"]["final_diagram"] = diagram
             else:
-                fields = ("diagram", "steps")
+                fields = () if paged else ("diagram",)
+                if not paged or state.get("draft_confirmation"):
+                    fields += ("steps",)
                 if state.get("draft_confirmation"):
                     fields += ("variables", "tools", "research_requests", "next_questions")
                 public["proposal"]["draft_design"] = {
@@ -418,7 +462,10 @@ def _request_install(service, store, state, body, request_id, request_hash):
         from ..evolution.proposals import from_design
 
         from_design(service, {**state, "intent": "install"})
-    approval = {**body, "reference": preview["reference"], "archive_sha256": preview["archive_sha256"]}
+    approval = {
+        **body, "reference": preview["reference"], "archive_sha256": preview["archive_sha256"],
+        **_design_host_approval(service, state, "install", request_hash, body["user_text"]),
+    }
     state = _save_approval(store, state, approval, request_id, request_hash, field="installation_approval")
     return _view(service, store, state, install_workflow_design(service, store, state))
 
@@ -534,7 +581,7 @@ def _prepare_revision(service, store, state, body, request_id, request_hash):
     }, "prepare", {**body, "lineage": lineage}, request_id, request_hash)
 
 
-def _studio_write(service, store, state, operation, body, request_id, request_hash):
+def _studio_write(service, store, state, operation, body, request_id, request_hash, *, studio_operation=None):
     require(state["status"] in {"drafting", "needs_review"}, "此設計已送交定稿。")
     params = {
         **body,
@@ -542,6 +589,10 @@ def _studio_write(service, store, state, operation, body, request_id, request_ha
         "expected_revision": state["studio_revision"],
         "request_id": request_id,
     }
+    reopen_draft = False
+    if operation == "prepare":
+        reopen_draft = params.pop("reopen_draft", False)
+        require(type(reopen_draft) is bool, "reopen_draft 須為布林值。")
     if operation == "review":
         params["draft_id"] = state["proposal"]["proposal_id"]
     if operation == "prepare" and state.get("base_version") and not state.get("revision_changes"):
@@ -559,7 +610,7 @@ def _studio_write(service, store, state, operation, body, request_id, request_ha
                 "從已定稿版本改版時須保留工作流識別並提高版本和修訂。")
         params["lineage"] = {"base_source_hash": base["source_sha256"], "improvement_id": digest(state["work_id"])}
     outcome, studio_revision, handoff = _studio_handoff(
-        service, store, state["work_id"], request_id, request_hash, STUDIO_WRITES[operation], params,
+        service, store, state["work_id"], request_id, request_hash, studio_operation or STUDIO_WRITES[operation], params,
     )
     updates = {
         "status": "needs_review" if operation == "review" else "drafting",
@@ -568,9 +619,19 @@ def _studio_write(service, store, state, operation, body, request_id, request_ha
     }
     if operation == "prepare":
         updates["workflow_id"] = outcome["graph"]["workflow"]["id"]
+        if source := state.get("source_import"):
+            if studio_operation == "prepare_n8n_draft":
+                updates["source_import"] = {
+                    **source, "mapping_status": "exact", "mapped_graph_sha256": digest(outcome["graph"]),
+                }
+            else:
+                updates["source_import"] = {key: value for key, value in source.items() if key != "mapped_graph_sha256"}
+                updates["source_import"]["mapping_status"] = "edited"
         confirmation = state.get("draft_confirmation")
         updates["draft_confirmation"] = (
-            confirmation if confirmation and confirmation["scope_hash"] == draft_scope(outcome) else None
+            confirmation
+            if not reopen_draft and confirmation and confirmation["scope_hash"] == draft_scope(outcome)
+            else None
         )
     if operation == "review":
         questions = reviewed_questions(service.workspace, state, outcome)
@@ -695,9 +756,11 @@ def _confirm_import_bindings(service, store, state, body, request_id, request_ha
     answers = body.get("answers", [])
     recorded = collect_answers({"questions": questions}, {}, answers) if answers else {}
     require(all(row["key"] in recorded for row in questions), "請先確認各待選工具及驗收方式。")
+    host_approval = _design_host_approval(service, state, "confirm_import_bindings", request_hash, body["user_text"])
     state = _save(store, state, {
         "status": "finalizing", "confirmation_text": body["user_text"],
         "import_binding_scope": preview["scope_hash"], "confirmed_choices": confirmed_choices(questions, recorded),
+        **({"import_binding_host_approval": host_approval["host_approval"]} if host_approval else {}),
     }, request_id, request_hash)
     return _view(service, store, state, _start_completion(service, state))
 
@@ -708,14 +771,17 @@ def _plan_draft_tools(service, state, body):
         raise FlowError("REVISION_CONFLICT", "設計已更新，請使用目前版次。")
     require(state["status"] in {"drafting", "needs_review"}, "定稿後請沿原工作補強工具。")
     require_draft_confirmation(state)
+    from ..graph.capabilities import capability_observation
+
     proposal = dict(state["proposal"])
-    design_preflight(proposal, service.workspace.root)
+    snapshot = capability_observation(service.workspace.root)
+    design_preflight(proposal, service.workspace.root, tool_snapshot=snapshot)
     return {
         "work_id": state["work_id"], "revision": state["revision"],
         "build_preflight": proposal["build_preflight"],
         "variables": proposal["draft_design"]["variables"],
         "research_requests": proposal["draft_design"]["research_requests"],
-        **_tool_inventory(service.workspace),
+        **_tool_inventory(snapshot),
     }
 
 
@@ -769,8 +835,11 @@ def workflow_design(service, operation, work_id=None, payload=None):
 
         return manage_purge(service, operation, work_id, body)
     if (runtime.home / "workflow_purge_pending.json").is_file():
-        require(operation in {"history", "questions", "review_section", "preview_share", "preview_install",
-                              "preview_import_bindings"}, "請先接續尚未完成的工作流清除。")
+        require(operation in {"history", "questions", "review_section", "review_diagram", "preview_share", "preview_install",
+                              "preview_import_bindings", "import_source_status"}, "請先接續尚未完成的工作流清除。")
+    if operation in SOURCE_IMPORT_OPERATIONS:
+        require(work_id is None, "請用來源匯入識別碼查詢。")
+        return source_import(service, store, operation, body)
     if operation in {"preview_rollback", "rollback"}:
         from .workflow_rollback import manage_rollback
 
@@ -780,7 +849,7 @@ def workflow_design(service, operation, work_id=None, payload=None):
         return _resume_existing_work(service, store, operation, work_id, body)
     request_id = body.pop("request_id", None)
     expected = body.pop("expected_revision", None)
-    observing = operation in {"status", "questions", "history", "review_section", "preview_share", "preview_install",
+    observing = operation in {"status", "questions", "history", "review_section", "review_diagram", "preview_share", "preview_install",
                              "preview_import_bindings", "plan_tools"}
     require(observing or (
         isinstance(request_id, str) and request_id.strip() and len(request_id) <= 96
@@ -801,6 +870,13 @@ def workflow_design(service, operation, work_id=None, payload=None):
         state = store.observe(work_id)
         require(state is not None, "找不到這項工作流設計。")
         return _read_history(store, state, body)
+    if operation == "review_diagram":
+        require(set(body) <= {"view", "revision", "cursor", "limit", "format"}, "流程圖校閱查詢參數不符。")
+        state = store.observe(work_id)
+        require(state is not None, "找不到這項工作流設計。")
+        if "revision" in body:
+            state = _observed_revision(store, state, body["revision"])
+        return projection_page(state, body)
 
     with runtime.state_lock("workflow-design:" + work_id, timeout=10):
         state = store.observe(work_id)
@@ -901,6 +977,7 @@ def workflow_design(service, operation, work_id=None, payload=None):
             raise FlowError("REVISION_CONFLICT", "設計工作已更新，請先取得目前版次。")
         if operation == "confirm_draft":
             confirmation = confirmed_draft(state, body)
+            confirmation.update(_design_host_approval(service, state, operation, request_hash, body["user_text"]))
             return _public(_save_approval(store, state, confirmation, request_id, request_hash, field="draft_confirmation"))
         if operation == "confirm_import_bindings":
             return _confirm_import_bindings(service, store, state, body, request_id, request_hash)
@@ -919,8 +996,14 @@ def workflow_design(service, operation, work_id=None, payload=None):
             require(state["status"] == "finalizing" and state.get("source_id") and state.get("project_id"),
                     "請指定可使用 Studio 修訂的定稿工作。")
             return _prepare_revision(service, store, state, body, request_id, request_hash)
+        if operation == "prepare_imported_source":
+            return prepare_imported_source(service, store, state, body, request_id, request_hash)
         if operation in STUDIO_WRITES:
             require("project_id" not in body, "設計專案由原工作決定。")
+            if operation == "prepare" and isinstance(body.get("graph"), dict):
+                provenance = body["graph"].get("provenance")
+                require(not isinstance(provenance, dict) or "source_import" not in provenance,
+                        "請使用原匯入工作建立具來源對映的草案。")
             if operation == "review":
                 require(set(body) == {"review"} and state.get("proposal"), "請先準備工作流草稿。")
                 require_draft_confirmation(state)
@@ -979,11 +1062,15 @@ def workflow_design(service, operation, work_id=None, payload=None):
             if body["decision"] == "approve":
                 require(all(row["key"] in recorded for row in questions),
                         "請在送交定稿前完成本版工具及驗收方式的選擇。")
+            host_approval = _design_host_approval(service, state, operation, request_hash, body["user_text"])
             approved, studio_revision, handoff = _studio_handoff(
                 service, store, work_id, request_id, request_hash, "confirm_workflow_submission",
                 {**body, "project_id": state["project_id"], "expected_revision": state["studio_revision"],
                  "request_id": request_id},
             )
+            if host_approval:
+                scope, parents, evidence = handoff
+                handoff = (scope, parents, {**evidence, **host_approval})
             if approved["status"] == "declined":
                 return _public(_save(store, state, {
                     "status": "drafting", "proposal": None, "studio_revision": studio_revision,

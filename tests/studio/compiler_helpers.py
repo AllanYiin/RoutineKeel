@@ -27,6 +27,8 @@ def build_ir(tmp_path, payload=None, policy=None):
 
 def runtime_python():
     # Independent Runtime environment is intentional: generated wheels must not need Studio.
+    if configured := os.environ.get("ROUTINEKEEL_RUNTIME_PYTHON"):
+        return configured
     candidate = (
         ROOT / "flow_base/.venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
     )

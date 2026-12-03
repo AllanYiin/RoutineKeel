@@ -110,7 +110,7 @@ def unpack_workflow_source(path, raw):
             n.endswith("/workflow.definition.json") for n in archive.namelist()
         )
     if executable:
-        manifest, files, _, _ = _read_archive(path)
+        manifest, files, _, _ = _read_archive(path, raw=raw)
         with zipfile.ZipFile(io.BytesIO(files[manifest.package])) as wheel:
             item = wheel.getinfo(manifest.python_module + "/source.blueprint")
             require(item.file_size <= MAX_ZIP, "藍圖來源過大")
@@ -119,8 +119,11 @@ def unpack_workflow_source(path, raw):
     return raw, suggested
 
 
-def import_source(ws, path):
-    raw, suggested = unpack_workflow_source(path, read_archive(path))
+def import_source(ws, path, *, expected_sha=None):
+    raw = read_archive(path)
+    if expected_sha is not None and hashlib.sha256(raw).hexdigest() != expected_sha:
+        raise FlowError("PREFLIGHT_STALE", "套件已變更，請重新預檢。")
+    raw, suggested = unpack_workflow_source(path, raw)
     src = _draft_source(raw)
     folder = draft_dir(ws, src["source_hash"])
     with package_lock(ws):
@@ -284,7 +287,8 @@ def pack(directory, src, plan, raw, resolution, ir, registry):
 
 
 def verify(ws, key, resolution, cases, *, build_id=None, coverage=None, offline=False,
-           deferred_acceptance=None, plan_in_trial=False, deadline=None):
+           deferred_acceptance=None, plan_in_trial=False, deadline=None, collect_cases=False,
+           expected_cases_sha256=None):
     from time import monotonic
 
     require(deadline is None or monotonic() < deadline, "隔離試做已達時間上限。")
@@ -312,7 +316,7 @@ def verify(ws, key, resolution, cases, *, build_id=None, coverage=None, offline=
                 deferred_acceptance=deferred_acceptance,
             )
             if deferred_acceptance is None:
-                gaps = trial_case_gaps(cases, ir["outputs"])
+                gaps = trial_case_gaps(cases, ir["outputs"], allow_expected_error=collect_cases)
                 require(not gaps, "；".join(dict.fromkeys(gap["reason"] for gap in gaps)))
             capability_evidence = registry["bindings"]
             resolution = {**resolution, "bindings": capability_evidence}
@@ -329,10 +333,14 @@ def verify(ws, key, resolution, cases, *, build_id=None, coverage=None, offline=
         atomic_json(dest / "tool-signatures.json", registry)
         atomic_json(dest / "cases.json", cases)
         if coverage is not None and deferred_acceptance is None:
+            atomic_json(dest / "completion-cases.json", coverage)
+        case_input_hash = None
+        if deferred_acceptance is None and (coverage is not None or expected_cases_sha256 is not None):
             from ..evolution.comparison import case_content
 
-            atomic_json(dest / "completion-cases.json", coverage)
             case_input_hash = digest(case_content(ws.root, cases))
+            require(expected_cases_sha256 is None or expected_cases_sha256 == case_input_hash,
+                    "比較素材與已確認範圍不符。")
         path = pack(dest, src, plan, raw, resolution, ir, registry)
         if deferred_acceptance is None:
             require(isinstance(cases, list) and 1 <= len(cases) <= 20, "需要 1–20 組驗收案例")
@@ -354,7 +362,7 @@ def verify(ws, key, resolution, cases, *, build_id=None, coverage=None, offline=
                 "version": 1, "expires_at": "2099-01-01T00:00:00+00:00", "tools": {},
             })
             stage_fixtures(ws.root, trial, cases)
-            if coverage is not None and deferred_acceptance is None:
+            if case_input_hash is not None:
                 require(digest(case_content(trial, cases)) == case_input_hash, "試做素材在匯入期間已變更。")
             _, members, _modes, _ = _read_archive(path)
             task = trial / src["manifest"]["id"]
@@ -387,6 +395,7 @@ def verify(ws, key, resolution, cases, *, build_id=None, coverage=None, offline=
                 repeat=build_id is not None,
                 plan_in_trial=plan_in_trial and src.get("blueprint_schema_version") == 2,
                 deadline=deadline,
+                collect_cases=collect_cases,
             )
         record = {
             "status": "verified",
@@ -437,7 +446,7 @@ def _copy_trial_artifact(source, target):
 
 
 def _exercise_candidate(trial, workflow, dest, catalog, cases, deferred, *, repeat, plan_in_trial=False,
-                        deadline=None):
+                        deadline=None, collect_cases=False):
     from time import monotonic
 
     if deferred is None:
@@ -450,6 +459,8 @@ def _exercise_candidate(trial, workflow, dest, catalog, cases, deferred, *, repe
         args.append("--verify-load")
     elif plan_in_trial:
         args.append("--plan-in-trial")
+    if collect_cases:
+        args.append("--collect-cases")
     env = worker_environment() | {"ROUTINEKEEL_HOST_CATALOG": str(catalog)}
     if sys.platform == "win32" and len(str(trial.parent)) < len(tempfile.gettempdir()):
         env.update(TEMP=str(trial.parent), TMP=str(trial.parent))
@@ -594,6 +605,10 @@ def install(ws, key, build, expected, *, approval=None):
         record, manifest, files, modes, h, bindings = checked_candidate(ws, dest, expected, repair_evidence=True)
         tasks = ws.discover(read_only=True)
         current = tasks.get(manifest.id)
+        if intent is None and (current is None or current.manifest != manifest):
+            from ..graph.records import check_source_import
+
+            check_source_import(json.loads(files["workflow.ir.json"]))
         binding_path = ws.runtime.home / "blueprint_bindings" / (record["plan_hash"] + ".json")
         reject_links(binding_path)
         if current and current.manifest != manifest:

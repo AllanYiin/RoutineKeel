@@ -38,6 +38,7 @@ class ImplementationAdapter(Contract):
     numeric_representation: Literal["decimal", "integer", "binary_float"] | None = None
     error_codes: list[Identifier] = Field(default_factory=list)
     contract_hash: Fingerprint | None = None
+    sdk_version: AssetVersion | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @property
     def ref(self):

@@ -14,6 +14,7 @@ from pathlib import Path, PurePosixPath
 from typing import Literal
 
 from pydantic import Field, field_validator, model_validator
+from routinekeel_contracts.runtime_environment import WORKFLOW_PACKAGE_FORMAT
 
 from flow_base.observability.recovery import SecondaryOperation
 
@@ -22,7 +23,7 @@ from .runtime import FlowError, Runtime, atomic_json, read_json, sha256
 
 
 class Manifest(Contract):
-    schema_version: Literal[1] = 1
+    schema_version: Literal[1] = WORKFLOW_PACKAGE_FORMAT
     runtime_api: Literal['0.2'] = '0.2'
     output_layout: Literal['flat-v1', 'categorized-v1'] = 'flat-v1'
     outputs: dict[str, str] = Field(default_factory=dict)

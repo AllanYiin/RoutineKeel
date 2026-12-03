@@ -24,7 +24,7 @@ from .workspace import Manifest
 MAX_ZIP = 128 * 1024**2
 DOCUMENTS = {'flow.json', 'README.md', 'LICENSE', 'AGENTS.md', 'source.zip',
              'settings.example.json', 'WORKFLOW_AUDIT.md', 'PROVENANCE.md',
-             'workflow.ir.json', 'generated-handler-tests.json',
+             'workflow.ir.json', 'workflow.preflight.json', 'generated-handler-tests.json',
              'run_app.bat', 'run_app.sh', 'run_app.command'}
 UPDATE_ID = re.compile(r'update_[a-f0-9]{32}')
 
@@ -119,11 +119,15 @@ def _package_file(name):
     )
 
 
-def _read_archive(path):
+def _read_archive(path, *, raw=None):
     try:
-        if not path.is_file() or path.stat().st_size > MAX_ZIP:
+        if raw is None:
+            if not path.is_file() or path.stat().st_size > MAX_ZIP:
+                raise FlowError('WORKFLOW_UPDATE_INVALID', '請提供不超過 128 MiB 的流程 ZIP')
+            with path.open('rb') as stream:
+                raw = stream.read(MAX_ZIP + 1)
+        if len(raw) > MAX_ZIP:
             raise FlowError('WORKFLOW_UPDATE_INVALID', '請提供不超過 128 MiB 的流程 ZIP')
-        raw = path.read_bytes()
         files, modes, roots = {}, {}, set()
         with zipfile.ZipFile(io.BytesIO(raw)) as archive:
             for info, parts in _members(archive, limit=MAX_ZIP, count=256):

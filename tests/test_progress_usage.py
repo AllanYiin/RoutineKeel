@@ -38,6 +38,19 @@ def test_unknown_duration_never_invents_percentage(tmp_path,capsys):
     assert capsys.readouterr().err==''
 
 
+def test_workflow_title_and_graph_node_notifications_use_no_model_requests(tmp_path, capsys):
+    reporter = Reporter('雙人短影音', 'flow_test', 'run_test', tmp_path, 2)
+    reporter.start()
+    assert (tmp_path / 'live_status.md').read_text(encoding='utf-8').startswith('# 雙人短影音\n')
+    reporter.graph_node('dialogue', 'running')
+    reporter.graph_node('dialogue', 'succeeded')
+    text = capsys.readouterr().err
+    assert '▶ 節點開始】 dialogue' in text and '✓ 節點完成】 dialogue' in text
+    live = json.loads((tmp_path / 'live_progress.json').read_text(encoding='utf-8'))
+    assert live['graph_node'] == 'dialogue' and live['node_status'] == 'succeeded'
+    assert reporter.usage.summary()['registered_requests'] == 0
+
+
 def test_failure_is_not_reported_as_completion(tmp_path,capsys):
     r=Reporter('測試','f','r',tmp_path,1);r.start()
     r.token_receipt('request',pending=True)
@@ -47,6 +60,20 @@ def test_failure_is_not_reported_as_completion(tmp_path,capsys):
     assert '未提供／不完整' in text
     state=json.loads((tmp_path/'live_progress.json').read_text())
     assert state['event']=='workflow_failed' and state['token_usage']['output'] is None
+
+
+def test_percentage_bursts_are_coalesced_without_hiding_node_boundaries(tmp_path, monkeypatch):
+    now = [10.0]
+    monkeypatch.setattr('flow_base.presentation.time.monotonic', lambda: now[0])
+    monkeypatch.setenv('FLOW_BASE_OUTPUT', 'quiet')
+    reporter = Reporter('流程', 'flow_test', 'run_test', tmp_path, 1)
+    reporter.graph_node('copy', 'running')
+    reporter.progress({'event': 'progress', 'completed': 3, 'total': 10})
+    now[0] += 0.1
+    reporter.progress({'event': 'progress', 'completed': 10, 'total': 10})
+    reporter.graph_node('copy', 'succeeded')
+    data = [json.loads(line) for line in (tmp_path / 'events.jsonl').read_text(encoding='utf-8').splitlines()]
+    assert [item['event'] for item in data] == ['graph_node_running', 'progress', 'graph_node_succeeded']
 
 
 def test_worker_forwards_only_structured_progress(tmp_path):

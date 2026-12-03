@@ -9,7 +9,7 @@ from contextlib import closing
 from datetime import UTC, datetime
 
 from ..runtime import FlowError, canonical, digest
-from ..storage.handoff_receipts import append_receipt, committed_receipt
+from ..storage.handoff_receipts import append_receipt, committed_receipt, receipt
 
 EXECUTION_ID = re.compile(r'^execution_[a-f0-9]{32}$')
 TERMINAL = frozenset({'succeeded', 'failed', 'interrupted', 'cancelled'})
@@ -53,11 +53,11 @@ class QueueStore:
         self.runtime = runtime
 
     def submit(self, *, workflow_id, flow_id, source, output, overrides,
-               offline, spec_hash, idempotency_key=None):
+               offline, spec_hash, idempotency_key=None, conversation_case=None):
         self.runtime.initialize()
         inputs = {'workflow_id': workflow_id, 'flow_id': flow_id, 'source': str(source), 'output': str(output),
                   'overrides_json': canonical(overrides), 'offline': int(offline), 'execution_spec_hash': spec_hash}
-        input_sha256 = digest(inputs)
+        input_sha256 = digest(inputs if conversation_case is None else {**inputs, "conversation_case": conversation_case})
         operation_key = digest(idempotency_key) if idempotency_key is not None else None
         with closing(self.runtime.connect()) as db:
             db.execute('BEGIN IMMEDIATE')
@@ -70,6 +70,9 @@ class QueueStore:
                         raise FlowError('IDEMPOTENCY_CONFLICT', '相同提交鍵的工作規格不同')
                     receipt = committed_receipt(db, issuer=RECEIPT_ISSUER, stage=SUBMISSION_STAGE,
                                                 operation_key=operation_key)
+                    if conversation_case is not None and (receipt is None or receipt['input_sha256'] != input_sha256):
+                        db.rollback()
+                        raise FlowError('IDEMPOTENCY_CONFLICT', '相同提交鍵已綁定不同案件或使用者事件')
                     if receipt is not None and receipt['input_sha256'] != input_sha256:
                         raise FlowError('SCHEMA_MISMATCH', '待執行工作與原提交收據指紋不同')
                     db.commit()
@@ -77,7 +80,8 @@ class QueueStore:
             execution_id = 'execution_' + uuid.uuid4().hex
             receipt_scope = {'issuer': RECEIPT_ISSUER, 'stage': SUBMISSION_STAGE,
                              'operation_key': operation_key or execution_id, 'input_sha256': input_sha256,
-                             'evidence': {'execution_id': execution_id, 'workflow_id': workflow_id, 'flow_id': flow_id}}
+                             'evidence': {'execution_id': execution_id, 'workflow_id': workflow_id, 'flow_id': flow_id,
+                                          **({'conversation_case': conversation_case} if conversation_case else {})}}
             intent = append_receipt(db, status='intent', **receipt_scope)
             db.execute('INSERT INTO execution_queue('
                        'execution_id,workflow_id,flow_id,source,output,overrides_json,offline,'
@@ -104,6 +108,37 @@ class QueueStore:
         if row is None:
             raise FlowError('EXECUTION_UNKNOWN', '找不到指定的待執行工作')
         return dict(row)
+
+    def conversation_case(self, execution_id):
+        row = self.get(execution_id)
+        key = digest(row['idempotency_key']) if row['idempotency_key'] is not None else execution_id
+        with closing(self.runtime.connect()) as db:
+            stored = receipt(db, issuer=RECEIPT_ISSUER, stage=SUBMISSION_STAGE, operation_key=key, status='committed')
+        if stored is None:
+            return None
+        try:
+            evidence = json.loads(stored["evidence_json"])
+            if not isinstance(evidence, dict):
+                raise TypeError("invalid receipt")
+        except (ValueError, TypeError) as exc:
+            raise FlowError("DELIVERY_INVALID", "原始提交收據無法讀取") from exc
+        case = evidence.get("conversation_case")
+        if case is None:
+            return None
+        inputs = {
+            field: row[field] for field in (
+                "workflow_id", "flow_id", "source", "output", "overrides_json", "offline", "execution_spec_hash",
+            )
+        }
+        if (
+            not isinstance(case, dict)
+            or evidence.get("execution_id") != execution_id
+            or not isinstance(case.get("case_id"), str)
+            or case.get("intent") != "formal"
+            or stored["input_sha256"] != digest({**inputs, "conversation_case": case})
+        ):
+            raise FlowError("DELIVERY_INVALID", "交付案件與原始提交收據不符")
+        return case
 
     def next_item(self):
         with closing(self.runtime.connect()) as db:

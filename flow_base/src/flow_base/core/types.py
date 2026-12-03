@@ -28,6 +28,7 @@ class Immutable(BaseModel):
 
 class PlanRequest(Immutable):
     task: str = Field(min_length=1)
+    case_id: str | None = Field(default=None, pattern=r'^case_[0-9a-f]{32}$')
     source: Path | None = None
     output: Path | None = None
     overrides: dict = Field(default_factory=dict)

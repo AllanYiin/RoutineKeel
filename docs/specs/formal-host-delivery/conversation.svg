@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="486" viewBox="0 0 960 486" role="img" aria-labelledby="title desc">
+  <title id="title">同一段對話中的受阻與正式交付</title>
+  <desc id="desc">使用者請求重做。對話先說明尚缺對嘴工具。待問題解決且成片驗收後，同一對話由交付工具回傳影片、封面與字幕。</desc>
+  <rect width="960" height="486" rx="16" fill="#f5f8fa"/>
+  <g font-family="Noto Sans TC, Microsoft JhengHei, PingFang TC, sans-serif" fill="#172c40">
+    <text x="45" y="52" font-size="26" font-weight="700">同一段對話接續正式製作</text>
+    <path d="M58 86 V434" stroke="#a9bbcc" stroke-width="2" fill="none"/>
+    <g>
+      <circle cx="58" cy="109" r="6" fill="#36516a"/>
+      <circle cx="58" cy="195" r="6" fill="#a56a1d"/>
+      <circle cx="58" cy="329" r="6" fill="#1e7654"/>
+    </g>
+    <g fill="#fff" stroke="#bccbd5">
+      <rect x="83" y="86" width="830" height="61" rx="10"/>
+      <rect x="83" y="165" width="830" height="106" rx="10"/>
+      <rect x="83" y="300" width="830" height="136" rx="10"/>
+    </g>
+    <g font-size="16" font-weight="700">
+      <text x="105" y="123">使用者</text>
+      <text x="105" y="200" fill="#704709">助理回報受阻</text>
+      <text x="105" y="339" fill="#18583f">成片驗收通過後</text>
+    </g>
+    <g font-size="17">
+      <text x="260" y="123">要重做。畫面只需要顯示阿寶，畫幅是 9:16。</text>
+      <text x="260" y="200">正式製作受阻。Akool 對嘴尚未接通。</text>
+      <text x="260" y="235">原稿、服裝與目前進度已保留。接續原案件補接。</text>
+      <text x="260" y="339">正式交付。《重生後的第一通電話》已完成驗收。</text>
+    </g>
+    <g fill="#146357" font-size="16" font-weight="700" text-decoration="underline">
+      <text x="260" y="389">下載影片</text>
+      <text x="396" y="389">下載封面</text>
+      <text x="532" y="389">下載字幕</text>
+    </g>
+  </g>
+</svg>

@@ -35,6 +35,76 @@ def section_hashes(proposal):
     return {key: section["sha256"] for key, section in proposal["review_sections"].items()}
 
 
+@pytest.mark.parametrize("each", [True, False])
+def test_mermaid_shows_loop_back_edge_and_only_exits_to_downstream_after_success(
+    tmp_path, workflow_design_review, each
+):
+    from test_graph_iterations import loop_graph
+
+    payload = loop_graph(each=each)
+    payload["quality_contract"]["success_criteria"] = ["交付預期的迭代結果"]
+    if not each:
+        payload["graph_contract_version"] = "2.2"
+        payload["nodes"][0]["progress"] = {"outputs": ["value"], "max_no_new_rounds": 2}
+    proposal = sketch(tmp_path, payload)
+    draft = proposal["draft_design"]
+    finalized = finish(tmp_path, proposal, workflow_design_review(proposal))
+    final = finalized["design_review"]
+    for row in (draft, final):
+        projection = row["projection"]
+        ids = {(node["node_path"], node["role"]): node["id"] for node in projection["nodes"]}
+        edges = {(edge["from"], edge["to"], edge["kind"]): edge["label"] for edge in projection["edges"]}
+        step, end, exit_step = (ids["loop", role] for role in ("step", "round_end", "exit"))
+        child = ids["loop/work", "step"]
+        assert (child, end, "control") in edges
+        assert edges[end, step, "back"] == ("" if each else "未達標")
+        assert edges[step, child, "branch"] == ("有下一項" if each else "執行本輪")
+        assert edges[(step if each else end), exit_step, "branch"] == ("項目處理完畢" if each else "已達標")
+        diagram = row.get("diagram", row.get("final_diagram"))
+        assert "120 秒或資源上限" in diagram
+        if not each:
+            assert edges[step, exit_step, "branch"] == "初始值已達標"
+            assert "連續 2 輪無新進展" in diagram
+        if row is final:
+            output = ids["@keel", "base.output.check"]
+            assert (exit_step, output, "data") in edges and (step, output, "data") not in edges
+        else:
+            assert all(node["owner"] == "workflow" for node in projection["nodes"])
+
+
+def test_mermaid_shows_switch_predicate_and_distinct_error_exit(tmp_path):
+    from test_graph_branch_join import routed
+
+    graph = routed()
+    graph["provenance"] = {}
+    design = sketch(tmp_path, graph)["draft_design"]["diagram"]
+    assert '{"route · input://needs_review 等於 true？"}' in design
+    assert '-->|"成立"|' in design and '-->|"不成立"|' in design
+    assert '-->|"無法判定"|' in design and '["等待人工判斷"]' in design
+
+
+def test_mermaid_projection_keeps_node_and_edge_ids_across_node_order_and_escapes_labels(tmp_path):
+    from test_graph_branch_join import routed
+
+    graph = routed()
+    graph["provenance"] = {}
+    graph["inputs"]["needs_review"] = {"type": "string"}
+    graph["nodes"][-1]["condition"]["value"] = '確認"\nclick route "https://example.invalid" <script>'
+    first_dir, second_dir = (tmp_path / arm for arm in ("first", "second"))
+    first_dir.mkdir()
+    second_dir.mkdir()
+    original = sketch(first_dir, graph)["draft_design"]
+    reordered = sketch(second_dir, {**graph, "nodes": list(reversed(graph["nodes"]))})["draft_design"]
+    for key in ("nodes", "edges", "subflows"):
+        assert original["projection"][key] == reordered["projection"][key]
+    diagram = original["diagram"]
+    assert diagram == reordered["diagram"]
+    assert "#34;" in diagram and "#60;script#62;" in diagram
+    assert "<script>" not in diagram and "\nclick " not in diagram
+    assert all(len(node["id"]) == 18 and node["id"].startswith("n_")
+               for node in original["projection"]["nodes"])
+
+
 def finish(workspace, draft, configuration, request_id="finalize", **overrides):
     return studio_request(
         workspace,
@@ -149,7 +219,8 @@ def test_final_review_requires_complete_researched_inventory_and_exact_confirmat
     assert "底座 · 建立文件索引" in shown["final_diagram"]
     assert "底座 · 檢核輸出" in shown["final_diagram"]
     assert "底座 · 整理交付結果" in shown["final_diagram"]
-    assert "rk_output -->|符合交付條件| rk_delivery" in shown["final_diagram"]
+    shared = {node["role"]: node["id"] for node in shown["projection"]["nodes"] if node["owner"] == "base"}
+    assert f'{shared["base.output.check"]} -->|"符合交付條件"| {shared["base.delivery.prepare"]}' in shown["final_diagram"]
     assert shown["base_steps"]["version"] == 1
     assert shown["base_steps"]["boundaries"]["base.delivery.prepare"]["outputs"]["archive"] == "string"
     assert "機器檢核" in shown["final_diagram"]

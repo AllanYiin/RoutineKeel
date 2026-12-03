@@ -5,6 +5,7 @@ import os
 import shutil
 import subprocess
 import sys
+import zipfile
 from contextlib import closing, suppress
 from pathlib import Path
 
@@ -15,7 +16,7 @@ from flow_base.core.lifecycle import RunStore
 from flow_base.core.queue import QueueStore
 from flow_base.core.service import WorkflowService
 from flow_base.core.types import SubmitRequest
-from flow_base.runtime import atomic_json
+from flow_base.runtime import FlowError, atomic_json
 from mcp import Client, StdioServerParameters
 from test_readonly_state import file_evidence
 from test_workspace import cli
@@ -25,6 +26,32 @@ def client_for(root, *, mode='auto'):
     host_env = {name:os.environ[name] for name in ("ROUTINEKEEL_HOST_CATALOG","ROUTINEKEEL_STUDIO_PYTHON") if name in os.environ}
     return Client(StdioServerParameters(command=sys.executable,
         args=['-m', 'flow_base', '--workspace', str(root), 'mcp-stdio'],env=host_env), mode=mode)
+
+
+def test_workflow_preflight_matches_cli_and_keeps_workspace_read_only(tmp_path):
+    from test_blueprint_install import blueprint
+
+    archive = blueprint(tmp_path / 'workflow.zip')
+    with zipfile.ZipFile(archive, 'a') as package:
+        package.writestr('sample/workflow.preflight.json', '{"network":["example.invalid"]}')
+    invalid = tmp_path / 'invalid.zip'
+    invalid.write_bytes(b'incomplete archive fixture')
+    before = file_evidence(tmp_path)
+    local = cli(tmp_path, 'workflow-preflight', '--archive', archive.name)
+    invalid_local = cli(tmp_path, 'workflow-preflight', '--archive', invalid.name, ok=False)
+
+    async def do_check():
+        async with client_for(tmp_path) as client:
+            remote = await call(client, 'workflow_preflight', archive=archive.name)
+            assert remote == local
+            invalid_remote = await call(client, 'workflow_preflight', archive=invalid.name)
+            assert invalid_remote == invalid_local
+            outside = await call(client, 'workflow_preflight', archive=str(tmp_path.parent / archive.name))
+            assert outside['error']['code'] == 'PERMISSION_DENIED'
+
+    asyncio.run(do_check())
+    assert local['result']['requires_confirmation'] is True
+    assert file_evidence(tmp_path) == before
 
 
 def test_stdio_reuses_and_reaps_one_studio_child_per_connection(tmp_path):
@@ -158,7 +185,10 @@ def test_stdio_requires_two_review_turns_and_returns_both_diagrams(tmp_path, wor
             }))["result"]
             draft = (await change(client, created, "prepare", graph=graph, design={"rules": "保留原文"}))["result"]
             proposal = draft["proposal"]
-            assert "底座" not in proposal["mermaid_markdown"]
+            draft_diagram = proposal["mermaid_markdown"]
+            assert draft_diagram.startswith("```mermaid\nflowchart TD\n")
+            assert "底座" not in draft_diagram and ":::baseStep" not in draft_diagram
+            assert ":::workflowStep" in draft_diagram
             blocked = await change(client, draft, "review", review=workflow_design_review(proposal))
             assert blocked["ok"] is False
         async with client_for(tmp_path) as client:
@@ -173,6 +203,11 @@ def test_stdio_requires_two_review_turns_and_returns_both_diagrams(tmp_path, wor
             assert guidance["design_progress"]["stage"] == "workflow_review_required"
             assert guidance["next_actions"][0] == "submit_for_finalization"
             diagram = final["mermaid_markdown"]
+            assert diagram.startswith("```mermaid\nflowchart TD\n")
+            assert '(["底座 · 檢核輸入"]):::baseStep' in diagram
+            assert any('["工作流 · copy' in line and line.endswith(":::workflowStep")
+                       for line in diagram.splitlines())
+            assert "stroke-dasharray" in diagram and "#dbeafe" in diagram and "#fef3c7" in diagram
             assert "底座 · 檢核輸入" in diagram
             assert "底座 · 檢核輸出" in diagram
             assert "底座 · 整理交付結果" in diagram
@@ -253,13 +288,18 @@ def test_stdio_discloses_bundled_skill_before_starting_work(tmp_path):
             assert 'begin with host_contract' in client.instructions
             assert '工具綁定補強操作表' not in client.instructions
             response = await call(client, 'workflow_design', operation='host_contract')
-            index = response['result']['host_skill']
+            contract = response['result']
+            index = contract['host_skill']
             assert index['first_section'] == 'design'
             assert '工具綁定補強操作表' not in index['entry']
+            assert 'reopen_draft=true' in contract['operations']['prepare']
             for first in ('design', 'delivery'):
                 section = await call(client, 'workflow_design', operation='skill_section', payload={'section': first})
                 assert section['result']['section'] == first
                 assert bool('工具綁定補強操作表' in section['result']['content']) == (first == 'delivery')
+                if first == 'design':
+                    assert '~/.agents/skills/mermaid-diagram/SKILL.md' in section['result']['content']
+                    assert '瀏覽器或 Windows 內建語音' in section['result']['content']
     asyncio.run(exercise())
 
 
@@ -296,6 +336,108 @@ def test_imported_workflow_cli_to_mcp_reconnect(tmp_path):
     asyncio.run(exercise())
 
 
+def test_n8n_redacted_preview_and_original_draft_survive_cli_mcp_reconnect(tmp_path):
+    fixture = Path(__file__).parent / "fixtures/n8n/single-item-if.json"
+    source = tmp_path / "source.json"
+    shutil.copyfile(fixture, source)
+    payload_file = tmp_path / "request.json"
+    payload = {"format": "n8n", "path": source.name, "request_id": "preview-first"}
+    atomic_json(payload_file, payload)
+    first = cli(tmp_path, "workflow-design", "preview_import_source", "--payload", payload_file)["result"]
+    assert first["status"] == "review_required" and first["executable"] is False
+    assert first["redacted_preview"]["diagram"].startswith("flowchart TD")
+    assert "source.json" not in json.dumps(first)
+    request = {"import_id": first["import_id"], "expected_revision": first["revision"],
+               "report_sha256": first["report_sha256"], "request_id": "apply-first"}
+
+    async def exercise():
+        async with client_for(tmp_path) as client:
+            replay = await call(client, "workflow_design", operation="preview_import_source", payload=payload)
+            assert replay["result"] == first
+            source.write_bytes(b"{}")
+            stale = await call(client, "workflow_design", operation="apply_import_source", payload=request)
+            assert stale["error"]["code"] == "IMPORT_SOURCE_CHANGED"
+            shutil.copyfile(fixture, source)
+            opened = (await call(client, "workflow_design", operation="apply_import_source", payload=request))["result"]
+            assert opened["executable"] is False and opened["design_revision"] == 1
+        source.unlink()
+        async with client_for(tmp_path) as client:
+            work_id = opened["work_id"]
+            reopened = await call(client, "workflow_design", operation="status", work_id=work_id)
+            assert reopened["result"]["source_import"]["import_id"] == first["import_id"]
+            assert reopened["result"]["status"] == "drafting" and not reopened["result"].get("proposal")
+            assert (await call(client, "workflow_design", operation="apply_import_source", payload=request))["result"] == opened
+        atomic_json(payload_file, {"import_id": first["import_id"]})
+        status = cli(tmp_path, "workflow-design", "import_source_status", "--payload", payload_file)["result"]
+        assert opened == status
+
+    asyncio.run(exercise())
+
+
+def test_blocked_n8n_draft_is_inert_and_import_switch_preserves_reports(tmp_path, monkeypatch):
+    source = json.loads((Path(__file__).parent / "fixtures/n8n/single-item-if.json").read_bytes())
+    source["nodes"][1].update(type="n8n-nodes-base.httpRequest", parameters={"url": "https://unused.invalid/secret"})
+    atomic_json(tmp_path / "source.json", source)
+    service = WorkflowService(tmp_path)
+    payload = {"format": "n8n", "path": "source.json", "request_id": "blocked"}
+    preview = service.workflow_design("preview_import_source", payload=payload)
+    assert preview["status"] == "blocked" and "unused.invalid" not in json.dumps(preview)
+
+    def review(preview, request):
+        return {"import_id": preview["import_id"], "expected_revision": 1, "report_sha256": preview["report_sha256"],
+                "request_id": request}
+
+    opened = service.workflow_design("apply_import_source", payload=review(preview, "open"))
+    assert opened["status"] == "blocked" and not opened["executable"]
+    assert service.workspace.discover(read_only=True) == {}
+    replacement = service.workflow_design("preview_import_source", payload={
+        **payload, "request_id": "replacement", "previous_import_id": preview["import_id"],
+    })
+    assert replacement["report_sha256"] == preview["report_sha256"]
+    with pytest.raises(FlowError) as rejected:
+        service.workflow_design("prepare_imported_source", opened["work_id"], {
+            "expected_revision": opened["design_revision"], "report_sha256": opened["report_sha256"], "request_id": "bad-source",
+        })
+    assert rejected.value.code == "IMPORT_UNSUPPORTED_SEMANTIC"
+    monkeypatch.setenv("ROUTINEKEEL_N8N_IMPORT_DISABLED", "1")
+    with pytest.raises(FlowError) as disabled:
+        service.workflow_design("apply_import_source", payload=review(replacement, "disabled"))
+    assert disabled.value.code == "IMPORT_DISABLED"
+    cancel_request = review(replacement, "cancel")
+    cancelled = service.workflow_design("cancel_import_source", payload=cancel_request)
+    assert cancelled["status"] == "cancelled" and cancelled["revision"] == 2
+    assert service.workflow_design("cancel_import_source", payload=cancel_request) == cancelled
+    existing = service.workflow_design("import_source_status", payload={"import_id": preview["import_id"]})
+    assert existing == opened
+
+
+def test_qualified_n8n_draft_uses_ordinary_review_and_masks_imported_values(tmp_path):
+    source = json.loads((Path(__file__).parent / "fixtures/n8n/single-item-if.json").read_bytes())
+    secret = "private-import-data-sentinel"
+    source["nodes"][1]["parameters"]["assignments"]["assignments"][0]["value"] = secret
+    source["nodes"][2]["parameters"]["conditions"]["conditions"][0]["rightValue"] = secret
+    atomic_json(tmp_path / "source.json", source)
+    service = WorkflowService(tmp_path)
+    preview = service.workflow_design("preview_import_source", payload={
+        "format": "n8n", "path": "source.json", "request_id": "plan",
+    })
+    opened = service.workflow_design("apply_import_source", payload={
+        "import_id": preview["import_id"], "expected_revision": 1, "report_sha256": preview["report_sha256"], "request_id": "open",
+    })
+    work_id = opened["work_id"]
+    request = {"report_sha256": opened["report_sha256"], "request_id": "prepare", "expected_revision": opened["design_revision"]}
+    draft = service.workflow_design("prepare_imported_source", work_id, request)
+    assert draft["design_stage"] == "draft_review_required"
+    assert secret not in json.dumps(draft) and "flowchart TD" in draft["proposal"]["mermaid_markdown"]
+    assert "本機來源判斷值" in draft["proposal"]["mermaid_markdown"]
+    process = service.workflow_design("review_section", work_id, {"section": "process"})
+    assert secret not in json.dumps(process)
+    assert service.workflow_design("prepare_imported_source", work_id, request) == draft
+    with pytest.raises(FlowError):
+        service.workflow_design("plan_tools", work_id)
+    assert service.workspace.discover(read_only=True) == {}
+
+
 def test_stdio_negotiation_queue_tool_set_and_path_boundary(workspace):
     source = workspace / 'input.txt'
     source.write_text('mcp input', encoding='utf-8')
@@ -305,7 +447,8 @@ def test_stdio_negotiation_queue_tool_set_and_path_boundary(workspace):
     async def exercise(mode):
         async with client_for(workspace, mode=mode) as client:
             names = {tool.name for tool in (await client.list_tools()).tools}
-            assert names == {'doctor', 'workflow_timeline', 'list_workflows', 'describe_workflow', 'plan_workflow',
+            assert names == {'doctor', 'workflow_timeline', 'workflow_preflight', 'evidence_bundle', 'list_workflows',
+                             'describe_workflow', 'plan_workflow',
                              'submit_workflow', 'get_workflow_status',
                              'get_workflow_result', 'cancel_workflow', 'preview_workflow_update',
                              'update_workflow', 'rollback_workflow_update', 'recover_workflow_update',

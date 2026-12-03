@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 700" role="img" aria-labelledby="title desc">
+  <title id="title">Studio 匯入後的初稿校閱畫面</title>
+  <desc id="desc">首屏是當版圖、單一確認按鈕、即時狀態與匯入差異摘要。憑證及技術明細收合。</desc>
+  <rect width="1080" height="700" fill="#F8FAFC"/>
+  <g font-family="Microsoft JhengHei, Noto Sans TC, sans-serif" fill="#0F172A">
+    <text x="48" y="68" font-size="24" font-weight="700">RoutineKeel Studio</text>
+    <text x="48" y="112" font-size="16" fill="#475569">選來源　→　校閱初稿　→　驗證必要工具　→　確認定稿</text>
+    <rect x="48" y="142" width="666" height="429" rx="12" fill="#FFF" stroke="#CBD5E1"/>
+    <text x="76" y="184" font-size="22" font-weight="700">報表資料整理</text>
+    <text x="76" y="211" font-size="14" fill="#475569">初稿第 3 版</text>
+    <g fill="#DBEAFE" stroke="#1D4ED8" stroke-width="2">
+      <rect x="240" y="243" width="270" height="50" rx="8"/>
+      <rect x="240" y="344" width="270" height="50" rx="8"/>
+      <rect x="240" y="445" width="270" height="50" rx="8"/>
+    </g>
+    <g font-size="17" font-weight="700" text-anchor="middle">
+      <text x="375" y="274">讀取一筆報表資料</text>
+      <text x="375" y="375">整理具名欄位</text>
+      <text x="375" y="476">交付整理結果</text>
+    </g>
+    <g fill="none" stroke="#334155" stroke-width="2">
+      <path d="M375 293V344"/><path d="M375 394V445"/>
+    </g>
+    <path id="arrows" d="M370 335H380L375 344Z M370 436H380L375 445Z" fill="#334155"/>
+    <text x="76" y="547" font-size="14" fill="#1D4ED8">檢視文字版　　＋ 放大　　↙ 配合視窗</text>
+    <rect x="737" y="142" width="293" height="158" rx="12" fill="#FFF" stroke="#CBD5E1"/>
+    <text x="761" y="183" font-size="17" font-weight="700">等待確認本版初稿</text>
+    <text x="761" y="215" font-size="14" fill="#475569">已從本機匯入，尚未執行</text>
+    <text x="761" y="247" font-size="14" fill="#475569">修改後會重新顯示整份圖</text>
+    <rect x="737" y="320" width="293" height="146" rx="12" fill="#FFF" stroke="#CBD5E1"/>
+    <text x="761" y="360" font-size="17" font-weight="700">匯入差異</text>
+    <text x="761" y="392" font-size="14" fill="#475569">3 個步驟可對應本工作</text>
+    <text x="761" y="425" font-size="14" fill="#1D4ED8">展開來源對照</text>
+    <rect x="48" y="598" width="183" height="52" rx="8" fill="#1D4ED8"/>
+    <text x="139" y="630" font-size="17" text-anchor="middle" fill="#FFF" font-weight="700">確認本版流程</text>
+    <text x="258" y="629" font-size="16" fill="#1D4ED8">提出修改</text>
+  </g>
+</svg>

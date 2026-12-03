@@ -1,0 +1,35 @@
+{
+  "blueprint_schema_version": 2,
+  "graph_contract_version": "2.3",
+  "workflow": {"id": "sdk_text_example", "goal": "Normalize whitespace in supplied text", "version": "1.0.0", "revision": 1},
+  "inputs": {"text": {"type": "string"}},
+  "nodes": [{
+    "id": "clean",
+    "kind": "task",
+    "inputs": {"text": {"source": "input://text", "port": {"type": "string"}}},
+    "outputs": {"cleaned": {"type": "string"}},
+    "capability": "example.clean_text",
+    "capability_version": "1.0.0",
+    "side_effect": "none",
+    "permissions": [],
+    "capability_requirement": {
+      "id": "clean",
+      "capability": "example.clean_text",
+      "version": "1.0.0",
+      "required": true,
+      "portability": "flexible",
+      "execution_loci": ["local_runtime"],
+      "constraints": {"offline_only": true, "error_codes": ["input_rejected"]}
+    }
+  }],
+  "outputs": {"result": "artifact://clean/cleaned"},
+  "quality_contract": {
+    "adapter_cases": {"clean": [
+      {"id": "latin", "inputs": {"text": " A   B "}, "expected": {"cleaned": "A B"}},
+      {"id": "cjk", "inputs": {"text": "一\t 二"}, "expected": {"cleaned": "一 二"}},
+      {"id": "empty", "inputs": {"text": " "}, "expected_error": "ADAPTER_INPUT_REJECTED"}
+    ]},
+    "golden_cases": [{"inputs": {"text": " local   example "}, "expected": {"result": "local example"}}]
+  },
+  "provenance": {"origin": "independent_adapter_example"}
+}

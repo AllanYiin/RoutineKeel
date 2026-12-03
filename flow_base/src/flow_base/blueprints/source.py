@@ -10,6 +10,7 @@ from jsonschema.exceptions import SchemaError
 
 from ..package_updates import MAX_ZIP, _component, _members
 from ..runtime import FlowError
+from ..workflow_sources import PREFLIGHT_NAME
 from .program import load_json
 
 REQUIRED = (
@@ -106,7 +107,7 @@ def inspect_blueprint(raw):
                 from routinekeel_contracts.errors import StudioError
                 from routinekeel_contracts.skill_files import inspect_skill_attachments
                 try:
-                    attached = {n: b for n, b in files.items() if n != "blueprint.json"}
+                    attached = {n: b for n, b in files.items() if n not in {"blueprint.json", PREFLIGHT_NAME}}
                     source["findings"].extend(inspect_skill_attachments(source["graph"], attached))
                 except StudioError as exc:
                     raise FlowError(exc.code, str(exc)) from exc
@@ -151,7 +152,7 @@ def inspect_blueprint(raw):
         )
         skills = indexed(mapping["skills"])
         for name in files:
-            if name in (*REQUIRED, "AGENTS.md", "README.md"):
+            if name in (*REQUIRED, "AGENTS.md", "README.md", PREFLIGHT_NAME):
                 continue
             parts = name.split("/")
             require(

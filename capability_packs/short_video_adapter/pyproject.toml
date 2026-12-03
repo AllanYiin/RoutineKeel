@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "routinekeel-short-video"
+version = "0.1.1"
+description = "Local dialogue and media adapters for RoutineKeel's short video workflow"
+requires-python = ">=3.11"
+
+[project.entry-points."routinekeel.portable_adapters"]
+"shortvideo.parse_dialogue" = "rk_short_video.dialogue:parse_dialogue"
+"shortvideo.empty_supporting_tracks" = "rk_short_video.dialogue:empty_supporting_tracks"
+"shortvideo.build_dialogue_timeline" = "rk_short_video.media:build_dialogue_timeline"
+"shortvideo.prepend_cover_and_mix" = "rk_short_video.media:prepend_cover_and_mix"
+"shortvideo.align_script_and_export_srt" = "rk_short_video.media:align_script_and_export_srt"
+"shortvideo.verify_deliverables" = "rk_short_video.media:verify_deliverables"
+
+[tool.setuptools]
+packages = ["rk_short_video"]
+
+[tool.setuptools.package-data]
+rk_short_video = ["*.adapters.json"]

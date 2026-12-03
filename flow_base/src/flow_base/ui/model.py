@@ -100,15 +100,38 @@ class LocalUIModel:
         self.plan_result = None
         self.run_id = None
         self.idempotency_key = None
+        self._feedback_run_id = self._feedback_cursor = None
+        self._feedback_events = []
 
     def open_project(self, path):
         result = self.service.open_project(path)
         self.project_path = self.service.workspace.root
         self.request = self.plan_result = self.run_id = self.idempotency_key = None
+        self._feedback_run_id = self._feedback_cursor = None
+        self._feedback_events = []
         return result
 
     def workflows(self):
         return self.service.list_workflows()
+
+    def preview_n8n(self, filename, request_id):
+        absolute = Path(filename).absolute()
+        try:
+            relative = absolute.relative_to(self.project_path).as_posix()
+        except ValueError as error:
+            raise FlowError('IMPORT_SOURCE_INVALID', '請選取目前工作區內的 n8n JSON 檔。') from error
+        return self.service.workflow_design('preview_import_source', payload={
+            'format': 'n8n', 'path': relative, 'request_id': request_id,
+        })
+
+    def source_import(self, import_id):
+        return self.service.workflow_design('import_source_status', payload={'import_id': import_id})
+
+    def open_n8n_draft(self, report, request_id):
+        return self.service.workflow_design('apply_import_source', payload={
+            'import_id': report['import_id'], 'expected_revision': report['revision'],
+            'report_sha256': report['report_sha256'], 'request_id': request_id,
+        })
 
     def history(self, task=None):
         return self.service.history(task)
@@ -140,6 +163,39 @@ class LocalUIModel:
 
     def status(self, run_id=None):
         return self.service.get_run_status(run_id or self.run_id)
+
+    def feedback(self, run_id):
+        from ..core.service_queries import live_feedback
+        from ..graph.continuation import execution_view
+        from ..observability.events import EventRecorder
+        from ..presentation import GRAPH_NODE_LABELS
+
+        runtime = self.service.workspace.runtime
+        flow_id = self.service._known_run(run_id)
+        live = live_feedback(runtime, flow_id, run_id)
+        graph = execution_view(runtime, run_id) or {}
+        if graph:
+            return live, graph["feedback_events"]
+        if self._feedback_run_id != run_id:
+            self._feedback_run_id = run_id
+            self._feedback_cursor = None
+            self._feedback_events = []
+        recorder = EventRecorder(None, run_id, runtime.logs / flow_id / run_id)
+        page = recorder.read(cursor=self._feedback_cursor, limit=1000)
+        self._feedback_cursor = page.get('next_position') or page['next_cursor']
+        if page.get('reset_required'):
+            self._feedback_events.clear()
+        statuses = {'step.started': 'running', 'step.finished': 'succeeded', 'step.failed': 'failed'}
+        added = []
+        known = {row['event_id'] for row in self._feedback_events}
+        for event in page['events']:
+            step = event.get('attributes', {}).get('step_id')
+            status = statuses.get(event.get('name'))
+            if step and status and event['event_id'] not in known:
+                added.append({'event_id': event['event_id'], 'step': step,
+                              'event': status, 'label': GRAPH_NODE_LABELS[status]})
+        self._feedback_events = (self._feedback_events + added)[-12:]
+        return live, self._feedback_events
 
     def cancel(self, run_id=None):
         return self.service.cancel_run(run_id or self.run_id)

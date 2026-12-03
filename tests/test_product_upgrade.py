@@ -27,6 +27,47 @@ def state_database(path, *, run="run_fixture", status="succeeded"):
         db.commit()
 
 
+@pytest.mark.parametrize("field,value", [("min_reader_version", 2), ("runtime_schema", 11), ("studio_schema", 22),
+                                          ("workflow_package_format", 2), ("contract_version", "2.0.0")])
+def test_upgrade_preflight_blocks_newer_product_before_inventory_or_mutation(upgrade, tmp_path, monkeypatch, field, value):
+    source, target = tmp_path / "old", tmp_path / "new"
+    source.mkdir()
+    target.mkdir()
+    compatibility = {"runtime_schema": 10, "studio_schema": 21, "contract_version": "1.0.0",
+                     "workflow_package_format": 1, "min_reader_version": 1}
+    (source / "routinekeel-product.json").write_text(json.dumps({
+        "compatibility": {**compatibility, field: value},
+    }), encoding="utf-8")
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("Incompatible upgrade reached inventory or environment preparation")
+
+    monkeypatch.setattr(upgrade, "legacy_sources", unexpected)
+    result = upgrade.preview(target, source, "manifest", compatibility=compatibility)
+    assert result["status"] == "blocked" and result["issues"][0]["field"] == field
+    with pytest.raises(upgrade.UpgradeScopeMismatch):
+        upgrade.apply_upgrade(target, source, "manifest", result["scope_hash"], unexpected,
+                              compatibility=compatibility)
+    assert list(target.iterdir()) == []
+
+
+def test_upgrade_preflight_reads_schema_from_legacy_workspace_without_manifest(upgrade, tmp_path):
+    source, target = tmp_path / "old", tmp_path / "new"
+    target.mkdir()
+    path = source / "flow_base/share_states/state.sqlite3"
+    state_database(path)
+    with closing(sqlite3.connect(path)) as db:
+        db.execute("PRAGMA user_version = 11")
+    compatibility = {"runtime_schema": 10, "studio_schema": 21, "contract_version": "1.0.0",
+                     "workflow_package_format": 1, "min_reader_version": 1}
+    before = path.read_bytes()
+    result = upgrade.preview(target, source, "manifest", compatibility=compatibility)
+    assert result["status"] == "blocked"
+    assert result["compatibility"] == {"source": None, "target": compatibility}
+    assert [item["field"] for item in result["issues"]] == ["runtime_schema"]
+    assert path.read_bytes() == before and list(target.iterdir()) == []
+
+
 def test_preview_maps_legacy_sources_and_keeps_workspaces_read_only(upgrade, tmp_path):
     source, target = tmp_path / "old", tmp_path / "new"
     target.mkdir()
@@ -40,6 +81,9 @@ def test_preview_maps_legacy_sources_and_keeps_workspaces_read_only(upgrade, tmp
     guides = source / "blueprints/binding-guides"
     guides.mkdir(parents=True)
     (guides / "copy.json").write_text(json.dumps({"workflow": "copy", "version": 1}))
+    adapter = source / "blueprints/adapters/short-video"
+    adapter.mkdir(parents=True)
+    (adapter / "module.py").write_bytes(b"raise RuntimeError('must never be executed during upgrade')")
     archive = source / "blueprints/copy/version.zip"
     archive.parent.mkdir()
     with zipfile.ZipFile(archive, "w") as package:
@@ -50,7 +94,8 @@ def test_preview_maps_legacy_sources_and_keeps_workspaces_read_only(upgrade, tmp
     assert plan["status"] == "preview"
     assert {row["target"] for row in plan["mappings"]} == {
         "flow_base/share_states/state.sqlite3", "flow_base/share_states/workflow_sources",
-        "flow_base/share_states/workflow_guides/copy.json", "workflows",
+        "flow_base/share_states/workflow_guides/copy.json", "flow_base/share_states/legacy_adapter_sources/short-video",
+        "workflows",
     }
     assert [row["source"] for row in plan["definitions"]] == ["blueprints/copy/version.zip"]
     assert plan == upgrade.preview(target, source, "manifest")
@@ -131,6 +176,11 @@ def test_upgrade_publish_and_rollback_keep_both_database_histories(upgrade, tmp_
     guide = tmp_path / "blueprints/binding-guides/copy.json"
     guide.parent.mkdir(parents=True)
     guide.write_text(json.dumps({"workflow": "copy", "version": 1}))
+    adapter = tmp_path / "blueprints/adapters/short-video/clip.py"
+    adapter.parent.mkdir(parents=True)
+    adapter_bytes = b"raise RuntimeError('preserved source only')"
+    adapter.write_bytes(adapter_bytes)
+    migrated = tmp_path / "flow_base/share_states/legacy_adapter_sources/short-video/clip.py"
     plan = upgrade.preview(tmp_path, tmp_path, "manifest")
     staged = upgrade.prepare_data(tmp_path, plan)
     target = tmp_path / "flow_base/share_states/state.sqlite3"
@@ -140,6 +190,7 @@ def test_upgrade_publish_and_rollback_keep_both_database_histories(upgrade, tmp_
     assert completed["status"] == "data_ready"
     assert not old_database.exists() and target.is_file()
     assert not (tmp_path / "blueprints").exists()
+    assert migrated.read_bytes() == adapter_bytes
     with closing(sqlite3.connect(target)) as db:
         db.execute("INSERT INTO run_executions VALUES (?, ?)", ("new_run", "succeeded"))
         db.commit()
@@ -147,6 +198,7 @@ def test_upgrade_publish_and_rollback_keep_both_database_histories(upgrade, tmp_
     restored = upgrade.rollback_data(tmp_path, completed)
     assert restored["status"] == "rolled_back"
     assert old_database.is_file() and guide.is_file() and not target.exists()
+    assert adapter.read_bytes() == adapter_bytes and not migrated.exists()
     with closing(sqlite3.connect(old_database)) as db:
         assert db.execute("SELECT run_id FROM run_executions").fetchall() == [("run_fixture",)]
     retained = upgrade.upgrade_directory(tmp_path, plan["upgrade_id"]) / "after/flow_base/share_states/state.sqlite3"

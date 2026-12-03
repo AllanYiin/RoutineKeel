@@ -6,7 +6,7 @@ from .completion_cases import case_review, case_rows
 from .source import require
 
 
-def preview_tools(workspace, graph, readiness):
+def preview_tools(workspace, graph, readiness, *, tool_snapshot=None):
     decisions = {row["node"]: row for row in readiness.get("portable_decisions", [])}
     gaps = []
     if readiness["gaps"]:
@@ -16,12 +16,13 @@ def preview_tools(workspace, graph, readiness):
                 for item in readiness["gaps"]]
         for gap in gaps:
             gap["scope_hash"] = digest(gap)
-        binding_options.describe(workspace, graph, {"offline": False}, gaps)
+        binding_options.describe(workspace, graph, {"offline": False}, gaps, tool_snapshot=tool_snapshot)
     plan = binding_options.binding_plan(gaps, {}, decisions.values())
     return {
         "tool_selection": plan["tool_selection"],
         "research_required": plan["research_required"],
         "automatic_work": plan["automatic_work"],
+        **({"optional_review": plan["optional_review"]} if "optional_review" in plan else {}),
         "available_bindings": {
             node: {key: binding[key] for key in ("provider", "tool", "version", "resources") if key in binding}
             for node, binding in readiness.get("bindings", {}).items()

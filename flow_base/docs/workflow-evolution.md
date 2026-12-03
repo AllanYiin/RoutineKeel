@@ -17,6 +17,16 @@ Studio 先在對話顯示候選流程的初稿圖，收到當前版本的校閱�
 
 確認採用比較通過的候選後，底座重新核對同一份套件、能力綁定、驗證收據與正式版本，再經既有更新程序備份與切換。可用該次更新編號回復原套件。日常回退使用分檔備份，保留使用者設定與執行成果。
 
+## 版本化案例集
+
+在工作區 JSON 宣告 `schema_version: 1`、`id`、SemVer `version`、合成資料 `origin`、`unseen_by_proposer`，以及 `fixed`、`holdout`、`boundary` 三組案例。比較會併入原版、新版已確認的回歸條件與本次變更或缺陷案例。`holdout` 須有未提供給提案模型的獨立資料。少了必要案例時，回執會標明缺項與 `not_run`。
+
+每案提供 `inputs` 和具名 `expected`，可帶 `config`、模擬宿主 `replies` 和預期的 `expected_result_status`。數值可用 `{"$approx":{"value":10,"absolute":0.05}}` 宣告絕對容差。邊界案例也可用一個 `expected_error` 取代 `expected`。只有隔離計畫或實際 Run 觀測到相同錯誤時，這項失敗判準才通過。模型案例重放原串流片段及回執，未取得可核對的用量會顯示未知。
+
+先在 `workflow_evolution` 呼叫 `preview_cases`，傳入 `proposal_id` 與 `case_set_file`。使用顯示的 `scope_sha256` 和本次答覆，在 `compare` 附上 `case_set_file`、`case_set_scope_sha256`、`case_set_user_text`、原變更或缺陷案例，以及適用的 `limits`。同一 `id` 與 `version` 的內容及素材須一致。已採用、回退或拒絕的提案可用 `recheck_cases` 重驗，收據會連回原比較指紋，正式版本仍依既有採用或回退收據。
+
+原版與候選使用同份案例、輸入與設定，並核對兩側 Runtime、工具與模型的版本指紋。逐案回執包含 Run、輸出摘要、品質狀態與可觀測用量。對某一失敗項保留例外說明時，用 `note_exception` 提交 `comparison_hash`、`case_sha256` 與 `user_text`。該說明會留在提案歷史，採用仍須通過必要案例及本次範圍核准。正式切換與回退沿用原更新收據。
+
 ## 宿主工具
 
 MCP 工具 `workflow_evolution` 與 CLI `workflow-evolution SESSION OPERATION --payload FILE` 共用 WorkflowService。宿主以 `propose` 建立提案，接著以 `prepare`、`finalize`、`export`、`compare`、`activate` 處理工作流修訂。`finalize` 傳入初稿校閱原文 `draft_reply` 與當次已展示的章節指紋 `shown_sections`。`export` 提供定稿指紋、定稿章節指紋及後續的匯出確認原文。可隨時 `get` 讀回最新版本，在切換前 `reject` 放棄，或在切換後 `rollback`。修改請求須攜帶提案識別碼、讀到的版本與請求識別碼。模型分析與修訂草稿沿用 Studio 的增量文字顯示，實際確認回覆另行保存。

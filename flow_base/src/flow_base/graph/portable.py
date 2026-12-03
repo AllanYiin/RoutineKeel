@@ -6,6 +6,7 @@ from hashlib import sha256
 from importlib.metadata import entry_points
 
 from pydantic import TypeAdapter, ValidationError
+from routinekeel_contracts.adapter_sdk import ENTRY_POINT_GROUP, supports_sdk_version
 from routinekeel_contracts.bindings import ImplementationAdapter
 from routinekeel_contracts.domain_assets import CapabilityRequirement, content_hash
 from routinekeel_contracts.graph import GraphPort
@@ -14,7 +15,7 @@ from routinekeel_contracts.pattern_composition import graph_requirements  # noqa
 
 from ..runtime import FlowError
 
-ADAPTER_GROUP = "routinekeel.portable_adapters"
+ADAPTER_GROUP = ENTRY_POINT_GROUP
 GRAPH_PORT = TypeAdapter(GraphPort)
 
 
@@ -145,6 +146,9 @@ def _catalog_adapters(node, workspace, inventory, *, include_pending=False):
             rejected.append({**identity, "code": "INVALID_ADAPTER_DESCRIPTOR", "field": "portable"})
             continue
         identity["adapter"] = adapter.ref
+        if not supports_sdk_version(adapter.sdk_version):
+            rejected.append({**identity, "code": "ADAPTER_SDK_UNSUPPORTED", "field": "sdk_version"})
+            continue
         permissions = record.get("permissions", [])
         platforms = record.get("platforms", [])
         if (
@@ -347,7 +351,7 @@ def automatic_probe(candidate, binding, *, allow_local_write=False):
     )
 
 
-def replacement_decision(key, node, workspace, *, offline=False):
+def replacement_decision(key, node, workspace, *, offline=False, observation=None):
     """Diagnose replacements for a tool that was fixed by the source blueprint."""
     version = node.capability_version
     if version.isdecimal():
@@ -362,7 +366,7 @@ def replacement_decision(key, node, workspace, *, offline=False):
         )
     except ValidationError:
         return {"candidates": [], "rejections": []}
-    decision, _ = resolve_requirement(key, node, rule, workspace, offline=offline)
+    decision, _ = resolve_requirement(key, node, rule, workspace, offline=offline, observation=observation)
     decision["candidates"] = [
         item
         for item in decision["candidates"]
@@ -382,8 +386,10 @@ def resolve_requirement(
     workflow=None,
     selected_plan=None,
     planning_search=None,
+    provider_rule=None,
 ):
     from .capabilities import capability_observation
+    from .production_provenance import matches_production_provider
 
     candidates = []
     matches = {}
@@ -395,6 +401,18 @@ def resolve_requirement(
         observed.insert(0, (*built, None, {"tool": adapter.tool, "adapter": adapter.ref}))
     if rule.portability != "unresolved":
         for adapter, binding, evidence, granted, destination, identity in observed:
+            if provider_rule is not None:
+                observed_provider = binding
+                if binding is None and adapter.locus == "host_mediated":
+                    record = inventory.get(adapter.tool, {})
+                    observed_provider = {
+                        "provider": "desktop_host", "tool": adapter.tool, "version": record.get("version"),
+                        "source_id": record.get("source_id"), "provider_tool": record.get("provider_tool"),
+                    }
+                if not matches_production_provider(observed_provider or {}, provider_rule):
+                    rejected.append({**identity, "code": "PRODUCTION_PROVIDER_BINDING_REQUIRED",
+                                     "field": "production_provenance"})
+                    continue
             if rule.portability == "pinned" and adapter.ref != rule.pinned_adapter:
                 rejected.append({**identity, "code": "PINNED_ADAPTER_MISMATCH", "field": "adapter"})
                 continue
@@ -447,9 +465,10 @@ def resolve_requirement(
             matches[adapter.ref] = (candidate, binding)
             candidates.append(candidate)
     planning = None
-    if workflow is not None and (
+    if provider_rule is None and workflow is not None and (
         selected_plan is not None
         or rule.portability == "flexible"
+        and rule.required
         and not any(candidate["allowed"] for candidate in candidates)
     ):
         from routinekeel_contracts.errors import StudioError

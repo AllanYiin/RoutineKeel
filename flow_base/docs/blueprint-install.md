@@ -2,7 +2,17 @@
 
 底座依使用者已確認的工作流版本和工具綁定建置 `workflow.zip`，再於臨時工作區驗證套件。依已確認的案例策略進行隔離試做，或在允許的首次安裝案例中記錄待實跑驗收。安裝前再核對同一份候選包和對應收據。
 
+## 匯入前的唯讀預檢
+
+使用 `flow_base --workspace . workflow-preflight --archive shares/workflow.zip`，或呼叫 MCP 的 `workflow_preflight` 並傳入工作區內的 `archive`。報告列出套件指紋、已觀測的本機條件，以及每項的 `supported`、`blocked` 或 `unknown`。網路目的地與寫入路徑會標記需確認。憑證只回報宣告的名稱是否存在，未宣告的舊包欄位顯示 `unknown`。
+
+套件可在工作流目錄的 `flow.json` 或 `blueprint.json` 旁提供 `workflow.preflight.json`。內容包含 `os`、`architecture`、`python` 的 `minimum` 和 `below`，以及 `tools` 的 Python 套件名稱 `distribution` 或宿主清冊名稱 `host_tool`，兩者都可指定 `version`。`models` 可提供 `name` 和工作區相對 `file`，`paths` 提供 `access` 和工作區相對 `path`，`network` 提供主機名稱及選用連接埠，`credentials` 提供環境變數名稱。空清單表示該類無需求。Python 以目前 Runtime 的解譯器作觀測。宿主工具與模型只引用現有有效清冊，模型也可核對已指定的本機檔案。
+
+CLI 的 `install-workflow` 可帶上 `--preflight-sha256`，MCP 的 `install_workflow` 可帶上 `preflight_sha256`，將匯入綁到這次預檢。收據列出 UTC Unix 秒的 `expires_at_epoch_seconds`，每個有效時段最長 15 分鐘。套件、本機觀測或有效時段變更時，需重跑預檢。正式安裝仍會依原流程核對權限、候選包指紋及資格。
+
 ## 沿工作流接續
+
+n8n JSON 從本機工作台或 `workflow-design preview_import_source` 先做遮蔽校閱。`apply_import_source` 把原校閱連到可編輯的 `work_id`。受支援的單筆流程經 `prepare_imported_source` 產生初稿後，依同一工作完成初稿確認、定稿、候選驗收與安裝。來源受阻時，沿原草案修訂缺口。
 
 先用 `workflow_design host_contract` 取得內建交付指引，再用 `skill_section` 讀取 `delivery`。既有工作使用原 `work_id` 查 `status`。收到舊版工作流來源 ZIP 時，使用 `import_workflow` 建立工作，展示 `preview_import_bindings`，再以 `confirm_import_bindings` 保存實際確認。接收定稿工作流分享包時使用 `import_share`。
 
@@ -32,6 +42,10 @@ flow_base --workspace . workflow-design status --work-id <工作識別碼>
 ### 初檢後準備方案
 
 `binding_plan.automatic_work` 是底座與宿主要接續的接線與驗證。先讀節點的資料契約、技能來源和實際環境。技能包含程式時查原檔、版本與依賴。技能只提供規則時，依需求產生本機程式或宿主模型指令，補入資料映射及獨立測例。模型步驟沿用固定的執行位置、授權、成本與行為資格契約。波形、時間碼或格式等機械證據由適合的本機元件產生。
+
+`binding_plan.optional_review` 列出已宣告為選用且尚未選定方案的能力。底座優先推進必要步驟，選用節點須先選定方案才開始準備或資格驗證。安裝版若仍包含該節點，就須完成它的綁定。要省略時，先使用保留交付及品質契約的修訂版或已核准的替代版。
+
+正式工作流可在 `quality_contract.production_provenance.providers` 為每個供應商節點固定 `tool`、`tool_version`、`source_id` 和 `provider_tool`。後兩個欄位成對使用，將本機 alias 綁定到受信清冊中的實際來源與工具。候選即使有同名 alias、相同版本及相同輸出格式，底座仍會在資格、建置、領取派送與成果查驗核對供應商身份。缺口沿原工作補齊，避免以瀏覽器語音、音量嘴型或靜態圖運鏡代替正式能力。
 
 本機準備與資格驗證會保存子工作的認領和結果。獨立的依賴準備與資格案例可併行，等待工具或授權時，其他就緒分支可繼續。CLI 與 MCP 可用原 `work_id` 查 `binding_progress`，或依最新修訂推進同一工作。若本機資源有限，啟動底座前可將 `ROUTINEKEEL_BINDING_SLOTS` 設為 1 至 4，預設 4，設為 1 時以單槽處理本機子工作。
 
@@ -102,7 +116,7 @@ Graph 2.3 的一般或巢狀節點可用 `capability_requirement` 宣告相容�
 
 合格的工具鏈會在環境鎖與候選中保存同一份編譯圖。純本機工具鏈以獨立程序比對已確認案例。宿主工具鏈須從受信清冊提供與目前資格範圍相符的 `portable_qualification`，含 `toolchain_graph_hash` 及每案各步驟的綁定指紋、成本與實際回執。候選試做中的宿主替身仍標為模擬，正式執行各子步驟依原權限逐次派送。
 
-本機與宿主 Adapter 缺少資格案例時，由宿主準備至少兩組不同的輸入與獨立預期值，用 `submit` 的 `complete_adapter_cases` 帶上原工作、目前修訂、`gap_id`、`scope_hash` 與 `cases`。案例保存在同一工作，可直接進入資格驗證。宿主 Adapter 接著依新的 `qualification_scope` 執行測試，把實際回執寫入受信清冊並 `recheck`。若執行本身需授權，沿用該工具的授權流程。工作流來源已確認的 Adapter 案例要透過設計修訂更新。
+本機與宿主 Adapter 缺少資格案例時，由宿主準備至少兩組不同的輸入與獨立預期值，用 `submit` 的 `complete_adapter_cases` 帶上原工作、目前修訂、`gap_id`、`scope_hash` 與 `cases`。無輸入、無額外權限且無副作用的離線本機 Adapter，可用一個涵蓋所有輸出埠的確切預期值重驗。案例保存在同一工作，可直接進入資格驗證。宿主 Adapter 接著依新的 `qualification_scope` 執行測試，把實際回執寫入受信清冊並 `recheck`。若執行本身需授權，沿用該工具的授權流程。工作流來源已確認的 Adapter 案例要透過設計修訂更新。
 
 每組案例提供 `expected`、`expected_schema` 或 `expected_error` 其中一項。`expected_schema` 限本機 Adapter，按宣告的具名輸出逐一提供 JSON Schema，可檢查轉錄文字、語言與時間範圍。資格驗證仍會檢查 Adapter 本身的輸出契約。僅有輸出雜湊的宿主回執使用逐值預期 `expected`。
 
