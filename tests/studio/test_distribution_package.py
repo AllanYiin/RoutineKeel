@@ -19,9 +19,7 @@ def load_builder(monkeypatch):
     return builder
 
 
-def test_local_workflow_directories_are_not_packaging_targets(
-    tmp_path, monkeypatch, capsys
-):
+def test_local_workflow_directories_are_not_packaging_targets(tmp_path, monkeypatch, capsys):
     load_builder(monkeypatch)
     import release
 
@@ -41,9 +39,7 @@ def test_local_workflow_directories_are_not_packaging_targets(
 def test_public_documents_preserve_urls_but_remove_machine_paths(monkeypatch):
     builder = load_builder(monkeypatch)
     urls = "https://example.invalid/docs http://example.invalid/help"
-    document = (
-        urls + "\nWindows E:/private-machine/run.log and `C:\\Users\\fixture\\data.txt`"
-    )
+    document = urls + "\nWindows E:/private-machine/run.log and `C:\\Users\\fixture\\data.txt`"
     public = builder.public_document(document, set())
     assert urls in public
     assert "private-machine" not in public and "fixture" not in public
@@ -66,9 +62,7 @@ def test_wheel_cannot_add_untracked_or_private_material(tmp_path, monkeypatch, f
         if fault == "untracked":
             archive.writestr("workflow_studio/private.json", b"PRIVATE_SENTINEL")
         elif fault == "machine-path":
-            archive.writestr(
-                "workflow_studio-0.1.0.dist-info/METADATA", str(tmp_path).encode()
-            )
+            archive.writestr("workflow_studio-0.1.0.dist-info/METADATA", str(tmp_path).encode())
     with pytest.raises(ValueError):
         builder.verify_wheel_sources(
             wheel,
@@ -137,9 +131,7 @@ def test_archive_inventory_excludes_even_tracked_private_state(
             builds.append(kwargs["cwd"])
             wheels = Path(command[command.index("--out-dir") + 1])
             wheels.mkdir(exist_ok=True)
-            name = (
-                "flow_base-0.2.12" if kwargs["cwd"] == base else "workflow_studio-0.1.0"
-            )
+            name = "flow_base-0.2.12" if kwargs["cwd"] == base else "workflow_studio-0.1.0"
             module = "flow_base" if kwargs["cwd"] == base else "workflow_studio"
             if kwargs["cwd"].name == "workflow_contracts":
                 module, name = "routinekeel_contracts", "routinekeel_contracts-1.0.0"
@@ -180,29 +172,22 @@ def test_archive_inventory_excludes_even_tracked_private_state(
             for name in [*manifest["files"], "bundle.json", "bundle.sha256"]
         }
         assert (
-            archive.read("workflow_studio/assets/routinekeel-logo.png")
-            == b"original logo fixture"
+            archive.read("workflow_studio/assets/routinekeel-logo.png") == b"original logo fixture"
         )
         for name in archive.namelist():
             assert b"PRIVATE_SENTINEL" not in archive.read(name)
             assert b"E:/private-machine" not in archive.read(name)
-        assert b"https://example.invalid/guide" in archive.read(
-            "workflow_studio/docs/example.md"
-        )
+        assert b"https://example.invalid/guide" in archive.read("workflow_studio/docs/example.md")
         assert (
             archive.read("workflow_studio/skills/routinekeel-internal/SKILL.md")
             == b"# internal skill fixture"
         )
-        with zipfile.ZipFile(
-            io.BytesIO(archive.read("workflow_studio/source.zip"))
-        ) as source:
+        with zipfile.ZipFile(io.BytesIO(archive.read("workflow_studio/source.zip"))) as source:
             for path, expected in entries.items():
                 if path.startswith("skills/"):
                     assert source.read(path).decode() == expected
                     assert archive.read("workflow_studio/" + path).decode() == expected
-            assert (
-                "workflow_studio/src/workflow_studio/__init__.py" in source.namelist()
-            )
+            assert "workflow_studio/src/workflow_studio/__init__.py" in source.namelist()
             assert (
                 source.read("skills/routinekeel-internal/skill_lifecycle.yaml")
                 == b"status: validated"
