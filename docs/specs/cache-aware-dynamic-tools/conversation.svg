@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 390" role="img" aria-labelledby="title desc">
+  <title id="title">確認及追蹤一件工作</title>
+  <desc id="desc">你選擇檔案複製流程，聊天畫面顯示目前狀態、來源及成果位置。確認後，使用原工作編號查詢進度。</desc>
+  <rect width="860" height="390" rx="16" fill="#f1f5f9"/>
+  <g font-family="Noto Sans TC, Microsoft JhengHei, sans-serif" fill="#172b42">
+    <text x="36" y="49" font-size="25" font-weight="700">確認本次工作</text>
+    <rect x="36" y="76" width="788" height="196" rx="12" fill="#fff" stroke="#d5e0eb" stroke-width="1.4"/>
+    <text x="62" y="113" font-size="17" font-weight="700">這次選用「檔案複製」</text>
+    <text x="62" y="146" font-size="15" fill="#344f68">狀態　已檢查，可以確認</text>
+    <path d="M62 165H798" stroke="#d5e0eb"/>
+    <text x="62" y="198" font-size="15">來源　工作區的原始文件</text>
+    <text x="62" y="230" font-size="15">成果　同一工作區的備份資料夾</text>
+    <rect x="36" y="301" width="210" height="51" rx="9" fill="#1459a6"/>
+    <text x="141" y="333" fill="#fff" text-anchor="middle" font-size="16" font-weight="700">在對話中確認送出</text>
+    <text x="269" y="332" fill="#344f68" font-size="14">送出後，可用同一個工作編號查進度。</text>
+  </g>
+</svg>
