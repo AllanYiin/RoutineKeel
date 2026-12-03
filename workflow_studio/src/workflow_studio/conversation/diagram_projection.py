@@ -44,8 +44,13 @@ class _Projection:
     def node(self, path, label, *, role="step", owner="workflow", shape="task", source_ref=None):
         identifier = self.endpoint(path, role)
         row = {
-            "id": identifier, "node_path": path, "role": role, "owner": owner,
-            "shape": shape, "label": label, "source_ref": source_ref or path,
+            "id": identifier,
+            "node_path": path,
+            "role": role,
+            "owner": owner,
+            "shape": shape,
+            "label": label,
+            "source_ref": source_ref or path,
         }
         if self.nodes.setdefault(identifier, row) != row:
             raise StudioError("BLUEPRINT_BLOCKED", "流程圖節點識別碰撞。")
@@ -53,8 +58,12 @@ class _Projection:
 
     def edge(self, start, end, kind, *, label="", condition_ref=None, from_port=None, to_port=None):
         row = {
-            "from": start, "to": end, "kind": kind,
-            "condition_ref": condition_ref, "from_port": from_port, "to_port": to_port,
+            "from": start,
+            "to": end,
+            "kind": kind,
+            "condition_ref": condition_ref,
+            "from_port": from_port,
+            "to_port": to_port,
         }
         identifier = "e_" + digest(row)[:16]
         row.update(id=identifier, label=label)
@@ -62,7 +71,10 @@ class _Projection:
             raise StudioError("BLUEPRINT_BLOCKED", "流程圖連線識別碰撞。")
 
     def finish(self, model):
-        if any(edge["from"] not in self.nodes or edge["to"] not in self.nodes for edge in self.edges.values()):
+        if any(
+            edge["from"] not in self.nodes or edge["to"] not in self.nodes
+            for edge in self.edges.values()
+        ):
             raise StudioError("BLUEPRINT_BLOCKED", "流程圖有未宣告的連線端點。")
         payload = {
             "graph_sha256": digest(model.model_dump(mode="json", exclude_none=True)),
@@ -84,7 +96,11 @@ def _source_ports(node):
     elif node.kind == "repeat_until":
         sources.append(("initial", node.initial.source))
     elif node.kind == "join":
-        sources.extend((f"{route}/{name}", ref) for route, ports in node.branches.items() for name, ref in ports.items())
+        sources.extend(
+            (f"{route}/{name}", ref)
+            for route, ports in node.branches.items()
+            for name, ref in ports.items()
+        )
         sources.extend((f"fallback/{name}", ref) for name, ref in node.fallbacks.items())
     return sorted(sources)
 
@@ -96,17 +112,35 @@ def project_diagram(model, *, final):
     strict = policy.get("mode") == "stop_on_error"
 
     def shared(role, label, shape="task"):
-        return view.node("@keel", "底座 · " + label, role=role, owner="base", shape=shape, source_ref=role)
+        return view.node(
+            "@keel", "底座 · " + label, role=role, owner="base", shape=shape, source_ref=role
+        )
 
     if final:
         root_input = shared("base.input.check", BOUNDARIES["base.input.check"][0], "terminal")
         documa = shared("base.document.index", BOUNDARIES["base.document.index"][0])
         root_output = shared("base.output.check", BOUNDARIES["base.output.check"][0])
-        delivery = shared("base.delivery.prepare", BOUNDARIES["base.delivery.prepare"][0], "terminal")
+        delivery = shared(
+            "base.delivery.prepare", BOUNDARIES["base.delivery.prepare"][0], "terminal"
+        )
         preview = shared("preview", "保留可用預覽與評估", "terminal")
-        view.edge(root_input, documa, "branch", label="含文件", condition_ref="base.input.has_documents")
-        view.edge(root_output, delivery, "branch", label="符合交付條件", condition_ref="base.output.passed")
-        view.edge(root_output, preview, "error", label="交付未通過", condition_ref="base.output.not_passed")
+        view.edge(
+            root_input, documa, "branch", label="含文件", condition_ref="base.input.has_documents"
+        )
+        view.edge(
+            root_output,
+            delivery,
+            "branch",
+            label="符合交付條件",
+            condition_ref="base.output.passed",
+        )
+        view.edge(
+            root_output,
+            preview,
+            "error",
+            label="交付未通過",
+            condition_ref="base.output.not_passed",
+        )
     else:
         root_input = view.node("@workflow", "任務輸入", role="input", shape="terminal")
         root_output = view.node("@workflow", "任務輸出", role="output", shape="terminal")
@@ -115,22 +149,37 @@ def project_diagram(model, *, final):
         dependencies = {}
         validate_structure(graph, max_nodes=401, dependencies=dependencies, extended=True)
         completed = {
-            node.id: view.endpoint(prefix + node.id, "exit" if node.kind in ITERATION_KINDS else "step")
+            node.id: view.endpoint(
+                prefix + node.id, "exit" if node.kind in ITERATION_KINDS else "step"
+            )
             for node in graph.nodes
         }
-        routes = {(node.id, target): route for node in graph.nodes if node.kind == "switch"
-                  for route, targets in node.routes.items() for target in targets}
+        routes = {
+            (node.id, target): route
+            for node in graph.nodes
+            if node.kind == "switch"
+            for route, targets in node.routes.items()
+            for target in targets
+        }
         entry_nodes = sorted(
             view.endpoint(prefix + node.id) for node in graph.nodes if not dependencies[node.id]
         )
         if iteration_end is not None:
-            view.subflows.append({"id": view.endpoint(prefix[:-1]), "entry": entry_nodes, "exits": [iteration_end]})
+            view.subflows.append(
+                {"id": view.endpoint(prefix[:-1]), "entry": entry_nodes, "exits": [iteration_end]}
+            )
         for node in graph.nodes:
             path = prefix + node.id
             review = checks.get(path, {})
             base = final and getattr(node, "capability", None) in TASKS
             owner = "base" if base else "workflow"
-            label = f"底座 · {TASKS[node.capability][0]} · {path}" if base else f"工作流 · {path}" if final else path
+            label = (
+                f"底座 · {TASKS[node.capability][0]} · {path}"
+                if base
+                else f"工作流 · {path}"
+                if final
+                else path
+            )
             if node.kind == "human_review":
                 label += " · 人工等待"
             if review.get("machine"):
@@ -145,19 +194,37 @@ def project_diagram(model, *, final):
             elif node.kind == "repeat_until":
                 label += f" · 可進入下一輪？最多 {node.max_iterations} 輪"
             elif node.kind == "join":
-                joins = {"all_success": "全成功", "all_done": "皆已結束", "selected_branch": "僅合併選中分支"}
+                joins = {
+                    "all_success": "全成功",
+                    "all_done": "皆已結束",
+                    "selected_branch": "僅合併選中分支",
+                }
                 label += f" · {joins[node.policy]}"
             step = view.node(path, label, owner=owner, shape=shape)
             if node.kind == "switch" and (strict or node.on_error != "route"):
-                action = "等待人工判斷" if node.on_error == "review_required" and not strict else "停止此路徑"
+                action = (
+                    "等待人工判斷"
+                    if node.on_error == "review_required" and not strict
+                    else "停止此路徑"
+                )
                 error = view.node(path, action, role="invalid_condition", shape="terminal")
                 view.edge(step, error, "error", label="無法判定", condition_ref=f"{path}:error")
-            if review.get("human") or any(not rule.get("tolerate") for rule in review.get("machine", [])):
-                view.edge(completed[node.id], shared("check_failed", "停止並保存檢核證據", "terminal"),
-                          "error", label="檢核未通過")
+            if review.get("human") or any(
+                not rule.get("tolerate") for rule in review.get("machine", [])
+            ):
+                view.edge(
+                    completed[node.id],
+                    shared("check_failed", "停止並保存檢核證據", "terminal"),
+                    "error",
+                    label="檢核未通過",
+                )
             if any(rule.get("tolerate") for rule in review.get("machine", [])):
-                view.edge(completed[node.id], shared("correction", "保存待修與校閱事項"),
-                          "event", label="容許偏差")
+                view.edge(
+                    completed[node.id],
+                    shared("correction", "保存待修與校閱事項"),
+                    "event",
+                    label="容許偏差",
+                )
 
             connected = set()
             for name, source in _source_ports(node):
@@ -166,7 +233,9 @@ def project_diagram(model, *, final):
                     parent = reference.owner
                     if strict and routes.get((parent, node.id)) == "error":
                         continue
-                    view.edge(completed[parent], step, "data", from_port=reference.port, to_port=name)
+                    view.edge(
+                        completed[parent], step, "data", from_port=reference.port, to_port=name
+                    )
                     connected.add(parent)
                 elif reference.scheme == "input":
                     origin = view.endpoint(prefix[:-1]) if prefix else root_input
@@ -176,16 +245,32 @@ def project_diagram(model, *, final):
                 if strict and route == "error":
                     continue
                 if route:
-                    view.edge(completed[parent], step, "branch", label=ROUTE_LABELS[route],
-                              condition_ref=f"{prefix}{parent}:{route}")
+                    view.edge(
+                        completed[parent],
+                        step,
+                        "branch",
+                        label=ROUTE_LABELS[route],
+                        condition_ref=f"{prefix}{parent}:{route}",
+                    )
                 elif parent not in connected:
                     view.edge(completed[parent], step, "control")
             if not dependencies[node.id]:
                 if prefix:
-                    view.edge(view.endpoint(prefix[:-1]), step, "branch", label=enter,
-                              condition_ref=f"{prefix[:-1]}:iterate")
+                    view.edge(
+                        view.endpoint(prefix[:-1]),
+                        step,
+                        "branch",
+                        label=enter,
+                        condition_ref=f"{prefix[:-1]}:iterate",
+                    )
                 elif final:
-                    view.edge(root_input, step, "branch", label="無文件", condition_ref="base.input.no_documents")
+                    view.edge(
+                        root_input,
+                        step,
+                        "branch",
+                        label="無文件",
+                        condition_ref="base.input.no_documents",
+                    )
                     view.edge(documa, step, "control")
                 else:
                     view.edge(root_input, step, "control")
@@ -200,10 +285,16 @@ def project_diagram(model, *, final):
         else:
             for name, value in sorted(graph.outputs.items()):
                 reference = parse_reference(value)
-                origin = completed[reference.owner] if reference.scheme == "artifact" else root_input
-                view.edge(origin, root_output, "data",
-                          from_port=reference.port if reference.scheme == "artifact" else reference.owner,
-                          to_port=name)
+                origin = (
+                    completed[reference.owner] if reference.scheme == "artifact" else root_input
+                )
+                view.edge(
+                    origin,
+                    root_output,
+                    "data",
+                    from_port=reference.port if reference.scheme == "artifact" else reference.owner,
+                    to_port=name,
+                )
 
     def loop(node, path, step):
         each = node.kind == "foreach"
@@ -214,22 +305,41 @@ def project_diagram(model, *, final):
         if not each and node.progress:
             limits += f"或連續 {node.progress.max_no_new_rounds} 輪無新進展"
         limit = view.node(path, f"{limits} · {stop}", role="limit", shape="terminal")
-        view.edge(step, limit, "error", label="超限或不可收集的失敗" if collect_errors else "超限或子流程失敗",
-                  condition_ref=f"{path}:limit")
+        view.edge(
+            step,
+            limit,
+            "error",
+            label="超限或不可收集的失敗" if collect_errors else "超限或子流程失敗",
+            condition_ref=f"{path}:limit",
+        )
         if each:
             summary = "彙整結果與可收集的失敗項目" if collect_errors else "彙整每項結果"
             finished = view.node(path, summary, role="exit")
             end_round = view.node(path, "本項子流程結束", role="round_end")
-            view.edge(step, finished, "branch", label="項目處理完畢", condition_ref=f"{path}:exhausted")
+            view.edge(
+                step, finished, "branch", label="項目處理完畢", condition_ref=f"{path}:exhausted"
+            )
             view.edge(end_round, step, "back")
         else:
             finished = view.node(path, "輸出已達標的值", role="exit")
-            end_round = view.node(path, _predicate_label(node.condition) + "？", role="round_end", shape="decision")
-            view.edge(end_round, finished, "branch", label="已達標", condition_ref=f"{path}:satisfied")
+            end_round = view.node(
+                path, _predicate_label(node.condition) + "？", role="round_end", shape="decision"
+            )
+            view.edge(
+                end_round, finished, "branch", label="已達標", condition_ref=f"{path}:satisfied"
+            )
             view.edge(end_round, step, "back", label="未達標", condition_ref=f"{path}:unsatisfied")
             if node.condition.source == node.body.outputs.get("value"):
-                view.edge(step, finished, "branch", label="初始值已達標", condition_ref=f"{path}:initial_satisfied")
-        render(node.body, path + "/", enter="有下一項" if each else "執行本輪", iteration_end=end_round)
+                view.edge(
+                    step,
+                    finished,
+                    "branch",
+                    label="初始值已達標",
+                    condition_ref=f"{path}:initial_satisfied",
+                )
+        render(
+            node.body, path + "/", enter="有下一項" if each else "執行本輪", iteration_end=end_round
+        )
 
     render(model)
     return view.finish(model)
@@ -243,17 +353,19 @@ def render_mermaid(projection):
         "  classDef workflowStep fill:#dbeafe,stroke:#1d4ed8,stroke-width:2px,color:#102a52",
     ]
     if projection["view"] == "final":
-        lines.append("  classDef baseStep fill:#fef3c7,stroke:#92400e,stroke-width:2px,stroke-dasharray:5 3,color:#492b00")
+        lines.append(
+            "  classDef baseStep fill:#fef3c7,stroke:#92400e,stroke-width:2px,stroke-dasharray:5 3,color:#492b00"
+        )
     for node in projection["nodes"]:
         left, right = SHAPES[node["shape"]]
         style = "baseStep" if node["owner"] == "base" else "workflowStep"
-        lines.append(f'  {node["id"]}{left}{_safe_label(node["label"])}{right}:::{style}')
+        lines.append(f"  {node['id']}{left}{_safe_label(node['label'])}{right}:::{style}")
     for edge in projection["edges"]:
         label = edge["label"]
         if edge["kind"] == "data":
-            label = f'{edge["from_port"]} → {edge["to_port"]}'
+            label = f"{edge['from_port']} → {edge['to_port']}"
         arrow = "-.->" if edge["kind"] == "event" else "-->"
         if label:
             arrow += f'|"{_safe_label(label)}"|'
-        lines.append(f'  {edge["from"]} {arrow} {edge["to"]}')
+        lines.append(f"  {edge['from']} {arrow} {edge['to']}")
     return "\n".join(lines)

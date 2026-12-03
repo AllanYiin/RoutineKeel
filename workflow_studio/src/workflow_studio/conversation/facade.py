@@ -350,12 +350,22 @@ def _dispatch(studio, workspace, action, p, *, runtime_python=None):
         from ..imports.n8n_graph import compile_source
         from . import blueprints
 
-        project, revision, request = (p.pop(key) for key in ("project_id", "expected_revision", "request_id"))
+        project, revision, request = (
+            p.pop(key) for key in ("project_id", "expected_revision", "request_id")
+        )
         design = p.pop("design", None)
         graph = compile_source(workspace, **p)
         origin = graph["provenance"].pop("source_import")
-        return blueprints.prepare(studio, project, revision, request, graph, design,
-                                  _source_import=origin, workflow_submission=True)
+        return blueprints.prepare(
+            studio,
+            project,
+            revision,
+            request,
+            graph,
+            design,
+            _source_import=origin,
+            workflow_submission=True,
+        )
     if action == "verify_pattern_admission":
         from routinekeel_contracts.pattern_composition import PatternComposition
 
