@@ -2,8 +2,8 @@
 
 ## SNAPSHOT — 當前狀態
 
-最後更新：2026-12-04T01:03+08:00
-交接狀態：verified
+最後更新：2026-12-04T06:09+08:00
+交接狀態：refined
 
 ### 目標與授權範圍
 
@@ -17,9 +17,11 @@
 
 產品標準發行只交付產品整包。流程圖分享包於儲存庫之外另交付，並由接收端重新綁定工具。
 
+使用者改採 Windows 隨機抽樣 50 案。整庫與其他平台測試須取得當次明確授權。
+
 ### 目前進度
 
-純對話正式交付 Stage 0–2 本機完成，Stage 3 的事故回放、Windows 候選及正式入口通過。原短影音工作已確認 Studio 第 9 版、送交第 11 版；設計第 12 版、補強第 29 版，六項本機 Adapter 通過，五項供應商宿主綁定待補。R4 隔離重播及技能來源已驗。R5 升級回退保留原案與 11 檔。R6 重驗原案 6 個本機 Adapter、13 案通過。原環境仍使用既有安裝。0.4.6 交付候選 bc2fdf3b… 已過 Windows／WSL 整包、各 55 個中斷及 0.4.5 遷移回退。Windows 整庫底座 1,256、Studio 597 通過。乾淨 WSL 來源底座 1,257 通過，跨宿主案例再通過；Studio 首輪 591 通過，六個影片測例補跑皆通過。原 17 個模型選用案已在封存來源樹透過隔離 CPU Ollama 全過；Windows／WSL 與本機模型收據逐案去重，底座 1,305、Studio 597 個案例均有本機通過紀錄。 R6 隔離 Studio 補強第 39 版恢復四項綁定，六項本機資格通過。bc2fdf3b… 正式效能重測維持 adopt_default=false，最新候選公開草稿已在本機備妥。
+純對話正式交付 Stage 0–2 本機完成，Stage 3 的事故回放、Windows 候選及正式入口通過。原短影音工作已確認 Studio 第 9 版、送交第 11 版；設計第 12 版、補強第 29 版，六項本機 Adapter 通過，五項供應商宿主綁定待補。R4 隔離重播及技能來源已驗。R5 升級回退保留原案與 11 檔。R6 重驗原案 6 個本機 Adapter、13 案通過。原環境仍使用既有安裝。0.4.6 交付候選 bc2fdf3b… 已過 Windows／WSL 整包、各 55 個中斷及 0.4.5 遷移回退。同候選歷史整庫與隔離 CPU Ollama 補驗已對帳，底座 1,305、Studio 597 案均有通過證據。 R6 隔離 Studio 補強第 39 版恢復四項綁定，六項本機資格通過。bc2fdf3b… 正式效能重測維持 adopt_default=false，最新候選公開草稿已在本機備妥。
 
 工作流效率與 n8n 匯入 Stage 0–7 的本機驗收已收件。定稿 TD 圖以藍色實框、琥珀虛框和前綴區分，底座事件供 CLI／桌面查進度。首版 n8n 單筆對映已走通同案校閱、試做、安裝及執行。
 
@@ -27,19 +29,15 @@ PR #22 已合併。後續草稿 PR #23（8f295418）修正 7 檔 Ruff 格式，G
 
 動態工具 Stage 0–5 完成。r1 Windows 底座 1,325 通過、52 跳過，Studio 615 全過。實測雙宿主固定 MCP、換版、逐段文字與斷線續作。r2 588fc6e4… 修正受管追加前綴與位置，42 項定向、Windows 離線安裝及回退通過。已保存同候選的放行來源快照，WSL 延期。
 
-ToolAnything Stage 0–3 已完成 Windows 基準、真實 CSV 安裝與 Run、診斷及批次。五個待辦共用一條 stdio 並逐項留回執。Stage 4 Windows／WSL 整庫已啟動，WSL 已安裝固定 ToolAnything 與 MCP。文件的正式放行證據待雙平台量測。
-
-同版候選 SHA-256 713a3e445ae6c372db5b299456046cac8d4da001d69d6b998ab05e33f1d68750 已完成包裝、雙宿主 manifest 及 WSL 已安裝整包驗收。Windows 安裝與整庫、WSL 整庫與 CSV Run 仍在各自程序。正式量測依序等候 Windows → WSL 先前程序結束。
-
 兩個舊範例及其專屬配套已移出新產品包。0.4.6 本機候選通過封裝掃描與五項候選回歸。
+
+ToolAnything Windows 功能通過，713a3e44… Windows 三項正式效能全過。交接包 e86d5141… 已封裝。PR 抽樣 CI 已本機提交。
 
 ### 下一步
 
-ToolAnything 先查 Windows 安裝 31039、整庫 4441、WSL 候選 54054、WSL CSV 及舊版準備 98337、正式量測控制器 23182／19574，並對照 dist/toolanything-devloop 的各自收據。觀察逾時不重啟。原生整庫有既有檔案複製測例逾時，保留原證據並定位。
+ToolAnything 批次採用待同候選 WSL 正式量測獲准並通過。
 
-ToolAnything 先核對 dist/toolanything-devloop 的同版候選、Windows／WSL 整庫與安裝回執。續跑各平台 A/A、批次及單次正式配對，結果寫回整合驗證文件。
-
-動態工具：放行前依 r2-final-release-pin.json 對同一候選執行 Windows／WSL 整庫，WSL 依指示延期。起點為 docs/specs/cache-aware-dynamic-tools/verification.md。
+動態工具放行依 r2-final-release-pin.json 與驗證紀錄。整庫及 WSL 重驗待授權。
 
 依實際授權選定正式升級目標、重新預覽 R6，再沿原工作 design_8304d6ba5984dafb859b72e64dd6c9f0 補可信 Akool／ElevenLabs 宿主清冊、具名埠與資格回執。核對供應商工具版本與來源後，依實際範圍取得素材外送及扣點授權，再驗收真實成片。可靠性任務：等候對最新已審查來源 Git tree 66272f5e（對應交付候選 bc2fdf3b…）開立公開草稿並執行原生 Linux／macOS 候選 CI 的實際授權。正式發布需另行授權。
 
@@ -75,6 +73,7 @@ PR #23 待完整 CI。macOS 來源回歸逾時仍待追查。
 - 動態工具預設固定 MCP 探索，具名清單另行啟用。原生追加的真實快取改善未量測，採用仍為 false。
 - ToolAnything 獨立環境以受信 stdio 清冊接入。單次是預設，批次限同一工作與來源，逐項重驗後沿原回執對帳。
 - 完整產品發行拒絕內嵌流程或另附流程分包。
+- RoutineKeel 的 Windows 回歸合併底座與 Studio，隨機不放回抽取 50 個 node ID，保存種子及案例清單。
 
 ### LANDMINES
 
@@ -87,9 +86,9 @@ PR #23 待完整 CI。macOS 來源回歸逾時仍待追查。
 - 最新交付包的 Windows A/A 基準有三對佇列失敗，24 次隔離重播皆未重現，原因未確認。
 - Windows／WSL 整庫初輪與修正後重驗各保留，高噪音指標及原始失敗收據仍可查。
 - Windows Codex App Server 的早期逾時與存取拒絕已留證。隔離設定切斷其他 MCP、插件及鉤子後，stdio 與本機 WebSocket 複驗通過。
-- ToolAnything Windows 單組開發效能值沒有放行效力。WSL 首次封裝因上游 Documa 建置來源網址失效，使用既存同雜湊來源重建。
 - WSL 早期全測缺同版夾具，已終止重複程序並保留 v3 原生整庫。v3 早期套件 CLI 案例出現 40 秒逾時，探查時有 jbd2 日誌等待。
 - 本輪 Windows 整包自檢逾時，獨立 CLI 的工作流與工具註冊清冊均為空。現有 Mermaid 技能文件仍引用缺少的 SVG。
+- 舊 WSL 比較停在工具清冊過期。歷史整庫證據留存，現行抽樣沒有覆蓋的範圍以及正式效能仍須分開判定。
 
 ### 證據索引
 
@@ -123,13 +122,15 @@ PR #23 待完整 CI。macOS 來源回歸逾時仍待追查。
 - dist/dynamic-workflow-tools/stage6/windows-r1-suite-summary.json
 - dist/dynamic-workflow-tools/stage7/r2-final-release-pin.json
 - docs/specs/toolanything-integration/verification.md
-- dist/toolanything-devloop/source-overlay-v1.json
 - dist/rk-reliability/stage11/ 與 stage12/ 原始收據；逐案定位見上一版快照與文件驗證索引。
-- dist/toolanything-devloop/release-v3/SHA256SUMS
-- dist/toolanything-devloop/native-logs-v3/installed-receipt.json
 - dist/toolanything-devloop/ 下的 windows-comparison-v3.status、native-comparison-v3.status
 - dist/workflow-free-final-audit.json
 - dist/workflow-free-source-20261204/dist/candidate-product-only-clean-20261204/release/versions.json
+- dist/sampled-regression-win-0f10724-r2/sample.json
+- .github/workflows/sampled-regression.yml
+- dist/toolanything-devloop/windows-formal-713a3e44-comparison.json
+- dist/candidate-toolanything-windows-handoff-0f10724/handoff-check.json
+- dist/toolanything-devloop/windows-benchmark-receipt-failure-check.json
 
 ### VALIDATION
 
@@ -162,11 +163,17 @@ PR #23 待完整 CI。macOS 來源回歸逾時仍待追查。
 - 動態工具 Windows 原生雙宿主 MCP — PASS：dist/dynamic-workflow-tools/stage7/windows-r1-dual-host-acceptance.json
 - 動態工具 Windows Codex App Server 兩種傳輸 — PASS：本機 WebSocket 與 stdio 各實測六個固定 MCP 動作及 3 段文字通知。
 - 動態工具 r1 WSL 重驗 — NOT_RUN：依使用者指示延期
-- ToolAnything Stage 0–3 Windows — PASS：基準 18 項、真實 CSV Run、診斷 2 項、批次／圖形排程 15 項，另驗證競態、取消與邊界。
-- ToolAnything 雙平台正式效能 — NOT_RUN：開發單組已跑；同版候選及兩平台正式配對收據待完成。
-- ToolAnything WSL 同版整包安裝 — PASS：713a3e44… 的 native-logs-v3/installed-receipt.json；Windows 只確認 manifest，安裝仍進行。
+- ToolAnything Windows 功能與回復 — PASS：AC-01 至 AC-07 的 Windows 實機收據見整合驗證。
+- ToolAnything WSL 正式效能 — NOT_RUN：較早量測在清冊過期時停止，尚無有效正式配對。依當次授權再測。
+- ToolAnything Windows／WSL 同版整包安裝 — PASS：候選 713a3e44… 的雙平台安裝收據。
 - 產品封裝移除舊流程 — PASS：單一產品 ZIP，SHA-256 f7d1e1e58060…，掃描 1534 個內外層項目。實際收據見 dist/workflow-free-final-audit.json。
 - Windows 整包啟動檢查 — FAIL：隔離探測的完整啟動逾時。離線補跑已安裝服務套件，產品自檢仍逾時。CLI 回讀清冊為空。
+- Windows 隨機抽樣回歸 — PASS：種子 7286890311838112848。抽出 50 案，47 通過、3 跳過、0 失敗。重算抽樣一致。
+- GitHub Windows 抽樣觸發路徑 — NOT_RUN：YAML 與觸發條件已本機靜態驗證，尚未推送或執行 GitHub Actions。
+- ToolAnything Windows 正式效能 — PASS：713a3e44… 的 A/A、批次與同槽單次全過。見整合驗證。
+- ToolAnything 交接候選封裝 — PASS：e86d5141… 的 manifest、包內指引及四個 wheel 內容比對通過。
+- ToolAnything Windows 量測失敗收據 — PASS：正常配對、次臂失敗及安裝中斷通過。
+- ToolAnything Windows 正式效能補測 — FAIL：保留跨槽單次超標及較早 A/A 超標的歷史收據。
 
 # HISTORY
 
@@ -1820,3 +1827,66 @@ Windows Codex App Server 使用隔離模型替身，分別用 stdio 和本機 We
 <!-- devnote-review:2b205a4375ddda08dd29628f -->
 
 取消兩個舊範例的產品發行與自動探索建置，保留共用能力。未來流程圖分享包於另行交付後依接收環境重新綁定工具。 0.4.6 本機候選通過封裝範圍與指紋校驗。
+
+
+## [2026-12-04T03:43+08:00] Windows 回歸改為 50 案隨機抽樣
+
+<!-- devnote-review:529f2197406993a72f6b6ff4 -->
+
+依使用者要求停止舊整庫程序。Windows 以同版候選驗證 50 案抽樣及種子重算，PR 改用共用抽樣入口，整庫只保留當次授權的手動入口。正式效能仍待驗。
+
+
+## [2026-12-04T04:02+08:00] ToolAnything Windows 正式效能通過
+
+<!-- devnote-review:165871bb0221a2470e7a2eca -->
+
+實測 Windows 正式批次與單次比較，用原始樣本重算通過。修正量測前清冊準備及整包指引的 CSV 範例位置。未執行新的整庫或 WSL 驗證。
+
+
+## [2026-12-04T04:08+08:00] ToolAnything Windows 交接包與驗收索引
+
+<!-- devnote-review:9786b8745ceebcfc5f752d8f -->
+
+封裝 e86d5141…，核對包內指引及四個 wheel內容。補足 AC-01 至 AC-07 的證據對照，保留分版收據及待補範圍。
+
+
+## [2026-12-04T04:28+08:00] ToolAnything Windows 驗收證據補齊
+
+<!-- devnote-review:b05014503f361e33e533e4f4 -->
+
+補齊版本／來源／撤權、批次第三項故障、來源邊界與回退收據。跨平台採用仍待 WSL 正式效能。
+
+
+## [2026-12-04T04:35+08:00] ToolAnything 量測失敗收據與 Windows 驗收對帳
+
+<!-- devnote-review:44b29baabaf0a020e4e14d7a -->
+
+Windows 驗收已按 AC-01 至 AC-07 對帳。量測器新增逐臂收據與失敗位置，三項受控重播通過。證據見 dist/toolanything-devloop/windows-benchmark-receipt-failure-check.json。跨平台採用仍待同候選的 WSL 正式效能。
+
+
+## [2026-12-04T04:55+08:00] ToolAnything Windows 補測保存清理證據
+
+<!-- devnote-review:3003357234ec051f9d2ae432 -->
+
+同候選完成 70 組配對。340 個供應商程序皆退出。批次及單次門檻通過，A/A p95 超標。見 dist/toolanything-devloop/windows-formal-cleanup-713a3e44-comparison.json。
+
+
+## [2026-12-04T05:16+08:00] ToolAnything Windows A/A 通過，單次 p95 超標
+
+<!-- devnote-review:9a445917c4e37eadffdc3b9a -->
+
+同候選再完成 70 組配對，無程序殘留。A/A 與批次門檻通過，單次 p95 增加 10.89%，保留失敗收據 dist/toolanything-devloop/windows-formal-diagnosed-713a3e44-comparison.json。
+
+
+## [2026-12-04T05:31+08:00] ToolAnything Windows 正式效能三項通過
+
+<!-- devnote-review:c55ed12ba71b2f9fa2fa52f3 -->
+
+同槽 30 組單次配對 p95 3.463→3.457 秒，60 個供應商程序均退出。同候選 Windows A/A、批次、單次全數對帳，見 dist/toolanything-devloop/windows-ac06-713a3e44-qualification.json。WSL 正式量測仍待當次授權。
+
+
+## [2026-12-04T06:09+08:00] 提交 Windows 抽樣與 ToolAnything 驗收
+
+<!-- devnote-review:87c93a45c41cdfd15dac8ce6 -->
+
+依時間與主題提交 Windows 50 案抽樣及 CI（ad9fb11）、ToolAnything 效能驗證工具（f1ff066）、Windows 驗收與候選交付文件（8cd7a31）。WSL、Linux 與 macOS 維持延期。
