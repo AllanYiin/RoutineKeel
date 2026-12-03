@@ -14,9 +14,7 @@ from workflow_studio.imports.n8n import (
 
 @pytest.fixture
 def source():
-    return json.loads(
-        (Path(__file__).parents[1] / "fixtures/n8n/single-item-if.json").read_bytes()
-    )
+    return json.loads((Path(__file__).parents[1] / "fixtures/n8n/single-item-if.json").read_bytes())
 
 
 def preview(source):
@@ -47,9 +45,9 @@ def test_supported_candidate_maps_branches_but_cannot_run(source):
             "IMPORT_UNSUPPORTED_CONNECTION",
         ),
         (
-            lambda d: d["nodes"][1]["parameters"]["assignments"]["assignments"][
-                0
-            ].update(type="number", value=4),
+            lambda d: d["nodes"][1]["parameters"]["assignments"]["assignments"][0].update(
+                type="number", value=4
+            ),
             "IMPORT_UNSUPPORTED_SEMANTIC",
         ),
         (

@@ -11,9 +11,7 @@ from workflow_studio.imports.n8n_graph import compile_graph
 _FIXTURE = Path(__file__).parents[1] / "fixtures/n8n/single-item-if.json"
 
 
-@pytest.mark.parametrize(
-    ("choice", "route", "score"), [("yes", "true", 7), ("YES", "false", 0)]
-)
+@pytest.mark.parametrize(("choice", "route", "score"), [("yes", "true", 7), ("YES", "false", 0)])
 def test_candidate_build_and_installed_runtime_preserve_selected_arm(
     tmp_path, monkeypatch, choice, route, score
 ):
@@ -57,9 +55,7 @@ def test_candidate_build_and_installed_runtime_preserve_selected_arm(
     run = service.run_workflow_sync({"task": "n8n_fixture", "source": request})
     result = run["blueprint"]
     assert result["outputs"] == {"result": {"score": score}}
-    assert (
-        read_json(Path(run["output"]) / "artifacts/results.json") == result["outputs"]
-    )
+    assert read_json(Path(run["output"]) / "artifacts/results.json") == result["outputs"]
     (control,) = [node for node in graph["nodes"] if node["kind"] == "switch"]
     assert result["nodes"][control["id"]]["selected_route"] == route
     assert sum(node["status"] == "skipped" for node in result["nodes"].values()) == 1
@@ -69,20 +65,14 @@ def test_candidate_rejects_effect_unknown_fanout_and_replaced_mapping(tmp_path):
     raw = json.loads(_FIXTURE.read_bytes())
     raw["nodes"][1]["type"] = "n8n-nodes-base.code"
     with pytest.raises(StudioError, match="受阻"):
-        compile_graph(
-            json.dumps(raw).encode(), workflow_id="n8n_fixture", golden_cases=[]
-        )
+        compile_graph(json.dumps(raw).encode(), workflow_id="n8n_fixture", golden_cases=[])
     raw = json.loads(_FIXTURE.read_bytes())
     raw["connections"]["If"]["main"] = [
         [*raw["connections"]["If"]["main"][0], *raw["connections"]["If"]["main"][1]]
     ]
     with pytest.raises(StudioError, match="受阻"):
-        compile_graph(
-            json.dumps(raw).encode(), workflow_id="n8n_fixture", golden_cases=[]
-        )
-    graph = compile_graph(
-        _FIXTURE.read_bytes(), workflow_id="n8n_fixture", golden_cases=[]
-    )
+        compile_graph(json.dumps(raw).encode(), workflow_id="n8n_fixture", golden_cases=[])
+    graph = compile_graph(_FIXTURE.read_bytes(), workflow_id="n8n_fixture", golden_cases=[])
     graph["nodes"][0]["parameters"]["fields"]["message"] = {
         "type": "string",
         "field": "unbound",
@@ -91,7 +81,4 @@ def test_candidate_rejects_effect_unknown_fanout_and_replaced_mapping(tmp_path):
 
     report = resolve_graph(graph, tmp_path, offline=True)
     (blocked,) = report["gaps"]
-    assert (
-        blocked["node"] == graph["nodes"][0]["id"]
-        and blocked["code"] == "GRAPH_UNSUPPORTED"
-    )
+    assert blocked["node"] == graph["nodes"][0]["id"] and blocked["code"] == "GRAPH_UNSUPPORTED"
