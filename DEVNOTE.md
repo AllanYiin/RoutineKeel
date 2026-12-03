@@ -2,7 +2,7 @@
 
 ## SNAPSHOT — 當前狀態
 
-最後更新：2026-12-03T07:47+08:00
+最後更新：2026-12-03T22:10+08:00
 交接狀態：verified
 
 ### 目標與授權範圍
@@ -11,17 +11,27 @@
 
 工作流效率與 n8n 匯入依 devloop 完成本機候選。
 
+依 devloop 落實動態工作流工具 Stage 0–7。涵蓋 Dynamic MCP、雙宿主、追加工具、快照及快取觀測；付費外部量測維持待授權。
+
 ### 目前進度
 
 純對話正式交付 Stage 0–2 本機完成，Stage 3 的事故回放、Windows 候選及正式入口通過。原短影音工作已確認 Studio 第 9 版、送交第 11 版；設計第 12 版、補強第 29 版，六項本機 Adapter 通過，五項供應商宿主綁定待補。R4 隔離重播及技能來源已驗。R5 升級回退保留原案與 11 檔。R6 重驗原案 6 個本機 Adapter、13 案通過。原環境仍使用既有安裝。0.4.6 交付候選 bc2fdf3b… 已過 Windows／WSL 整包、各 55 個中斷及 0.4.5 遷移回退。Windows 整庫底座 1,256、Studio 597 通過。乾淨 WSL 來源底座 1,257 通過，跨宿主案例再通過；Studio 首輪 591 通過，六個影片測例補跑皆通過。原 17 個模型選用案已在封存來源樹透過隔離 CPU Ollama 全過；Windows／WSL 與本機模型收據逐案去重，底座 1,305、Studio 597 個案例均有本機通過紀錄。 R6 隔離 Studio 補強第 39 版恢復四項綁定，六項本機資格通過。bc2fdf3b… 正式效能重測維持 adopt_default=false，最新候選公開草稿已在本機備妥。
 
 工作流效率與 n8n 匯入 Stage 0–7 的本機驗收已收件。定稿 TD 圖以藍色實框、琥珀虛框和前綴區分，底座事件供 CLI／桌面查進度。首版 n8n 單筆對映已走通同案校閱、試做、安裝及執行。
 
+PR #22 已合併。後續草稿 PR #23（8f295418）修正 7 檔 Ruff 格式，GitHub 上 Studio 三平台格式檢查已通過。
+
+動態工具 Stage 0–5 完成。r1 Windows 底座 1,325 通過、52 跳過，Studio 615 全過。實測雙宿主固定 MCP、換版、逐段文字與斷線續作。r2 588fc6e4… 修正受管追加前綴與位置，42 項定向、Windows 離線安裝及回退通過。已保存同候選的放行來源快照，WSL 延期。
+
 ### 下一步
+
+動態工具：放行前依 r2-final-release-pin.json 對同一候選執行 Windows／WSL 整庫，WSL 依指示延期。起點為 docs/specs/cache-aware-dynamic-tools/verification.md。
 
 依實際授權選定正式升級目標、重新預覽 R6，再沿原工作 design_8304d6ba5984dafb859b72e64dd6c9f0 補可信 Akool／ElevenLabs 宿主清冊、具名埠與資格回執。核對供應商工具版本與來源後，依實際範圍取得素材外送及扣點授權，再驗收真實成片。可靠性任務：等候對最新已審查來源 Git tree 66272f5e（對應交付候選 bc2fdf3b…）開立公開草稿並執行原生 Linux／macOS 候選 CI 的實際授權。正式發布需另行授權。
 
 工作流互通候選在 dist/candidate-workflow-interop-final/release。正式環境採用留待明確授權。
+
+PR #23 待完整 CI。macOS 來源回歸逾時仍待追查。
 
 ### DECISIONS
 
@@ -48,6 +58,7 @@
 - 正式工作流供應商版本與可信宿主綁定須相符。暫定版號在候選建置與新派送前被拒絕。
 - 首個互通方向採 n8n → RoutineKeel。鎖定 n8n 2.49.9 與 Mermaid 11.12.0。
 - Windows／WSL 各完成 160 對整合效能比較，維持 adopt_default=false。
+- 動態工具預設固定 MCP 探索，具名清單另行啟用。原生追加的真實快取改善未量測，採用仍為 false。
 
 ### LANDMINES
 
@@ -59,13 +70,12 @@
 - 桌面唯讀程序可讀目前聊天中繼資料，但無法取得擁有該聊天的工具清冊。目標原生正式回覆和下載仍待測。
 - 最新交付包的 Windows A/A 基準有三對佇列失敗，24 次隔離重播皆未重現，原因未確認。
 - Windows／WSL 整庫初輪與修正後重驗各保留，高噪音指標及原始失敗收據仍可查。
+- Windows Codex App Server 的早期逾時與存取拒絕已留證。隔離設定切斷其他 MCP、插件及鉤子後，stdio 與本機 WebSocket 複驗通過。
 
 ### 證據索引
 
 - docs/specs/reliability-and-release/implementation-plan.md
 - https://github.com/AllanYiin/RoutineKeel/rules/28448960
-- dist/rk-reliability/stage2/verification.md
-- dist/rk-reliability/stage3/verification.md
 - dist/rk-reliability/stage4/verification.md
 - dist/rk-reliability/stage5/verification.md
 - dist/rk-reliability/stage6/verification.md
@@ -129,24 +139,20 @@
 - dist/candidate-workflow-interop-final/release/versions.json
 - dist/devloop-workflow-interop/stage7/windows-installed-n8n.json
 - dist/devloop-workflow-interop/stage7/wsl-installed-n8n.json
+- https://github.com/AllanYiin/RoutineKeel/actions/runs/47032531237
+- https://github.com/AllanYiin/RoutineKeel/pull/23
+- docs/specs/cache-aware-dynamic-tools/verification.md
+- dist/dynamic-workflow-tools/stage6/candidate-source-match.json
+- dist/dynamic-workflow-tools/stage6/windows-r1-claude/claude-loopback-receipt.json
+- dist/dynamic-workflow-tools/stage6/windows-r1-suite-summary.json
+- dist/dynamic-workflow-tools/stage7/r2-final-release-pin.json
 
 ### VALIDATION
 
-- Stage 6 FileLock 與本機驗收 — PASS：52 筆公告版本範圍；三份鎖 4.3.2。Windows 3.11／3.12／3.13 wheel 與 Windows／WSL 整包同 SHA 通過。
-- Stage 6 原生候選 CI — PASS：PR #21，Actions 46614395521；九格 wheel 實裝 FileLock 4.3.2。三平台整包共用 SHA-256 4798290468f58882ed764eb095cb80e9ef375e0b3b7a26f767cf6c454371e79e。
+- 可靠性 Stage 6–12 早期本機驗證 — PASS：前序確認的鎖檔、候選安裝、相容性、執行回放及可攜證據保留於 HISTORY 與 docs/specs/reliability-and-release/implementation-verification.md。
 - Stage 6 正式 GitHub 發行查驗 — NOT_RUN：正式簽發、建立標籤及公開發行的授權與執行待補。
-- Stage 6 本機正式通道預演及 Windows 安裝 — PASS：三個 ZIP、兩份 manifest 已校驗；缺簽發證明及修改位元各有拒絕收據。Windows 同一份 ZIP 通過離線重啟、55 個 MCP 工具、Studio、升級與回復。
-- Stage 7 套件預檢與升級相容性 — PASS：169 項底座與 3 項 Studio 回歸零跳過。Windows 已安裝候選的 CLI/MCP 結果相同，工作區摘要不變，變更包拒絕原收據，過新 schema 在升級前拒絕。
-- Stage 8 可攜證據 — PASS：111 項回歸與 6 項專項零跳過。已安裝 Windows 以實際 Run 匯出完整 JSON 與縮減 ZIP，另一工作區離線查驗，來源資料及成果完好。
 - Stage 8 正式簽發資料 — NOT_RUN：本機 gh 離線拒絕未簽發測資，正向政策用替身核對。真實 0.4.6 正式資產仍需 Stage 6 發布授權。
-- Stage 9 服務分責與 Adapter SDK — PASS：47 個簽章相同；4 片與底座 220 項、Studio 19 項回歸皆通過。固定 uv 已離線核對三份鎖。Windows 新舊 wheel 都使用正式入口資格、安裝與執行，Studio 串流通過。
-- Stage 10 版本化演進案例與回退 — PASS：底座 121、Studio 12、專項 9 項零跳過。Windows 已安裝整包實跑等值比較、拒絕偽等值與過期素材、採用中斷復原、回退及 1.3.0 歷史案例重驗。
-- Stage 11 發行摘要、六鎖、Ruff 及 WSL 同包 — PASS：整包 76be5e82…、字幕 0.5.3；13 項封裝邊界及六鎖通過。Windows／WSL 同候選整包和黑箱通過，WSL 有 55 中斷及活 WAL；Windows Python 3.11 wheel 通過。
-- Stage 11 Windows／WSL 整合探針 — PASS：同一 ZIP 通過整包、黑箱、Doctor 權限、活 WAL、時間軸及 FileLock。Windows 三格 wheel 實裝通過，3.11 與 3.13 重建雜湊等於交付 wheel，3.12 直接測安裝環境。
 - Stage 11 Windows 與 WSL 正式效能配對 — FAIL：四份完整 40 對有效配對重算相符。Windows 入列與首筆進度、WSL 首筆進度的 p50 超標；14 組的 p95 均在上限，預設不採用。
-- Stage 11 Windows 底座與 Studio 整庫 — PASS：交付候選底座 1,256 例通過、49 個既有跳過；Studio 597 例通過。首輪五個失敗均在交付版完整重驗通過。
-- Stage 12 本機文件預檢 — PASS：已交付的本機候選校驗三個 ZIP、34 個來源指南連結及 53 個封裝內部連結。17 項實作驗證已寫入規格目錄，九個議題保持本機草稿。
-- Stage 11 Windows 與 WSL 同候選中斷矩陣 — PASS：兩平台逐一比對 55 組名稱和候選摘要。Windows 兩次 E 槽失敗保留；C 槽獨立安裝的 10 個發行和產品升級／回退案例皆通過。
 - Stage 12 交付候選 Windows／WSL 產品驗收 — PASS：單一 bc2fdf3b… ZIP 在兩平台離線重啟、CLI／MCP、升級、回退及 TEST_FAILED 公開診斷成功。校驗 1,061 個未變封裝項目及 21 個經審核的差異。
 - Stage 12 交付候選雙平台中斷、真實舊版遷移與黑箱 — PASS：同一 ZIP 在 Windows 與 WSL 各 55 個中斷案例、實際公開 0.4.5 遷移及回退、離線收件均通過。Windows 三個 Python 版本共 21 項 wheel 安裝檢查通過。
 - Stage 12 交付來源的 CI 本機預演 — PASS：本機 patch 對遠端基線 e7115e42 重播得到 66272f5e。959 個實際來源檔核對，同位元 842 個、僅換行格式異同 117 個。乾淨 WSL 原生暫存環境通過三份鎖、Ruff、打包和離線安裝回退。原生 GitHub Linux／macOS CI 仍待授權。
@@ -164,6 +170,14 @@
 - R6 Studio 隔離綁定回讀 — PASS：隔離補強第 39 版以原案案例重綁四個 Adapter，六項本機資格通過。原案仍為補強第 29 版，待五項供應商綁定及目標原生桌面交付。
 - 工作流效率及匯入 Stage 0–3 階段測試 — PASS：Windows／WSL 基線與 Stage 1 各 70、47 項。Stage 2 各 54 項。Stage 3 Windows 75 項，WSL 68 項加 6 項，Tk 案轉由 Windows 取得實測。鎖版 Mermaid 離線實際渲染。
 - 工作流效率與 n8n Stage 4–7 — PASS：隔離 n8n 五個案例逐節點對照安裝後 RoutineKeel。Stage 6 兩平台各 615 項 Studio，底座及流程 Windows 1,303 項、WSL 1,293 項通過，環境跳過各 52、61 項。最終候選 2986b4402781 的雙平台安裝、回退及 n8n CLI／MCP 重開通過。
+- PR #22 CI 與同來源本機檢查 — FAIL：15 成功、3 失敗、1 取消、1 跳過。必要檢查、9 格 wheel、三平台整包及 Linux／Windows 來源通過。Studio 三平台格式失敗，測試未執行，本機同樣需格式化 7 檔。macOS 來源達 30 分鐘上限取消。
+- 動態工具 Stage 0–5 — PASS：逐階段收據已列於 docs/specs/cache-aware-dynamic-tools/verification.md。Windows 與 WSL 通過相對應的功能及回歸。
+- 動態工具雙宿主 — PASS：Codex App Server 在斷網 WSL 使用真實 MCP，Claude Code 在 Windows 使用本機模型替身，兩者完成複製流程。
+- 動態工具 Stage 6 候選及查詢延遲 — PASS：21 檔裝包來源相符。候選 6a191823…，250 筆清冊 Windows p95 199.77 ms／WSL 44.35 ms。
+- 動態工具 r2 Windows 定向、整包與放行輸入 — PASS：42 項定向、離線安裝及回退，來源與候選指紋預檢通過。
+- 動態工具 Windows 原生雙宿主 MCP — PASS：dist/dynamic-workflow-tools/stage7/windows-r1-dual-host-acceptance.json
+- 動態工具 Windows Codex App Server 兩種傳輸 — PASS：本機 WebSocket 與 stdio 各實測六個固定 MCP 動作及 3 段文字通知。
+- 動態工具 r1 WSL 重驗 — NOT_RUN：依使用者指示延期
 
 # HISTORY
 
@@ -1740,3 +1754,59 @@ R5 對原案無輸入分支的既有案例要求兩組不同輸入。R6 已修�
 <!-- devnote-review:22975d67b6488697d20b4ce9 -->
 
 完成 n8n 初版雙引擎、安裝後 CLI／MCP 及雙平台回退。整合比較 320 對，保留原預設效能設定。
+
+
+## [2026-12-03T12:41+08:00] 核對 PR #22 候選 CI 與 Studio 驗收結果
+
+<!-- devnote-review:9a615e8011129aca45ed7d74 -->
+
+PR #22 的合併衝突已由 GitHub 上的合併提交 955fa062 解決，來源 Git tree 與本機 fc1f8e8 相同。已依使用者授權核准第 2 次候選 CI。CI 結束為失敗。Studio 三平台在 Ruff 格式檢查停止，macOS 來源回歸達 30 分鐘上限。 PR 保持開啟，等待後續處置。
+
+
+## [2026-12-03T13:10+08:00] 完成 PR #22 的 Ruff 格式修正
+
+<!-- devnote-review:d42b6cdd0e8d8f17495a5078 -->
+
+PR #22 已合併到 main。從合併提交新增草稿 PR #23，只格式化 7 個檔案。本機 Ruff 全庫與 Studio lint、198 檔格式均通過，7 檔 Python AST 相同。GitHub 三平台的 Studio 格式檢查均通過，完整 CI 另待結果。
+
+
+## [2026-12-03T18:15+08:00] 動態工作流工具 Stage 0–6 交接
+
+<!-- devnote-review:af5ee505ca5a435541fb5b04 -->
+
+實作動態 MCP、即時授權、追加式快照及快取觀測。Stage 0–5 完成本機驗證，Stage 6 固定最終候選並通過查詢效能目標，完整整庫與安裝驗收續行。
+
+
+## [2026-12-03T19:14+08:00] 動態工具 Windows r1 重驗與 WSL 延期
+
+<!-- devnote-review:b12e7227248eecf8fffd6ed3 -->
+
+完成 Windows r1 整包升級與回退、250 筆清冊串行量測、領取後撤權及 Claude Code 實機 MCP 重驗。WSL 依指示延期，Windows 整庫及更新指南封裝待收據。
+
+
+## [2026-12-03T19:56+08:00] Windows 動態工具整庫與本機候選驗收
+
+<!-- devnote-review:4a8adfb71fe9f144813c184f -->
+
+Windows r1 底座與流程 1,325 通過、Studio 615 全過。文件候選 3e9825c5… 核對 117 個相同項目與一份更新指南，完成離線安裝、回退、CLI、MCP 與 Claude Code 冒煙。Windows Codex App Server 初始化與延期的 WSL 重驗待補。
+
+
+## [2026-12-03T20:14+08:00] Windows 原生 Codex CLI 與 Claude Code 完整回讀
+
+<!-- devnote-review:84876c4005dd063d68a77af5 -->
+
+雙宿主候選 18a047f4… 各做 11 輪模型替身測試，固定工具定義一致。停用拒絕舊預檢，原成果仍可查，重新啟用後找到工具。Windows 獨立 App Server 握手仍逾時，WSL 延期。
+
+
+## [2026-12-03T20:28+08:00] Windows Codex App Server 兩種傳輸與文字串流通過
+
+<!-- devnote-review:01e8ae860ebca125f3e768e7 -->
+
+Windows Codex App Server 使用隔離模型替身，分別用 stdio 和本機 WebSocket 實跑固定 MCP、Worker、位元相符成果與三段文字通知。保留早輪逾時與測試解析問題，WSL 依指示延期。
+
+
+## [2026-12-03T22:10+08:00] 受管追加 r2 Windows 驗收與放行輸入
+
+<!-- devnote-review:3b6b83d73dce5bcda2017b5a -->
+
+受管 OpenAI 前綴與 Anthropic 追加位置補強，r2 的 42 項 Windows 定向及實裝測試通過。以產品 ZIP、1,026 個來源檔案快照與字幕測例鎖準備雙平台整庫輸入，Windows 預檢與 Bash 語法已過。WSL 延期。
