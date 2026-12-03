@@ -327,7 +327,7 @@ def test_cli_attachment_preview_apply_recover_and_rollback(installed):
 
 
 def test_real_flow_runs_before_after_update_and_after_rollback(workspace):
-    task = workspace / 'ai_flow02'
+    task = workspace / 'fixture_copy'
     old = json.loads((task / 'flow.json').read_text(encoding='utf-8'))
     parts = list(map(int, old['version'].split('.')))
     version = '.'.join(map(str, [parts[0], parts[1], parts[2] + 1]))
@@ -350,17 +350,17 @@ def test_real_flow_runs_before_after_update_and_after_rollback(workspace):
     (task / 'settings.json').write_text('{}', encoding='utf-8')
     source = workspace / 'input.txt'
     source.write_text('keep old and new results', encoding='utf-8')
-    before = cli(workspace, 'run', '--task', 'ai_flow02', '--input', source)['result']
+    before = cli(workspace, 'run', '--task', 'fixture_copy', '--input', source)['result']
     plan = cli(workspace, 'update-workflow', '--archive', archive)['result']
     updated = cli(workspace, 'update-workflow', '--archive', archive,
                   '--execute', '--plan-hash', plan['plan_hash'])['result']
-    after = cli(workspace, 'run', '--task', 'ai_flow02', '--input', source,
+    after = cli(workspace, 'run', '--task', 'fixture_copy', '--input', source,
                 '--output', task / 'outputs/new-version')['result']
     assert before['flow_id'] == after['flow_id'] and before['run_id'] != after['run_id']
     assert (Path(before['output']) / 'artifacts/result.bin').read_bytes() == source.read_bytes()
     assert (Path(after['output']) / 'artifacts/result.bin').read_bytes() == source.read_bytes()
     cli(workspace, 'rollback-workflow-update', updated['update_id'])
-    restored = cli(workspace, 'run', '--task', 'ai_flow02', '--input', source,
+    restored = cli(workspace, 'run', '--task', 'fixture_copy', '--input', source,
                    '--output', task / 'outputs/rolled-back')['result']
     assert restored['flow_id'] == before['flow_id']
     assert json.loads((task / 'flow.json').read_text(encoding='utf-8')) == old

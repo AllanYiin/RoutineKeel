@@ -75,13 +75,13 @@ WSL 的定向認領與遷移回歸有 19 項通過，包含跨分支等待、雙
 
 純規則 Skill 已補做實測。測試把完整 ZIP 和已確認的附件指紋匯入藍圖，經 Builder 轉成宿主派送的具名規則。派送綁定規則指紋。本機 Gemma 4 E2B 只有一次生成請求，使用結構化輸出，串流結果以相同範圍的回執回填。兩項案例與現有宿主回執及模型額度回歸均通過。見 `dist/binding-stage3/skill-rule-compiled.xml`、`skill-rule-schema.xml`、`model-skill-regression.xml`。
 
-`tools/verify_course_graph_asr.py` 以隔離工作區的已安裝 wheel 指定 Adapter、核對鎖定模型與 CPU Profile、驗證已知合成音檔。實跑時檢查獨立文字預期、兩段原片時間映射、字級時間與具名校稿輸出。已用實際安裝的 wheel 執行前置檢查，確認 Adapter 可用、模型與 Profile 未就緒，退出碼 3（`NOT_RUN`）。見 `dist/binding-stage3/asr-real-preflight.json`。權重及 Profile 備妥後，可用同一份測具和入口重跑。
+
 
 另以打包後的底座與字幕 wheel，在隔離工作區透過標準藍圖補強入口觸發本機資格驗證。缺少模型時回報 `OFFLINE_RESOURCE_MISSING`，資格為 `NOT_RUN` 且未安裝候選。對工作 `completion_4009ca2d88cee50304d292e3c91b06f6` 實際重驗，修訂從 2 到 4，工作 ID 相同。缺 Python profile 亦有獨立回歸，另確認已有輸出不符時保留 `FAIL`。見 `dist/binding-stage3/native-asr-prerequisite-work.json`、`native-asr-prerequisite-recheck.json` 與 `qualification-prereqs-latest.xml`（10 項通過）。
 
 本機 Adapter 資格案例可依每個具名輸出提供 `expected_schema`，檢查語音辨識等會產生合理變化的輸出。逐值預期仍可用於固定輸出。僅回傳雜湊的宿主回執需要逐值預期。新版底座與字幕 wheel 以兩組字幕案例實跑補強入口，工作 `completion_cf43e8f3e7abc8f80e20e997f8a9995e` 回報 `OFFLINE_RESOURCE_MISSING`、`NOT_RUN`，且候選未安裝。14 項回歸通過，覆蓋符合與不符合 schema、禁止外部 schema 參照、宿主回執證據不足。見 `dist/binding-stage3/native-asr-schema-work.json` 與 `qualified-output-contract-tests.xml`。
 
-要產生字幕資格案例，可在下列命令加上 `--write-qualification-cases <新檔路徑>`。兩組案例檢查已知句子、語言、不同的時間窗、實際辨識裝置及校稿欄位。原工作的逐值案例已納入指紋。更新該工作的案例須經藍圖修訂與確認，亦可在隔離測試工作中使用新案例。
+
 
 以新版底座及字幕 wheel 實際執行離線 `uv sync`，缺 `av==16.0.1` 時會留下 Python 執行檔。字幕 Adapter 現在也檢查成功安裝的環境位置紀錄。以替身提供模型位置來隔離驗證此條件，Adapter 回報 `ENV_MISSING`，未派送 Worker。資格、字幕映射與 Profile 共 21 項回歸通過。見 `dist/binding-stage3/native-incomplete-profile-probe.json`、`asr-incomplete-profile-preflight.json` 與 `incomplete-profile-tests.xml`。
 
@@ -90,13 +90,6 @@ WSL 的定向認領與遷移回歸有 19 項通過，包含跨分支等待、雙
 Graph 實跑會將已完成語音區段的檢查點存入該工作的本機狀態。Worker 在單次請求中逐區辨識，共用一次模型載入，續跑重用檔案與設定指紋相符的區段。以最新 wheel 在 RTX 5090 實測，先完成第一區，再從同一檢查點續接兩區，回報第一區 `cached`、第二區 `executed`，第一區結果相同。另修正 Windows 資格子程序遺失 CPU 架構資訊造成 Profile 路徑不同的缺陷。正式資格入口在隔離測試藍圖的兩個 CUDA 案例均重新推論，核發資格收據及綁定鎖。58 項回歸全數通過。見 `dist/binding-stage3/native-asr-cuda-resume-probe.json`、`native-asr-cuda-official-qualification.json` 與 `gpu-resume-tests.xml`。
 
 原補強工作保留在裝置確認缺口，Studio 修訂初稿已建立。隔離測試藍圖的資格收據綁定該測試稿，原工作須沿 Studio 校閱後的修訂更新。正式長片與正式工作區的版本更新另行驗收。
-
-```powershell
-$workspace = 'dist/binding-stage3/native-schema-check'
-$speech = 'dist/course-subtitle-adapter/workspace/share_states/blueprint_files/2869b5a810bcfe3004276861680b0d764b5573fdf3804b3072b517af72d7f2dc.zip'
-# 取得使用者確認後，帶入已確認的 cuda 或 cpu。
-& "$workspace/.venv/Scripts/python.exe" -I -B tools/verify_course_graph_asr.py --workspace $workspace --speech-zip $speech --device cuda
-```
 
 ## Stage 4 宿主派送
 
@@ -179,7 +172,7 @@ Windows 另跑 16 項工具實作測試，皆通過。涵蓋 Skill 腳本、規�
 
 模擬第二段失敗時保留第一段，第三段尚未讀取。重試只辨識第二、三段。再次重試時全數命中檢查點且不載入模型。新版亦驗證可讀取 0.5.1 已完成的辨識紀錄並只恢復後段產物。故障與 Adapter 對接共 11 項通過，辨識及舊版回復專項共 42 項通過。見 `dist/asr-loop/fault-final.xml`、`recovery.xml`。
 
-從 `flow_subtitles-0.5.2.zip` 取出 wheel，在隔離工作區離線安裝並重建 CPU Profile。使用先前校驗的 large-v3 權重及聲音測具，核對已知句子、實際裝置、兩段原片時間、詞級時間及具名校稿輸出。在同一檢查點先完成一段，再擴充到兩段，第一段結果完全相同，進度記錄一段沿用、一段推論。見 `dist/asr-loop/native-qualification.json`、`native-resume.json`。
+
 
 以最新整合候選的底座及字幕 0.5.2 wheel，在隔離工作區由 `blueprint-completion` 資格驗證兩組 CPU 語音測例，安裝前通過 Studio 重驗及隔離載入。再以已安裝流程執行合成語音，從工作流事件觀察 0／2、1／2、2／2，核對詞級時間和具名輸出。另用該候選的副本驗證 IR 異動以及 wheel RECORD 失配都會被攔截。見 `dist/binding-stage7/retest/asr-cpu-installed.json`、`asr-cpu-completion.json`、`record-admission/record-admission.json`。
 

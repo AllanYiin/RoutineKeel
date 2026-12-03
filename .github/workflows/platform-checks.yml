@@ -34,4 +34,4 @@ jobs:
       - name: Run complete source and package tests with optional MCP
         run: |
           uv sync --locked --project workflow_studio --group dev
-          uv run --locked --python 3.12 --project flow_base --extra mcp --group dev pytest tests workflows --ignore=tests/studio -q --tb=short
+          uv run --locked --python 3.12 --project flow_base --extra mcp --group dev pytest tests --ignore=tests/studio -q --tb=short

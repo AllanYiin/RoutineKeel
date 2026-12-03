@@ -42,11 +42,11 @@ uv run --locked --project flow_base --extra mcp --group dev python -m pytest tes
 
 ## 探索已啟用的工作流工具
 
-以本機 CLI 預覽已安裝的精確版本，再使用預覽回傳的 `contract_sha256` 與 `record_version` 啟用。舊工作流由管理者選擇曝光。
+以本機 CLI 預覽已安裝的精確版本，再使用預覽回傳的 `contract_sha256` 與 `record_version` 啟用。已通過驗證的 Graph 工作流由管理者選擇曝光。
 
 ```text
-flow_base --workspace <工作區根目錄> workflow-tools preview ai_flow02@0.2.4
-flow_base --workspace <工作區根目錄> workflow-tools enable ai_flow02@0.2.4 --contract-sha256 <預覽指紋> --record-version <預覽版次>
+flow_base --workspace <工作區根目錄> workflow-tools preview <工作流ID>@<版本>
+flow_base --workspace <工作區根目錄> workflow-tools enable <工作流ID>@<版本> --contract-sha256 <預覽指紋> --record-version <預覽版次>
 flow_base --workspace <工作區根目錄> workflow-tools list
 flow_base --workspace <工作區根目錄> workflow-tools disable <工具識別> --record-version <當前版次>
 ```
@@ -75,7 +75,7 @@ args = ["-X", "utf8", "-I", "-B", "-m", "flow_base", "--workspace", "/absolute/p
 }
 ```
 
-兩個宿主都可從 `search_workflow_tools` 查當前清冊，再用 `describe_workflow_tool` 讀指定版本的公開輸入契約。以 `plan_workflow_tool` 確認本次輸入與成果位置，再帶回計畫與範圍指紋呼叫 `submit_workflow_tool`。CLI 的對等操作為 `workflow-tools plan` 與 `workflow-tools submit`。可先以 `ai_flow02@0.2.4` 複製一個工作區內的測試檔，驗證輸入與成果一致，再開新對話用 `get_workflow_status` 和原 `execution_id` 查回同一次工作。
+兩個宿主都可從 `search_workflow_tools` 查當前清冊，再用 `describe_workflow_tool` 讀指定版本的公開輸入契約。以 `plan_workflow_tool` 確認本次輸入與成果位置，再帶回計畫與範圍指紋呼叫 `submit_workflow_tool`。CLI 的對等操作為 `workflow-tools plan` 與 `workflow-tools submit`。可用隔離工作區內的測試圖核對輸出，再開新對話用 `get_workflow_status` 和原 `execution_id` 查回同一次工作。
 
 已入列的工作可用原 `execution_id` 查進度。停用在 Worker 或外部工具領取前生效，已領取的操作沿原收據回讀。經受管宿主啟動的 Graph 使用原案件識別提交。明示重做以同一案件的原生使用者事件取得獨立操作識別。
 

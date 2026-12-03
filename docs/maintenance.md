@@ -1,25 +1,24 @@
 # 維護與打包
 
-在儲存庫根目錄執行維護指令。維護者需要 Python 3.12 及 uv。以下是整庫測試，包含個別工作流。
+在儲存庫根目錄執行維護指令。維護者需要 Python 3.12 及 uv。以下是整庫測試，使用測試當下生成的合成工作流。
 
 ```sh
 uv run --locked --project workflow_studio --only-group dev ruff check .
 python tools/release.py
 python tools/verify_product_release.py --release dist/release --manifest-only --expect-channel candidate
-uv export --frozen --project "workflows/FLOW_課程影片產生字幕/src/ai_flow01/profiles/asr-cpu" --no-dev --no-emit-project --output-file dist/subtitle-test-requirements.txt --quiet
-uv run --locked --project flow_base --group dev --extra mcp --with-requirements dist/subtitle-test-requirements.txt python -m pytest tests workflows --ignore=tests/studio -q
+uv run --locked --project flow_base --group dev --extra mcp python -m pytest tests --ignore=tests/studio -q
 uv run --locked --project workflow_studio --group dev python -m pytest tests/studio -q
 ```
 
-`dist/workspace/` 是供測試的套件布局，`dist/release/` 放完整產品、可獨立下載的工作流 ZIP、`SHA256SUMS` 與 `versions.json`。全包解壓後的 `workflows/` 初始為空，參考流程 ZIP 收在 `examples/workflows/`。流程可用中文目錄名稱或 Python 套件名選取。執行完整測試前請先打包所有元件。
+`dist/workspace/` 是供測試的套件布局，`dist/release/` 放完整產品 ZIP、`SHA256SUMS` 與 `versions.json`。全包解壓後的 `workflows/` 初始為空。執行完整測試前請先打包所有元件。
 
 `--manifest-only` 核對該提交的套件版本、實際 ZIP、產品 README、發行通道與雜湊，無需啟動產品。各平台的安裝與回復結果由下方的整合產品驗收確認。
 
-新增工作流時，在 `workflows/` 建立使用者看得懂的子目錄，提供 `pyproject.toml`、`flow.template.json`、`README.md` 與程式碼。打包工具會發現有模板的流程，檢查套件與模板版本，並生成相應入口。可在 `[tool.routinekeel]` 的 `archive-name` 指定唯一的英數下載名稱。更改執行邏輯時，更新相應套件版本與模板、鎖定檔。
+工作流在工作區以 Studio 設計或匯入。需要散布時，另行匯出可重新綁定工具的流程圖分享包，並於產品原始碼儲存庫之外交付。
 
 ## 建立本機候選包
 
-執行 `python tools/release.py --candidate rk-next-0.4.6-rc1`，取得獨立的 `dist/candidate-rk-next-0.4.6-rc1/release/`、`workspace/` 與 `wheels/`。每個候選名稱對應一份建置，名稱已存在時請使用另一個名稱以保留兩份版本。完整工作區 ZIP 包含使用指南、底座、Studio 與兩個參考流程。用 `SHA256SUMS` 核對下載內容，從 `versions.json` 查閱版本、大小與組成。
+執行 `python tools/release.py --candidate rk-next-0.4.6-rc1`，取得獨立的 `dist/candidate-rk-next-0.4.6-rc1/release/`、`workspace/` 與 `wheels/`。每個候選名稱對應一份建置，名稱已存在時請使用另一個名稱以保留兩份版本。完整工作區 ZIP 包含使用指南、底座與 Studio。用 `SHA256SUMS` 核對下載內容，從 `versions.json` 查閱版本、大小與組成。
 
 單元件開發測試使用具名候選，例如 `python tools/release.py --project flow_base --candidate base-dev`。底座或 Studio 的測試 ZIP、雜湊及清單都位於該候選的 `components/`。
 
@@ -41,7 +40,7 @@ python tools/verify_product_release.py --release dist/candidate-rk-next-0.4.6-rc
 
 ### 動態工作流工具驗收
 
-開發修正先重跑受影響的定向測試。若修正需交付候選包，再用安裝版執行對應的冒煙測試。準備放行時，Windows 與 WSL 使用同一份候選及鎖定的相依環境，核對 SHA-256 和來源，完成底座與 Studio 整庫回歸。在剛安裝的候選工作區驗證固定探索和可選具名模式，逐宿主保存探索、預檢、提交、續查、成果、訂閱通知、重新連線、撤權及版本失效的證據。端到端演練可用檔案複製流程。
+開發修正先重跑受影響的定向測試。若修正需交付候選包，再用安裝版執行對應的冒煙測試。準備放行時，Windows 與 WSL 使用同一份候選及鎖定的相依環境，核對 SHA-256 和來源，完成底座與 Studio 整庫回歸。在剛安裝的候選工作區驗證固定探索和可選具名模式，逐宿主保存探索、預檢、提交、續查、成果、訂閱通知、重新連線、撤權及版本失效的證據。端到端演練使用隔離工作區的測試圖。
 
 ```text
 uv run --locked --project flow_base --extra mcp --group dev python -m pytest tests/test_workflow_tool_registry.py tests/test_workflow_tool_invocation.py tests/test_mcp_dynamic_workflow_tools.py tests/test_append_only_tool_loading.py tests/test_prompt_cache_evidence.py

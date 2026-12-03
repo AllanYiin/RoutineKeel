@@ -17,7 +17,7 @@ def test_recovery_launch_skips_model_preparation(workspace):
     # The interactive launch entry renders human-readable errors, unlike action.
     result = subprocess.run(
         [sys.executable, '-m', 'flow_base', '--workspace', str(workspace),
-         'launch', '--folder', str(workspace/'ai_flow01'), '--action', 'recover-run'],
+         'launch', '--folder', str(workspace/'fixture_media'), '--action', 'fixture-recover'],
         env={**os.environ, 'PYTHONPATH': str(ROOT/'flow_base/src')},
         capture_output=True, text=True, timeout=40, check=False,
     )
@@ -30,7 +30,7 @@ def test_recovery_launch_skips_model_preparation(workspace):
 
 @pytest.mark.parametrize('fail',[False,True])
 def test_action_context_is_scoped_and_status_is_persisted(workspace,monkeypatch,fail):
-    ws=Workspace(workspace);task=ws.task('ai_flow02');task.manifest.actions=['fixture-action']
+    ws=Workspace(workspace);task=ws.task('fixture_copy');task.manifest.actions=['fixture-action']
     prior={'sentinel':True};ws.runtime.action_context=prior
     observed={}
     def action(runtime,name,params):

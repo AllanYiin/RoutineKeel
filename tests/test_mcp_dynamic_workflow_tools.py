@@ -8,7 +8,8 @@ import pytest
 from flow_base.adapters.mcp_stdio import create_server
 from flow_base.runtime import FlowError
 from mcp import Client, StdioServerParameters
-from test_workflow_tool_registry import _copier
+from test_workflow_tool_invocation import MANAGED_ENTRY, managed_tool_case
+from test_workflow_tool_registry import _install_test_graph
 from test_workspace import cli
 
 
@@ -31,8 +32,8 @@ def _profile(workspace):
         command=sys.executable,
         args=[
             "-B",
-            "-m",
-            "flow_base",
+            "-c",
+            MANAGED_ENTRY,
             "--workspace",
             str(workspace),
             "mcp-stdio",
@@ -42,8 +43,8 @@ def _profile(workspace):
 
 
 def _preview(workspace):
-    _, manifest = _copier(workspace)
-    reference = f"ai_flow02@{manifest['version']}"
+    _, manifest = _install_test_graph(workspace)
+    reference = f"graph_alpha@{manifest['version']}"
     return reference, cli(workspace, "workflow-tools", "preview", reference)["result"]
 
 
@@ -74,7 +75,10 @@ async def _call(client, name, arguments):
 def test_modern_named_catalog_evidence_workflow_and_missed_subscription(workspace):
     reference, preview = _preview(workspace)
     tool_ref = preview["tool_ref"]
-    (workspace / "named.txt").write_text("named tool fixture", encoding="utf-8")
+    _, case = managed_tool_case(workspace, reference.split("@", 1)[0])
+    (workspace / "named.json").write_text(
+        json.dumps({"inputs": {"text": "named tool fixture"}}), encoding="utf-8"
+    )
 
     async def run():
         async with Client(_profile(workspace), mode="auto") as client:
@@ -87,25 +91,27 @@ def test_modern_named_catalog_evidence_workflow_and_missed_subscription(workspac
                 event = await asyncio.wait_for(anext(events), 8)
                 assert type(event).__name__ == "ToolsListChanged"
                 assert await _tools(client) == [*core, tool_ref]
-                arguments = {"source": "named.txt", "output": "named-output"}
+                arguments = {"source": "named.json", "output": "named-output"}
                 plan_request = {
                     "tool_ref": tool_ref,
                     "contract_sha256": preview["contract_sha256"],
                     "arguments": arguments,
+                    "case_id": case,
                 }
-                planned = (await _call(client, "plan_workflow_tool", plan_request))[
-                    "result"
-                ]
+                envelope = await _call(client, "plan_workflow_tool", plan_request)
+                assert envelope["ok"], envelope
+                planned = envelope["result"]
                 call = {
                     "execution_spec_hash": planned["execution_spec_hash"],
                     "scope_sha256": planned["scope_sha256"],
                     "arguments": arguments,
+                    "case_id": case,
                 }
                 named = await _call(client, tool_ref, call)
                 generic = await _call(
                     client, "submit_workflow_tool", {**plan_request, **call}
                 )
-                assert named["ok"] and named == generic
+                assert named["ok"] and named == generic, (named, generic)
                 with pytest.raises(TimeoutError):
                     await asyncio.wait_for(anext(events), 0.9)
             await asyncio.to_thread(

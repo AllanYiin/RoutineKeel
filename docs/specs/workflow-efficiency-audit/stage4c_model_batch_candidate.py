@@ -94,7 +94,7 @@ def routed_comparison(observations):
 
 
 async def run(endpoint, output, journal_parent):
-    guide = Path(__file__).resolve().parents[3] / "blueprints" / "binding-guides" / "course-video-subtitles"
+    guide = Path(__file__).resolve().parents[3] / "examples" / "course-subtitles-observation"
     sys.path.insert(0, str(guide))
     from observe_course_host import observe
 

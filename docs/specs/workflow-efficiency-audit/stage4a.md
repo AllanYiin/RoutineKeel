@@ -35,6 +35,6 @@ Windows 本機設備清冊列出 RTX 5090 Laptop GPU，驅動 616.87、Compute C
 
 Stage 4A 的 Windows 本機驗收通過。`stage4a-regression.xml` 有 175 項通過，`audio-profile-final.xml` 有 26 項通過，兩組零跳過。音訊套件測試使用已配置的 Demucs 與 ASR 相依套件。固定版本的 CTranslate2 顯示套件棄用警告，Windows 終端擴充套件在 pytest 結束後的清理訊息未改變成功退出碼。
 
-以 `tools/release.py --project flow_base --candidate workflow-efficiency-audit-stage4a-base` 與 `--project ai_flow01 --candidate workflow-efficiency-audit-stage4a-subtitles` 離線建置。底座通過 APSM strict。兩份 ZIP 和內部 wheel 的 CRC 及 SHA-256 已核對，底座 52 個與字幕 5 個修改過的來源檔均與 wheel 位元組一致。`stage4a-acceptance.json` 保存逐規則測試對照與兩份封裝指紋。
+底座候選通過 APSM strict，並核對 ZIP 與 wheel 的完整性。
 
 本次實機覆蓋 Windows 已配置的 CUDA Worker。各框架算子放置、共享裝置競爭、其他加速後端與外部供應商部署使用可取得的觀測或控制組。GPU 省時與長尾需要代表流程的成對證據。回復可重選原 Adapter 與既有資格收據，保留本階段 Worker 及容量紀錄供比對。

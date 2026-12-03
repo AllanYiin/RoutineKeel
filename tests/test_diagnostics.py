@@ -79,7 +79,7 @@ def test_causes_secrets_and_interrupts(tmp_path, monkeypatch):
 
 def test_workflow_failure_details_reach_every_run_record(workspace, monkeypatch):
     ws = Workspace(workspace)
-    task = ws.task('ai_flow02')
+    task = ws.task('fixture_copy')
     adapter = Adapter()
     adapter.handlers = {'fixture.validate': lambda *args: fail_validation()}
     workflow = Workflow(id='fixture', steps=[Step(id='validate', handler='fixture.validate')])

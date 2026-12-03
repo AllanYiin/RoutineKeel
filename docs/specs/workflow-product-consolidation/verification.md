@@ -175,8 +175,6 @@ Stage 2 與 Stage 3 的產品候選已比對 wheel 內部程式及資源。底�
 | 交付資產 | 型態 | SHA-256 |
 | --- | --- | --- |
 | `RoutineKeel-workspace-0.4.6.zip` | 完整產品 | `7f51e7263ad579a5f586d0f507677901d3e85c5d77deec8e973c01e8472c8536` |
-| `flow_copy-0.2.4.zip` | 參考工作流 | `2f6a02ce406aaed3d23457b561ee5395157074933137b976b8d9f1f159d07984` |
-| `flow_subtitles-0.5.2.zip` | 參考工作流 | `0150511201107136114fea981df4a2c10edb3bbcd473e746a1dbd9dd7f82e8f2` |
 
 | 項目 | 結果與證據 |
 | --- | --- |

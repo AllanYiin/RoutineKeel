@@ -13,7 +13,7 @@ from test_workspace import cli
 def test_stdio_query_matches_cli_queue_status_and_result(workspace):
     source = workspace / 'input.txt'
     source.write_text('protocol parity', encoding='utf-8')
-    submitted = cli(workspace, 'submit', '--task', 'ai_flow02', '--input', source,
+    submitted = cli(workspace, 'submit', '--task', 'fixture_copy', '--input', source,
                     '--output', workspace / 'result')['result']
     execution_id = submitted['execution_id']
     assert submitted['status'] == 'queued' and submitted['run_id'] is None

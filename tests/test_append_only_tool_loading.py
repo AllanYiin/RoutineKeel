@@ -8,21 +8,16 @@ from flow_base.adapters.prompt_tool_loading import HostToolCapabilities
 from flow_base.core.service import WorkflowService
 from flow_base.dynamic_tools.session import SessionOwner
 from flow_base.runtime import FlowError
-from test_graph_builder import data_graph, import_graph
-from test_workflow_tool_registry import _copier, _enable
+from test_workflow_tool_registry import _enable, _install_test_graph
 
 
 def _fixture(workspace):
     registry = WorkflowService(workspace).workflow_tools
-    _, manifest = _copier(workspace)
-    copier = _enable(registry, f"ai_flow02@{manifest['version']}")["tool_ref"]
-    service, draft, resolution = import_graph(workspace, data_graph())
-    build = service.install_workflow(draft_id=draft, resolution=resolution)
-    service.install_workflow(
-        draft_id=draft, build_id=build["build_id"], install_hash=build["install_hash"]
-    )
+    _, manifest = _install_test_graph(workspace)
+    copier = _enable(registry, f"graph_alpha@{manifest['version']}")["tool_ref"]
+    _install_test_graph(workspace, "graph_copy")
     graph = _enable(registry, "graph_copy@1.0.0")["tool_ref"]
-    return service.prompt_tool_loader, copier, graph
+    return WorkflowService(workspace).prompt_tool_loader, copier, graph
 
 
 def _host(provider):

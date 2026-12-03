@@ -18,7 +18,6 @@ from runtime_adoption_probe import digest, elapsed_ms, observation
 from verify_product_baseline import extract, file_hash, release_package
 
 PROBE = Path(__file__).with_name('runtime_adoption_probe.py').resolve()
-EXAMPLE = 'flow_copy-0.2.4.zip'
 ISOLATED_ENV_VARS = {
     'CODEX_THREAD_ID', 'FLOW_BASE_CODEX_THREAD_ID', 'FLOW_BASE_CODEX_SESSION_FILE',
     'FLOW_BASE_WORKSPACE', 'FLOW_BASE_HOME', 'ROUTINEKEEL_STUDIO_PYTHON', 'ROUTINEKEEL_HOST_CATALOG',
@@ -125,11 +124,12 @@ def empty_offline_install(release, directory, env, timeout, raw_log):
             'diagnostic': 'Empty cache produced an unrecognized installation outcome'}
 
 
-def host_and_queue(release, directory, example, env, timeout, log):
+def host_and_queue(release, directory, example, workflow_id, env, timeout, log):
     directory.mkdir()
     extract(example, directory)
     host_env = {**env, 'ROUTINEKEEL_STUDIO_PYTHON': str(release.studio_python)}
-    command = [str(release.runtime_python), '-I', '-B', str(PROBE), str(directory), '--timeout', str(timeout)]
+    command = [str(release.runtime_python), '-I', '-B', str(PROBE), str(directory), '--timeout', str(timeout),
+               '--workflow-id', workflow_id]
     try:
         with log.open('w', encoding='utf-8') as error:
             result = subprocess.run(command, cwd=directory, env=host_env, stdout=subprocess.PIPE, stderr=error,
@@ -144,11 +144,11 @@ def host_and_queue(release, directory, example, env, timeout, log):
     return {key: rows.get(key, {'status': 'missing'}) for key in SCENARIOS if key != 'install_offline_empty'}
 
 
-def run_sample(release, example, env, work_root, logs, name, timeout):
+def run_sample(release, example, workflow_id, env, work_root, logs, name, timeout):
     with tempfile.TemporaryDirectory(prefix='rk3-', dir=work_root) as scratch:
         root = Path(scratch)
         offline = empty_offline_install(release, root / 'cold', env, timeout, logs / (name + '-offline.log'))
-        result = host_and_queue(release, root / 'work', example, env, timeout, logs / (name + '-host.log'))
+        result = host_and_queue(release, root / 'work', example, workflow_id, env, timeout, logs / (name + '-host.log'))
     result['install_offline_empty'] = offline
     return result
 
@@ -159,9 +159,10 @@ def collect(args):
         args.candidate_release, args.candidate_version, args.candidate_installation))
     if not shutil.which('uv') or (os.name == 'nt' and not shutil.which('pwsh')):
         raise ValueError('Prepare the pinned uv and native launcher on PATH before measuring offline startup')
-    sums = {name: checksum for checksum, name in (line.split(maxsplit=1) for line in
-            (args.baseline_release / 'SHA256SUMS').read_text(encoding='utf-8-sig').splitlines())}
-    example, example_sha = release_package(args.baseline_release, EXAMPLE, sums)
+    example = args.workflow_archive.resolve(strict=True)
+    example_sha = file_hash(example)
+    if example_sha != args.workflow_sha256:
+        raise ValueError("Benchmark workflow archive checksum mismatch")
     env = base_environment()
     before, after = (installed_versions(release, env) for release in (baseline, candidate))
     common = {key: before[key] for key in ('python', 'sqlite', 'mcp')}
@@ -172,7 +173,7 @@ def collect(args):
     if label not in ('windows', 'wsl'):
         raise ValueError('RK03 separates Windows and WSL; use one of the two target hosts')
     work_root = args.work_root.resolve(strict=True)
-    fixture_sha = digest({'collector': file_hash(Path(__file__)), 'probe': file_hash(PROBE), 'copy_workflow': example_sha})
+    fixture_sha = digest({'collector': file_hash(Path(__file__)), 'probe': file_hash(PROBE), 'workflow_archive': example_sha, 'workflow_id': args.workflow_id})
     report = {'schema_version': 1, 'comparison': args.comparison, 'platform': label,
               'environment': {'host': platform.node(), 'hardware': {'machine': platform.machine(),
                               'processor': platform.processor(), 'logical_cpus': os.cpu_count(), 'system': platform.release()},
@@ -190,7 +191,7 @@ def collect(args):
         samples = {}
         for arm in order:
             try:
-                samples[arm] = run_sample(baseline if arm == 'A' else candidate, example, env, work_root, logs,
+                samples[arm] = run_sample(baseline if arm == 'A' else candidate, example, args.workflow_id, env, work_root, logs,
                                           f'{index:03d}-{arm}', args.timeout)
             except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
                 samples[arm] = {case: {'status': 'failed', 'diagnostic': str(error)} for case in SCENARIOS}
@@ -209,6 +210,10 @@ def main(argv=None):
         parser.add_argument(f'--{prefix}-version', required=prefix == 'baseline')
         parser.add_argument(f'--{prefix}-installation', type=Path, required=prefix == 'baseline')
     parser.add_argument('--comparison', choices=('ab', 'aa'), required=True)
+    parser.add_argument('--workflow-archive', type=Path, required=True,
+                        help='Separately supplied test archive that preserves the contents of a text file')
+    parser.add_argument('--workflow-sha256', required=True)
+    parser.add_argument('--workflow-id', required=True)
     parser.add_argument('--work-root', type=Path, required=True)
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--samples', type=int, default=MIN_PAIRS)

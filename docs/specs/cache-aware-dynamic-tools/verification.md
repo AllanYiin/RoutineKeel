@@ -22,7 +22,7 @@ Stage 0 通過本機回歸。環境使用 `flow_base` 現有 CPython 3.12.11、�
 | --- | --- |
 | 既有 MCP 與底座回歸 | Windows 的 `stage1/windows-junit.xml` 100 項通過。`stage1/windows-catalog-final-junit.xml` 27 項通過，補含跨程序 CAS 與錯誤目錄。兩份逐案去重共 121 項，零跳過。 |
 | WSL 鎖定環境 | `stage1/wsl-junit.xml` 31 項通過、零跳過。含實際 Graph 建置／安裝、遷移備份、跨程序管控。缺 Studio 的首輪 2 項失敗保留於 `stage1/wsl-first-log.txt`，補齊 Studio 隔離依賴後重驗通過。 |
-| 跨平台契約 | `stage1/windows-preview.json` 與 `stage1/wsl-preview.json` 的完整預覽一致。`ai_flow02@0.2.4` 合約 SHA-256 為 `902ff934b8c8de7ee7e8395bad2300be88cb3d5c7c00e5e047226379d0b0058c`。兩個平台的專項測試各執行 20 次 manifest 鍵序變更。 |
+| 跨平台契約 | `stage1/windows-preview.json` 與 `stage1/wsl-preview.json` 的完整預覽一致。兩個平台的專項測試各執行 20 次 manifest 鍵序變更。 |
 | 清冊狀態 | 標準 MCP Client 在同一 stdio 連線讀到 CLI 啟用與停用，固定工具定義不變。損毀套件、舊版、跨工作區及失效游標有拒絕測例。SQLite v011 的 v010 備份已回復到獨立庫並確認完整性。 |
 | 格式及診斷 | 本次來源的定向 Ruff 通過。錯誤目錄首輪缺三筆必要證據欄位，失敗收據保留於 `windows-first-errors-junit.xml`，修正後通過。 |
 

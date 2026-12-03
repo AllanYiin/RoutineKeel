@@ -259,7 +259,7 @@ def test_preexisting_published_manifest_is_relocated_to_legacy_snapshot(tmp_path
 def test_failed_rerun_does_not_change_public_result(workspace, monkeypatch, failure_site):
     monkeypatch.setattr('flow_base.engine.require_space', lambda *args: None)
     ws = Workspace(workspace)
-    task = ws.task('ai_flow02')
+    task = ws.task('fixture_copy')
     adapter = Adapter()
     def handler(ctx, step, dependencies, target):
         target.write_text('original', encoding='utf-8')
@@ -426,7 +426,7 @@ def test_post_delivery_event_failure_does_not_reverse_success(workspace, monkeyp
     from flow_base.observability.events import EventRecorder
     monkeypatch.setattr('flow_base.engine.require_space', lambda *args: None)
     ws = Workspace(workspace)
-    task = ws.task('ai_flow02')
+    task = ws.task('fixture_copy')
     adapter = Adapter()
     def handler(ctx, step, dependencies, target):
         target.write_text('done', encoding='utf-8')
@@ -453,7 +453,7 @@ def test_post_delivery_event_failure_does_not_reverse_success(workspace, monkeyp
 def test_staging_keeps_domain_human_edit_guard(workspace, monkeypatch):
     monkeypatch.setattr('flow_base.engine.require_space', lambda *args: None)
     ws = Workspace(workspace)
-    task = ws.task('ai_flow02')
+    task = ws.task('fixture_copy')
     adapter = Adapter()
     def handler(ctx, step, dependencies, target):
         target.write_text('result', encoding='utf-8')
@@ -486,7 +486,7 @@ def test_staging_keeps_domain_human_edit_guard(workspace, monkeypatch):
 def test_second_writer_is_busy_while_first_run_publishes(workspace, monkeypatch):
     monkeypatch.setattr('flow_base.engine.require_space', lambda *args: None)
     ws = Workspace(workspace)
-    task = ws.task('ai_flow02')
+    task = ws.task('fixture_copy')
     entered = threading.Event()
     release = threading.Event()
     adapter = Adapter()
@@ -516,7 +516,7 @@ def test_second_writer_is_busy_while_first_run_publishes(workspace, monkeypatch)
 def test_rollback_redelivers_older_version_without_rewriting_history(workspace, monkeypatch):
     monkeypatch.setattr('flow_base.engine.require_space', lambda *args: None)
     ws = Workspace(workspace)
-    task = ws.task('ai_flow02')
+    task = ws.task('fixture_copy')
     adapter = Adapter()
     calls = []
     def handler(ctx, step, dependencies, target):
@@ -548,7 +548,7 @@ def test_rollback_redelivers_older_version_without_rewriting_history(workspace, 
 def test_rollback_refuses_to_discard_human_changes(workspace, monkeypatch):
     monkeypatch.setattr('flow_base.engine.require_space', lambda *args: None)
     ws = Workspace(workspace)
-    task = ws.task('ai_flow02')
+    task = ws.task('fixture_copy')
     adapter = Adapter()
     def handler(ctx, step, dependencies, target):
         target.write_text('result', encoding='utf-8')
@@ -571,7 +571,7 @@ def test_rollback_refuses_to_discard_human_changes(workspace, monkeypatch):
 def test_workspace_move_preserves_delivery_history_and_rollback(workspace, monkeypatch):
     monkeypatch.setattr('flow_base.engine.require_space', lambda *args: None)
     ws = Workspace(workspace)
-    task = ws.task('ai_flow02')
+    task = ws.task('fixture_copy')
     adapter = Adapter()
     counter = []
     def handler(ctx, step, dependencies, target):

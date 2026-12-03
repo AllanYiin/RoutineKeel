@@ -2,11 +2,13 @@
 
 import asyncio
 import json
+import subprocess
 import sys
 from contextlib import closing
 
 import pytest
 from flow_base.core.conversation_cases import UserTurn
+from flow_base.core.conversation_delivery import resolve_download
 from flow_base.core.queue import QueueStore
 from flow_base.core.service import WorkflowService
 from flow_base.dynamic_tools.invocation import source_fingerprint
@@ -15,22 +17,58 @@ from flow_base.runtime import FlowError
 from mcp import Client, StdioServerParameters
 from test_graph_builder import import_graph
 from test_quality_feedback import quality_graph
-from test_workflow_tool_registry import _copier, _enable
-from test_workspace import cli
+from test_workflow_tool_registry import _enable, _install_test_graph
+
+FIXTURE_TURN = UserTurn("tool-transport-fixture", "user-1", "執行測試流程")
+MANAGED_ENTRY = (
+    "from flow_base.cli import main; from flow_base.core.conversation_cases import UserTurn; "
+    f"raise SystemExit(main(user_turn_source=lambda: UserTurn({FIXTURE_TURN.session_id!r}, "
+    f"{FIXTURE_TURN.user_event_id!r}, {FIXTURE_TURN.text!r})))"
+)
+
+
+def managed_tool_case(workspace, workflow_id):
+    service = WorkflowService(workspace, user_turn_source=lambda: FIXTURE_TURN)
+    case = service.agent_workflow(case_action="open", workflow_id=workflow_id)
+    return service, case["case_id"]
+
+
+def managed_tool_cli(workspace, *arguments):
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-B",
+            "-X",
+            "utf8",
+            "-c",
+            MANAGED_ENTRY,
+            "--workspace",
+            str(workspace),
+            *map(str, arguments),
+        ],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=45,
+        check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    return json.loads(result.stdout)["result"]
 
 
 def _inputs(workspace):
-    source = workspace / "tool-input.txt"
-    source.write_text("workflow tool result", encoding="utf-8")
-    service = WorkflowService(workspace)
-    _, manifest = _copier(workspace)
-    activation = _enable(service.workflow_tools, f"ai_flow02@{manifest['version']}")
+    source = workspace / "tool-input.json"
+    source.write_text(json.dumps({"inputs": {"text": "ok"}}), encoding="utf-8")
+    _, manifest = _install_test_graph(workspace, source=quality_graph())
+    service, case = managed_tool_case(workspace, "graph_alpha")
+    activation = _enable(service.workflow_tools, f"graph_alpha@{manifest['version']}")
     contract = service.workflow_tools.describe(activation["tool_ref"])
     return (
         service,
         contract,
         {"source": source.name, "output": "tool-output"},
         activation,
+        case,
     )
 
 
@@ -52,9 +90,9 @@ def _submit(service, contract, planned, arguments, **context):
 
 
 def test_cli_mcp_and_service_share_plan_and_execution_receipt(workspace):
-    service, contract, arguments, _ = _inputs(workspace)
+    service, contract, arguments, _, case = _inputs(workspace)
     reference, signature = contract["tool_ref"], contract["contract_sha256"]
-    cli_plan = cli(
+    cli_plan = managed_tool_cli(
         workspace,
         "workflow-tools",
         "plan",
@@ -65,16 +103,20 @@ def test_cli_mcp_and_service_share_plan_and_execution_receipt(workspace):
         arguments["source"],
         "--output",
         arguments["output"],
-    )["result"]
-    assert cli_plan == _planned(service, contract, arguments) and cli_plan["ready"]
+        "--case-id",
+        case,
+    )
+    assert (
+        cli_plan == _planned(service, contract, arguments, case) and cli_plan["ready"]
+    )
 
     async def invoke():
         params = StdioServerParameters(
             command=sys.executable,
             args=[
                 "-B",
-                "-m",
-                "flow_base",
+                "-c",
+                MANAGED_ENTRY,
                 "--workspace",
                 str(workspace),
                 "mcp-stdio",
@@ -90,6 +132,7 @@ def test_cli_mcp_and_service_share_plan_and_execution_receipt(workspace):
                     "execution_spec_hash": cli_plan["execution_spec_hash"],
                     "scope_sha256": cli_plan["scope_sha256"],
                     "arguments": arguments,
+                    "case_id": case,
                 },
             )
             envelope = json.loads(outcome.content[0].text)
@@ -97,8 +140,8 @@ def test_cli_mcp_and_service_share_plan_and_execution_receipt(workspace):
             return envelope["result"]
 
     queued = asyncio.run(invoke())
-    assert queued == _submit(service, contract, cli_plan, arguments)
-    repeated_by_cli = cli(
+    assert queued == _submit(service, contract, cli_plan, arguments, case_id=case)
+    repeated_by_cli = managed_tool_cli(
         workspace,
         "workflow-tools",
         "submit",
@@ -113,29 +156,44 @@ def test_cli_mcp_and_service_share_plan_and_execution_receipt(workspace):
         arguments["source"],
         "--output",
         arguments["output"],
-    )["result"]
+        "--case-id",
+        case,
+    )
     assert repeated_by_cli == queued
     assert queued["receipt_id"] and queued["status"] == "queued"
     worker = run_queue_worker(workspace, once=True, poll_interval=0.01)
     assert worker["processed"] == 1
     result = service.get_workflow_status(queued["execution_id"])
     assert result["status"] == "succeeded"
-    assert (workspace / "tool-output" / "artifacts" / "result.bin").read_text(
-        encoding="utf-8"
-    ) == "workflow tool result"
+    delivery = service.get_workflow_result(queued["execution_id"])[
+        "conversation_delivery"
+    ]
+    assert delivery["status"] == "published", delivery
+    (item,) = [
+        row for row in delivery["artifacts"] if row["path"] == "artifacts/results.json"
+    ]
+    path = resolve_download(service, queued["execution_id"], item["reference"])
+    outputs = json.loads(path.read_bytes())
+    assert outputs == {"original": "ok", "upper": "OK"}
     assert (
-        _submit(service, contract, cli_plan, arguments)["receipt_id"]
+        _submit(service, contract, cli_plan, arguments, case_id=case)["receipt_id"]
         == queued["receipt_id"]
     )
 
 
 def test_revoked_and_changed_materials_stop_unclaimed_tool_runs(workspace):
-    service, contract, arguments, activation = _inputs(workspace)
-    original = _planned(service, contract, arguments)
+    service, contract, arguments, activation, case = _inputs(workspace)
+    original = _planned(service, contract, arguments, case)
     with pytest.raises(FlowError) as mismatched:
-        _submit(service, contract, original, {**arguments, "output": "different"})
+        _submit(
+            service,
+            contract,
+            original,
+            {**arguments, "output": "different"},
+            case_id=case,
+        )
     assert mismatched.value.code == "RUN_SPEC_MISMATCH"
-    first = _submit(service, contract, original, arguments)
+    first = _submit(service, contract, original, arguments, case_id=case)
     Store = QueueStore(service.workspace.runtime)
     service.workflow_tools.deactivate(
         contract["tool_ref"], activation["record_version"], "local-fixture"
@@ -146,15 +204,14 @@ def test_revoked_and_changed_materials_stop_unclaimed_tool_runs(workspace):
     )
     assert Store.get(first["execution_id"])["run_id"] is None
 
-    _, manifest = _copier(workspace)
-    _enable(service.workflow_tools, f"ai_flow02@{manifest['version']}")
-    latest = _planned(service, contract, arguments)
+    _enable(service.workflow_tools, "graph_alpha@1.0.0")
+    latest = _planned(service, contract, arguments, case)
     with pytest.raises(FlowError) as old_approval:
-        _submit(service, contract, original, arguments)
+        _submit(service, contract, original, arguments, case_id=case)
     assert old_approval.value.code == "RUN_SPEC_MISMATCH"
-    second = _submit(service, contract, latest, arguments)
+    second = _submit(service, contract, latest, arguments, case_id=case)
     (workspace / arguments["source"]).write_text(
-        "changed since enqueue", encoding="utf-8"
+        json.dumps({"inputs": {"text": "changed since enqueue"}}), encoding="utf-8"
     )
     run_queue_worker(workspace, once=True, poll_interval=0.01)
     assert Store.get(second["execution_id"])["run_id"] is None
@@ -162,9 +219,9 @@ def test_revoked_and_changed_materials_stop_unclaimed_tool_runs(workspace):
 
 
 def test_revocation_keeps_prior_claim_receipt_and_blocks_a_new_worker(workspace):
-    service, contract, arguments, activation = _inputs(workspace)
-    plan = _planned(service, contract, arguments)
-    queued = _submit(service, contract, plan, arguments)
+    service, contract, arguments, activation, case = _inputs(workspace)
+    plan = _planned(service, contract, arguments, case)
+    queued = _submit(service, contract, plan, arguments, case_id=case)
     execution_id = queued["execution_id"]
     store = QueueStore(service.workspace.runtime)
     claimed = store.claim(execution_id, "original-worker")

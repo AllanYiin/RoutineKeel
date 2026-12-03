@@ -138,15 +138,6 @@ def _check_installed_package(workspace, task):
             if name != DOCUMENT_INDEXES or DESIGN_KEY not in graph["quality_contract"]
         }
         return evidence["wheel_sha256"], {"kind": "graph_request_json", "ports": ports}
-    if (manifest.id, manifest.python_module) == ("ai_flow02", "ai_flow02") and (
-        manifest.input_extensions and not manifest.parameter_paths
-    ):
-        # Existing first-party file-copy packages provide this public file interface.
-        # The package is still subject to the normal workflow policy at invocation.
-        return manifest.sha256, {
-            "kind": "workspace_file",
-            "extensions": manifest.input_extensions,
-        }
     raise FlowError("TOOL_SCHEMA_UNSUPPORTED", "此版本沒有可投影的公開輸入契約。")
 
 

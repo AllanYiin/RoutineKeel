@@ -84,7 +84,7 @@ def test_description_failure_and_multilevel_causes_keep_identity(tmp_path):
 @pytest.mark.parametrize('secondary_site', ['reporter.fail', 'update_run', 'failure.json'])
 def test_workflow_preserves_primary_when_reporting_fails(workspace, monkeypatch, secondary_site):
     ws = Workspace(workspace)
-    task = ws.task('ai_flow02')
+    task = ws.task('fixture_copy')
     adapter = Adapter()
     original = ValueError('primary handler error')
     def fail_handler(*args):
@@ -159,7 +159,7 @@ def test_cli_emit_error_survives_diagnostic_constructor_failure(tmp_path, monkey
 
 def test_action_preserves_primary_when_reporter_fails(workspace, monkeypatch):
     ws = Workspace(workspace)
-    task = ws.task('ai_flow02')
+    task = ws.task('fixture_copy')
     task.manifest.actions.append('explode')
     original = RuntimeError('original action failure')
     def fail_action(*args):

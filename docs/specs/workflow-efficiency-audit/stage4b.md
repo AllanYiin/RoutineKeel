@@ -2,7 +2,7 @@
 
 ## 量測方式
 
-以 [基線程式](stage4b_progress_baseline.py) 跑既有字幕 Worker 的傳統檔案與 Graph 封存路徑。兩側使用等長且內容一致的本機合成輸入，以確定性辨識測具產生相同字詞及時間座標。計數取自 Worker 真正寫入磁碟後的檔案位元組數，分列進度、區段檢查點和最終產物。保留每次測試的來源清單、原格式檢查點與輸出。
+當時以 Worker 比較 的傳統檔案與 Graph 封存路徑。兩側使用等長且內容一致的本機合成輸入，以確定性辨識測具產生相同字詞及時間座標。計數取自 Worker 真正寫入磁碟後的檔案位元組數，分列進度、區段檢查點和最終產物。保留每次測試的來源清單、原格式檢查點與輸出。
 
 冷態逐筆辨識與同輸入暖態命中分開計量。N 為 16，2N 為 32，共 5 組配對。兩條路徑分別注入一次中斷，保留中斷前的區段並驗證恢復輸出。傳統檔案與封存路徑的清單對應不同的儲存欄位，對照產物保留區段 ID、時間座標、字幕內容、語言及模型修訂。
 
@@ -22,7 +22,7 @@
 
 兩條路徑各在第 8 段注入故障，留下 7 筆完成檢查點，重跑只辨識剩餘 9 段。恢復後成果指紋與原冷態一致，傳統與 Graph 的可比成果指紋也一致。
 
-執行 `flow_base/.venv/Scripts/python.exe docs/specs/workflow-efficiency-audit/stage4b_progress_baseline.py dist/workflow-efficiency-audit/stage4b/progress-comparable --regions 16 --samples 5` 可產生同樣的受控案例。基線收據及舊檢查點位於 `dist/workflow-efficiency-audit/stage4b/progress-comparable/`。
+基線收據位於原測試輸出目錄。
 
 ## 增量候選與配對結果
 
@@ -42,7 +42,7 @@
 
 強制終止的兩組對照均留下 3 個完整檢查點。傳統路徑的最後快照停在第 2 段，Graph 停在第 3 段，接續後兩者均只執行剩餘 3 段，並產生一致的成果指紋。證據位於 `abrupt-checkpoint-resume/receipt.json`。
 
-配對程式為 `stage4b_progress_comparison.py`，以 Stage 4A 的原版 wheel 作參照。結果與檢查點位於 `dist/workflow-efficiency-audit/stage4b/progress-paired/`，CUDA 接續收據位於 `cuda-stage4a-resume/resume-receipt.json`。
+比較以 Stage 4A 的原版 wheel 作參照。結果與檢查點位於 `dist/workflow-efficiency-audit/stage4b/progress-paired/`，CUDA 接續收據位於 `cuda-stage4a-resume/resume-receipt.json`。
 
 ## 快取作用域與收據
 

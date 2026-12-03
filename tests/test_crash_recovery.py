@@ -1,6 +1,5 @@
 """Expired leases need verified process identity before reconciliation."""
 import os
-import shutil
 import subprocess
 import sys
 import threading
@@ -16,7 +15,7 @@ from flow_base.execution.supervisor import (
     process_started_at,
 )
 from flow_base.runtime import FlowError, Runtime, run_process
-from package_paths import WORKSPACE
+from runtime_fixtures import write_task
 from test_workspace import completed_run
 
 
@@ -111,13 +110,13 @@ def test_process_cancellation_waits_for_exit(tmp_path):
 
 
 def test_detached_supervisor_finishes_after_client_exits(tmp_path):
-    shutil.copytree(WORKSPACE / 'workflows/FLOW_檔案複製範例', tmp_path / 'copy_flow')
+    write_task(tmp_path / 'copy_flow')
     source = tmp_path / 'input.txt'
     source.write_text('detached result', encoding='utf-8')
     code = (
         'import sys; from pathlib import Path; from flow_base.workspace import Workspace; '
         'from flow_base.execution.supervisor import start_detached; '
-        'w=Workspace(Path(sys.argv[1])); t=w.task("ai_flow02"); '
+        'w=Workspace(Path(sys.argv[1])); t=w.task("fixture_copy"); '
         'v=t.configuration(w.runtime); Path(sys.argv[4]).touch(); sys.stdin.readline(); '
         'a=start_detached(w,t,v,Path(sys.argv[2]),Path(sys.argv[3]),idempotency_key="same"); '
         'b=start_detached(w,t,v,Path(sys.argv[2]),Path(sys.argv[3]),idempotency_key="same"); '

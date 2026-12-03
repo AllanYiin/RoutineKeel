@@ -47,12 +47,12 @@ def test_ui_plan_run_reopen_project_and_find_old_artifacts(workspace):
     source.write_text('desktop result', encoding='utf-8')
     output = workspace / 'result'
     model = LocalUIModel(workspace)
-    assert any(item['id'] == 'ai_flow02' for item in model.workflows())
+    assert any(item['id'] == 'fixture_copy' for item in model.workflows())
     assert model.history() == []
     with pytest.raises(FlowError) as bad_config:
-        model.plan('ai_flow02', source, output, '[1, 2]')
+        model.plan('fixture_copy', source, output, '[1, 2]')
     assert bad_config.value.code == 'INVALID_CONFIGURATION'
-    planned = model.plan('ai_flow02', source, output, '{}', offline=True)
+    planned = model.plan('fixture_copy', source, output, '{}', offline=True)
     assert planned.plan['ready_to_prepare']
     started = model.start()
     assert model.start().run_id == started.run_id
@@ -86,7 +86,7 @@ def test_ui_error_card_cancel_and_scrubbed_export(workspace):
     card = error_card(exception=FlowError('INPUT_NOT_FOUND', 'PRIVATE_MARKER'))
     assert card['title'] and 'PRIVATE_MARKER' not in json.dumps(card)
     ws = Workspace(workspace)
-    task = ws.task('ai_flow02')
+    task = ws.task('fixture_copy')
     run_id = ws.runtime.start_run(task.flow_id, 'fixture', workspace / 'result')
     store = RunStore(ws.runtime)
     store.transition(run_id, 'created', 'queued')
@@ -138,7 +138,7 @@ def test_tk_window_renders_real_preview_and_does_not_connect_network(workspace, 
         assert str(app.plan_button['state']) == 'normal'
         source = workspace / 'input.txt'
         source.write_text('clicked through UI', encoding='utf-8')
-        index = next(i for i, item in enumerate(app.available) if item['id'] == 'ai_flow02')
+        index = next(i for i, item in enumerate(app.available) if item['id'] == 'fixture_copy')
         app.workflow_list.selection_set(index)
         app._select_workflow()
         monkeypatch.setattr('flow_base.ui.app.filedialog.askopenfilename', lambda **_kwargs: str(source))

@@ -44,7 +44,7 @@
 | [直接呼叫 Ledger](../../../flow_base/src/flow_base/llm.py)、[Graph 模型額度](../../../flow_base/src/flow_base/graph/model_budget.py)、[Graph 工具回合](../../../flow_base/src/flow_base/graph/tool_calls.py) | 各自已有額度或工具派送資料，接管範圍不同 | 受控的請求接同一跨程序預留介面，覆蓋逐層重試及不明回執 |
 | [Graph 迭代](../../../flow_base/src/flow_base/graph/iterations.py)、[資格驗證](../../../flow_base/src/flow_base/graph/qualification.py) | 工作量限制、實裝綁定及環境指紋 | 將宣告、資格探測及正式執行裝置分開保存。檢查放大界線 |
 | [藍圖初檢與試做](../../../flow_base/docs/blueprint-install.md)、[版本演進](../../../flow_base/docs/workflow-evolution.md) | 新流程有同一 work_id 續補，既有流程有 compare、activate、rollback | 將效率發現連至既有提案與驗證。效能比較補上配對條件與量測收據 |
-| [字幕 Worker](../../../workflows/FLOW_課程影片產生字幕/src/ai_flow01/worker.py) | Graph ZIP 路徑按段更新定長進度摘要。傳統路徑仍序列化累積區段進度 | 分別量測。只有符合實測與資料相容的候選可進入比較 |
+| 歷史字幕 Worker | Graph ZIP 路徑按段更新定長進度摘要。傳統路徑仍序列化累積區段進度 | 分別量測。只有符合實測與資料相容的候選可進入比較 |
 
 建議新增 flow_base/src/flow_base/efficiency/，內含 evidence.py、rules.py、assessment.py、comparison.py。evidence 接收已遮罩且具型別的收據。rules 與 assessment 依政策與證據產生可重跑判定。comparison 組合現有試做和測量；採用及回復交由原服務。具 Adapter 或 IR 相容影響才增加 flow_base/components/workflow_contracts/src/routinekeel_contracts/efficiency.py，採選用欄位。底座的 storage/migrations 只存需要交易或查詢的狀態。workflow_studio/src/workflow_studio/conversation/ 透過公開服務展示狀態及確認。領域適配與測具留在 workflows/ 或 capability_packs/。專項測試置 tests/test_efficiency_*.py、tests/studio/，流程測試置各套件 tests/。發行仍使用 tools/release.py。新增檔名及介面都屬開發提案，由 Stage 0 核對相近實作後最小化。
 

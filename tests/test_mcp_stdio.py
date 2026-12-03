@@ -487,7 +487,7 @@ def test_stdio_negotiation_queue_tool_set_and_path_boundary(workspace):
                              'studio_propose_pattern_improvement', 'studio_get_pattern_improvement',
                              'studio_compare_pattern_improvement',
                              'workflow_quality','workflow_evolution','agent_workflow'}
-            forbidden = await call(client, 'submit_workflow', workflow_id='ai_flow02',
+            forbidden = await call(client, 'submit_workflow', workflow_id='fixture_copy',
                                    source=str(outside))
             assert forbidden['error']['code'] == 'PERMISSION_DENIED'
             assert 'PRIVATE_SECRET_MARKER' not in json.dumps(forbidden)
@@ -495,14 +495,14 @@ def test_stdio_negotiation_queue_tool_set_and_path_boundary(workspace):
             assert unknown['error']['code'] == 'EXECUTION_UNKNOWN'
             holds = await call(client, 'efficiency_pending_dispatches', limit=1)
             assert holds['result'] == {'coverage': 'unknown', 'dispatches': [], 'next_cursor': None}
-            planned = await call(client, 'plan_workflow', workflow_id='ai_flow02',
+            planned = await call(client, 'plan_workflow', workflow_id='fixture_copy',
                                  source=str(source), output=str(workspace / 'result'), offline=True)
             assert planned['ok'] and planned['result']['execution_spec_hash']
             return planned['result']['plan']
 
     current = asyncio.run(exercise('auto'))
     assert not (workspace / 'share_states').exists()
-    assert current['workflow'] == cli(workspace, 'plan', '--task', 'ai_flow02',
+    assert current['workflow'] == cli(workspace, 'plan', '--task', 'fixture_copy',
         '--input', source, '--output', workspace / 'result', '--offline')['result']['workflow']
     legacy = asyncio.run(exercise('legacy'))
     assert legacy['workflow'] == current['workflow']
@@ -516,9 +516,9 @@ def test_client_exit_reconnects_to_independent_worker_by_execution_id(workspace)
     try:
         async def submit():
             async with client_for(workspace) as client:
-                planned = await call(client, 'plan_workflow', workflow_id='ai_flow02',
+                planned = await call(client, 'plan_workflow', workflow_id='fixture_copy',
                                      source=str(source), output=str(output))
-                args = {'workflow_id': 'ai_flow02', 'source': str(source), 'output': str(output),
+                args = {'workflow_id': 'fixture_copy', 'source': str(source), 'output': str(output),
                             'idempotency_key': 'mcp-queued-fixture',
                             'execution_spec_hash': planned['result']['execution_spec_hash']}
                 first = await call(client, 'submit_workflow', **args)
@@ -565,7 +565,7 @@ def test_queued_cancel_and_active_cancel_request(workspace):
     source = workspace / 'input.txt'
     source.write_text('cancel input', encoding='utf-8')
     service = WorkflowService(workspace)
-    queued = service.submit_workflow(SubmitRequest(task='ai_flow02', source=source,
+    queued = service.submit_workflow(SubmitRequest(task='fixture_copy', source=source,
         output=workspace / 'queued-result')).execution_id
 
     async def cancel_queued():
@@ -577,13 +577,13 @@ def test_queued_cancel_and_active_cancel_request(workspace):
             assert not result['result']['result_available']
     asyncio.run(cancel_queued())
 
-    active = service.submit_workflow(SubmitRequest(task='ai_flow02', source=source,
+    active = service.submit_workflow(SubmitRequest(task='fixture_copy', source=source,
         output=workspace / 'active-result')).execution_id
     queue = QueueStore(service.workspace.runtime)
     item = queue.get(active)
     token = 'fixture-worker'
     assert queue.claim(active, token)
-    service.workspace.task('ai_flow02')
+    service.workspace.task('fixture_copy')
     run_id = service.workspace.runtime.start_run(item['flow_id'], source,
                                                  workspace / 'active-result')
     store = RunStore(service.workspace.runtime)
@@ -615,7 +615,7 @@ def test_submit_before_worker_exists_stays_queued_across_client_restart(workspac
 
     async def submit():
         async with client_for(workspace) as client:
-            response = await call(client, 'submit_workflow', workflow_id='ai_flow02',
+            response = await call(client, 'submit_workflow', workflow_id='fixture_copy',
                                   source=str(source), output=str(workspace / 'result'))
             return response['result']['execution_id']
 

@@ -19,8 +19,17 @@ from test_graph_builder import data_graph, import_graph
 from test_workspace import cli
 
 
-def _copier(workspace):
-    folder = workspace / "ai_flow02"
+def _install_test_graph(workspace, workflow_id="graph_alpha", *, source=None):
+    source = data_graph() if source is None else source
+    source["workflow"]["id"] = workflow_id
+    service, draft, resolution = import_graph(workspace, source)
+    built = service.install_workflow(draft_id=draft, resolution=resolution)
+    assert built["status"] == "verified"
+    installed = service.install_workflow(
+        draft_id=draft, build_id=built["build_id"], install_hash=built["install_hash"]
+    )
+    assert installed["status"] == "installed"
+    folder = service.workspace.task(workflow_id, read_only=True).folder
     manifest_path = folder / "flow.json"
     return manifest_path, json.loads(manifest_path.read_text(encoding="utf-8"))
 
@@ -41,8 +50,8 @@ def _enable(registry, reference):
 
 def test_contract_reproducible_without_loading_adapter(workspace):
     registry = WorkflowService(workspace).workflow_tools
-    path, manifest = _copier(workspace)
-    reference = f"ai_flow02@{manifest['version']}"
+    path, manifest = _install_test_graph(workspace)
+    reference = f"graph_alpha@{manifest['version']}"
     expected = registry.preview(reference)
     for iteration in range(20):
         names = list(manifest)
@@ -54,7 +63,6 @@ def test_contract_reproducible_without_loading_adapter(workspace):
     assert expected["input_schema"]["required"] == ["source"]
     assert expected["input_schema"]["additionalProperties"] is False
     assert registry.search()["items"] == []
-    assert not (workspace / "share_states").exists()
     manifest["title"] = "新版公開標題"
     _write_manifest(path, manifest)
     updated = registry.preview(reference)
@@ -65,11 +73,11 @@ def test_contract_reproducible_without_loading_adapter(workspace):
 def test_exposure_is_version_bound_and_recovers_same_workspace(workspace, tmp_path):
     service = WorkflowService(workspace)
     registry = service.workflow_tools
-    path, original = _copier(workspace)
-    reference = f"ai_flow02@{original['version']}"
+    path, original = _install_test_graph(workspace)
+    reference = f"graph_alpha@{original['version']}"
     enabled = _enable(registry, reference)
     tool_ref = enabled["tool_ref"]
-    assert registry.search(query="複製")["items"][0]["tool_ref"] == tool_ref
+    assert registry.search(query="graph_alpha")["items"][0]["tool_ref"] == tool_ref
     assert (
         registry.describe(tool_ref)["contract_sha256"]
         == registry.preview(reference)["contract_sha256"]
@@ -109,10 +117,10 @@ def test_exposure_is_version_bound_and_recovers_same_workspace(workspace, tmp_pa
 
 def test_preflight_detects_tampered_package_and_masks_catalog_details(workspace):
     registry = WorkflowService(workspace).workflow_tools
-    path, manifest = _copier(workspace)
+    path, manifest = _install_test_graph(workspace)
     manifest["description"] = "PRIVATE_DO_NOT_EXPOSE https://example.invalid/path"
     _write_manifest(path, manifest)
-    reference = f"ai_flow02@{manifest['version']}"
+    reference = f"graph_alpha@{manifest['version']}"
     ref = _enable(registry, reference)["tool_ref"]
     assert "PRIVATE_DO_NOT_EXPOSE" not in canonical_json(registry.describe(ref))
     assert "PRIVATE_DO_NOT_EXPOSE" not in canonical_json(registry.search())
@@ -127,19 +135,9 @@ def test_preflight_detects_tampered_package_and_masks_catalog_details(workspace)
 
 def test_verified_graph_projection_and_catalog_cursor(workspace):
     registry = WorkflowService(workspace).workflow_tools
-    _, manifest = _copier(workspace)
-    copier_ref = _enable(registry, f"ai_flow02@{manifest['version']}")["tool_ref"]
-    service, draft, resolution = import_graph(workspace, data_graph())
-    built = service.install_workflow(draft_id=draft, resolution=resolution)
-    assert built["status"] == "verified"
-    assert (
-        service.install_workflow(
-            draft_id=draft,
-            build_id=built["build_id"],
-            install_hash=built["install_hash"],
-        )["status"]
-        == "installed"
-    )
+    _, manifest = _install_test_graph(workspace)
+    copier_ref = _enable(registry, f"graph_alpha@{manifest['version']}")["tool_ref"]
+    _install_test_graph(workspace, "graph_copy")
     graph = registry.preview("graph_copy@1.0.0")
     assert graph["source_contract"]["kind"] == "graph_request_json"
     assert graph["source_contract"]["ports"]["text"]["type"] == "string"
@@ -189,8 +187,8 @@ def test_v011_backups_restore_previous_workspace_version(tmp_path, monkeypatch):
 
 def test_concurrent_operator_processes_cannot_apply_same_exposure_twice(workspace):
     registry = WorkflowService(workspace).workflow_tools
-    _, manifest = _copier(workspace)
-    reference = f"ai_flow02@{manifest['version']}"
+    _, manifest = _install_test_graph(workspace)
+    reference = f"graph_alpha@{manifest['version']}"
     preview = registry.preview(reference)
     command = [
         sys.executable,
@@ -230,8 +228,8 @@ def test_concurrent_operator_processes_cannot_apply_same_exposure_twice(workspac
 
 
 def test_stdio_and_cli_explore_current_registry_without_prefix_mutation(workspace):
-    _, manifest = _copier(workspace)
-    reference = f"ai_flow02@{manifest['version']}"
+    _, manifest = _install_test_graph(workspace)
+    reference = f"graph_alpha@{manifest['version']}"
     preview = cli(workspace, "workflow-tools", "preview", reference)["result"]
 
     async def exercise():
@@ -264,7 +262,7 @@ def test_stdio_and_cli_explore_current_registry_without_prefix_mutation(workspac
                 0,
             )
             search_after = await client.call_tool(
-                "search_workflow_tools", {"query": "ai_flow02"}
+                "search_workflow_tools", {"query": "graph_alpha"}
             )
             assert (
                 json.loads(search_after.content[0].text)["result"]["items"][0][

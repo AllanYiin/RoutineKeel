@@ -21,7 +21,7 @@ def test_submit_idempotency_then_independent_worker_completes(workspace):
     source = workspace / 'input.txt'
     source.write_text('queued result', encoding='utf-8')
     service = WorkflowService(workspace)
-    request = SubmitRequest(task='ai_flow02', source=source, output=workspace / 'result',
+    request = SubmitRequest(task='fixture_copy', source=source, output=workspace / 'result',
                             idempotency_key='queue-fixture')
     submitted = service.submit_workflow(request)
     assert submitted.status == 'queued' and submitted.execution_id.startswith('execution_')
@@ -32,7 +32,7 @@ def test_submit_idempotency_then_independent_worker_completes(workspace):
     queued = service.get_workflow_status(submitted.execution_id)
     assert queued['status'] == 'queued' and '等待 Worker' in queued['display_text']
     with pytest.raises(FlowError) as mismatch:
-        service.submit_workflow(SubmitRequest(task='ai_flow02', source=source,
+        service.submit_workflow(SubmitRequest(task='fixture_copy', source=source,
             output=workspace / 'different', idempotency_key='queue-fixture'))
     assert mismatch.value.code == 'IDEMPOTENCY_CONFLICT'
     processed = run_queue_worker(workspace, once=True, poll_interval=0.1)
@@ -219,12 +219,12 @@ def test_queued_cancel_has_no_run_and_reclaim_dispatch_after_worker_crash(worksp
     source = workspace / 'input.txt'
     source.write_text('second', encoding='utf-8')
     service = WorkflowService(workspace)
-    first = service.submit_workflow(SubmitRequest(task='ai_flow02', source=source,
+    first = service.submit_workflow(SubmitRequest(task='fixture_copy', source=source,
         output=workspace / 'cancelled')).execution_id
     cancelled = service.cancel_workflow(first)
     assert cancelled['status'] == 'cancelled' and cancelled['confirmed_stopped']
     assert cancelled['run_id'] is None
-    second = service.submit_workflow(SubmitRequest(task='ai_flow02', source=source,
+    second = service.submit_workflow(SubmitRequest(task='fixture_copy', source=source,
         output=workspace / 'reclaimed')).execution_id
     store = QueueStore(service.workspace.runtime)
     assert store.claim(second, 'crashed-worker')
@@ -239,11 +239,11 @@ def test_worker_reconnects_run_reserved_before_queue_link_is_saved(workspace):
     source.write_text('reserved before crash', encoding='utf-8')
     output = workspace / 'result'
     service = WorkflowService(workspace)
-    submitted = service.submit_workflow(SubmitRequest(task='ai_flow02', source=source,
+    submitted = service.submit_workflow(SubmitRequest(task='fixture_copy', source=source,
                                                        output=output, offline=True))
     store = QueueStore(service.workspace.runtime)
     assert store.claim(submitted.execution_id, 'crashed-before-link')
-    reserved = service.start_workflow(StartRequest(task='ai_flow02', source=source,
+    reserved = service.start_workflow(StartRequest(task='fixture_copy', source=source,
         output=output, offline=True, expected_spec_hash=submitted.execution_spec_hash,
         idempotency_key='execution:' + submitted.execution_id))
     assert store.get(submitted.execution_id)['run_id'] is None
@@ -276,7 +276,7 @@ def test_cancel_during_dispatch_never_creates_run(workspace):
     source = workspace / 'input.txt'
     source.write_text('cancel during dispatch', encoding='utf-8')
     service = WorkflowService(workspace)
-    submitted = service.submit_workflow(SubmitRequest(task='ai_flow02', source=source,
+    submitted = service.submit_workflow(SubmitRequest(task='fixture_copy', source=source,
                                                        output=workspace / 'result'))
     store = QueueStore(service.workspace.runtime)
     assert store.claim(submitted.execution_id, 'crashed-worker')
@@ -292,7 +292,7 @@ def test_two_independent_workers_never_duplicate_a_queued_run(workspace):
     source = workspace / 'input.txt'
     source.write_text('one writer', encoding='utf-8')
     service = WorkflowService(workspace)
-    execution_id = service.submit_workflow(SubmitRequest(task='ai_flow02', source=source,
+    execution_id = service.submit_workflow(SubmitRequest(task='fixture_copy', source=source,
         output=workspace / 'result')).execution_id
     command = [sys.executable, '-m', 'flow_base', '--workspace', str(workspace),
                'queue-worker', '--idle-timeout', '2', '--poll-interval', '0.1']
@@ -323,7 +323,7 @@ def test_input_changed_while_queued_fails_without_creating_run(workspace):
     source = workspace / 'input.txt'
     source.write_text('planned version', encoding='utf-8')
     service = WorkflowService(workspace)
-    execution_id = service.submit_workflow(SubmitRequest(task='ai_flow02', source=source,
+    execution_id = service.submit_workflow(SubmitRequest(task='fixture_copy', source=source,
         output=workspace / 'result')).execution_id
     source.write_text('changed after submit', encoding='utf-8')
     assert run_queue_worker(workspace, once=True, poll_interval=0.1)['processed'] == 1

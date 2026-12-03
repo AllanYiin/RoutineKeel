@@ -1,6 +1,7 @@
 import importlib.util
 import io
 import json
+import sys
 import zipfile
 from pathlib import Path
 
@@ -18,16 +19,23 @@ def load_builder(monkeypatch):
     return builder
 
 
-def test_studio_is_not_a_domain_workflow_example(monkeypatch):
+def test_local_workflow_directories_are_not_packaging_targets(
+    tmp_path, monkeypatch, capsys
+):
     load_builder(monkeypatch)
     import release
 
-    projects = release.discover_projects()
-    assert release.STUDIO not in projects
-    assert release.BASE in projects
-    assert all(
-        (p / "flow.template.json").is_file() for p in projects if p != release.BASE
+    folder = tmp_path / "workflows" / "FLOW_local"
+    folder.mkdir(parents=True)
+    (folder / "flow.template.json").write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(release, "ROOT", tmp_path)
+    monkeypatch.setattr(
+        sys, "argv", ["release.py", "--project", folder.name, "--candidate", "local"]
     )
+    with pytest.raises(SystemExit) as outcome:
+        release.main()
+    assert outcome.value.code == 2
+    assert "Unknown component" in capsys.readouterr().err
 
 
 def test_public_documents_preserve_urls_but_remove_machine_paths(monkeypatch):

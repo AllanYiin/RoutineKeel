@@ -10,7 +10,7 @@ from flow_base.workspace import Workspace
 def test_service_keeps_old_artifacts_when_second_publish_fails(workspace, monkeypatch):
     monkeypatch.setattr('flow_base.engine.require_space', lambda *args: None)
     ws = Workspace(workspace)
-    task = ws.task('ai_flow02')
+    task = ws.task('fixture_copy')
     adapter = Adapter()
 
     def write(ctx, step, dependencies, target):

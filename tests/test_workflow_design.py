@@ -344,13 +344,17 @@ def test_completion_preflight_shares_snapshot_with_gap_diagnostics(tmp_path, des
     assert any(gap["kind"] == "capability" and gap["code"] == "PERMISSION_DENIED" for gap in result["gaps"])
 
 
-def test_packaged_binding_guides_ignore_the_legacy_workspace_directory(tmp_path, monkeypatch):
+def test_local_binding_guides_ignore_the_legacy_workspace_directory(tmp_path, monkeypatch):
     from pathlib import Path
 
     from flow_base.blueprints.binding_options import _guide
 
     legacy = tmp_path / "blueprints"
     legacy.mkdir()
+    local = tmp_path / "share_states" / "workflow_guides" / "fixture_graph.json"
+    local.parent.mkdir(parents=True)
+    capabilities = {"text.copy": {"options": [{"approach": "local_implementation"}]}}
+    local.write_text(json.dumps({"version": 1, "workflow": "fixture_graph", "capabilities": capabilities}), encoding="utf-8")
     original_stat = Path.stat
 
     def guarded_stat(path, *args, **kwargs):
@@ -358,8 +362,8 @@ def test_packaged_binding_guides_ignore_the_legacy_workspace_directory(tmp_path,
         return original_stat(path, *args, **kwargs)
 
     monkeypatch.setattr(Path, "stat", guarded_stat)
-    guide = _guide(tmp_path, {"workflow": {"id": "course-video-subtitles"}})
-    assert guide["course.description.terms"]["options"][0]["approach"] == "local_implementation"
+    guide = _guide(tmp_path, {"workflow": {"id": "fixture_graph"}})
+    assert guide == capabilities
 
 
 def _shown(proposal):

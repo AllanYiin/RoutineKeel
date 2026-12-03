@@ -64,7 +64,7 @@ jobs:
           python-version: '3.12'
       - name: Install the packaging tool
         run: python -m pip install 'uv==0.13.6'
-      - name: Build the product and workflow ZIPs
+      - name: Build the product ZIP
         env:
           RELEASE_CHANNEL: ${{ github.event_name == 'workflow_dispatch' && inputs.publish_release && !inputs.product_only && 'release' || 'candidate' }}
         run: python tools/release.py --release-channel "$RELEASE_CHANNEL"
@@ -74,8 +74,7 @@ jobs:
         run: |
           uv sync --locked --project workflow_studio --group dev
           export FLOW_BASE_TEST_PWSH="$(command -v pwsh)"
-          uv export --frozen --project "workflows/FLOW_課程影片產生字幕/src/ai_flow01/profiles/asr-cpu" --no-dev --no-emit-project --output-file dist/subtitle-test-requirements.txt --quiet
-          uv run --locked --project flow_base --extra mcp --group dev --with-requirements dist/subtitle-test-requirements.txt python -m pytest tests workflows --ignore=tests/studio -q
+          uv run --locked --project flow_base --extra mcp --group dev python -m pytest tests --ignore=tests/studio -q
       - name: Verify archive checksums
         env:
           RELEASE_CHANNEL: ${{ github.event_name == 'workflow_dispatch' && inputs.publish_release && !inputs.product_only && 'release' || 'candidate' }}
@@ -116,13 +115,12 @@ jobs:
           python-version: '3.12'
       - name: Install the packaging tool
         run: python -m pip install 'uv==0.13.6'
-      - name: Build the product and workflow ZIPs
+      - name: Build the product ZIP
         run: python tools/release.py
       - name: Test packages and source with optional MCP
         run: |
           uv sync --locked --project workflow_studio --group dev
-          uv export --frozen --project "workflows/FLOW_課程影片產生字幕/src/ai_flow01/profiles/asr-cpu" --no-dev --no-emit-project --output-file dist/subtitle-test-requirements.txt --quiet
-          uv run --locked --python 3.12 --project flow_base --extra mcp --group dev --with-requirements dist/subtitle-test-requirements.txt python -m pytest tests workflows --ignore=tests/studio -q
+          uv run --locked --python 3.12 --project flow_base --extra mcp --group dev python -m pytest tests --ignore=tests/studio -q
 
   integrated-product:
     needs: build
