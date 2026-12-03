@@ -14,6 +14,9 @@ router.json
 *.sqlite3-*
 *.db
 # Python/build caches
+.ruff_cache/
+/.uv-cache/
+/.uv-test-cache/
 __pycache__/
 *.py[cod]
 .pytest_cache/
