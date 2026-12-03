@@ -63,14 +63,14 @@ python tools/verify_n8n_import.py --n8n /path/to/isolated/n8n --output dist/n8n-
 
 ## ToolAnything 整合驗收
 
-先按 [CSV 範例](../examples/toolanything/README.md) 準備鎖版的選用執行環境。底座與 ToolAnything 分用各自的 Python。定向測試與效能校驗都在隔離目錄進行。
+先按 [CSV 範例](../examples/toolanything/README.md) 準備鎖版的選用執行環境。底座與 ToolAnything 分用各自的 Python。Windows 抽樣回歸與已獲授權的效能驗證在隔離目錄進行。
 
 ```sh
-uv run --locked --project flow_base --extra mcp --group dev python -m pytest tests/test_host_mcp_dispatch.py tests/test_host_mcp_dispatch_batch.py tests/test_graph_scheduler.py
+python tools/run_sampled_regression.py --output dist/toolanything-sampled-regression
 <installed-candidate-python> tools/verify_toolanything.py --output <new-native-workdir> --provider-python <toolanything-python> --baseline-python <prior-python> --baseline-label <prior-candidate> --candidate-sha256 <candidate-zip-sha256>
 ```
 
-Windows 及 WSL 原生檔案系統共用候選 ZIP。量測器保存 A/A、逐項／批次和舊版／候選單次的每組耗時、實際啟動數、呼叫數及回執。先查 `comparison.json` 的樣本數與門檻狀態，再採用批次選項。若需停止批次，從受信來源撤回 `batch_reuse` 並更新清冊與綁定，既有待辦仍可由單次入口查詢與接續。完整門檻見 [整合驗收條件](specs/toolanything-integration/technical.md#驗收條件及測試矩陣)。
+正式量測使用已安裝的候選與基準 ZIP。將兩個 Python 環境安裝在同一原生磁碟區，以控制載入成本。當前執行範圍限 Windows，獲准驗證其他平台時沿用同一組 ZIP。量測器在計時前確認清冊有效期，並保存 A/A、逐項／批次和舊版／候選單次的每組耗時、實際啟動數、呼叫數及回執。加上 `--stop-on-aa-failure` 可在 A/A 超標時保存已完成的樣本並提前結束正式量測。若同平台同候選已有達標的 A/A 與批次收據，可加 `--single-only` 補做單次配對，產出的 `comparison.json` 只判定單次門檻。若需停止批次，從受信來源撤回 `batch_reuse` 並更新清冊與綁定，既有待辦仍可由單次入口查詢與接續。完整門檻見 [整合驗收條件](specs/toolanything-integration/technical.md#驗收條件及測試矩陣)。
 
 ## GitHub 發行
 

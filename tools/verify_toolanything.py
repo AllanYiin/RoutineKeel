@@ -10,14 +10,18 @@ import subprocess
 import sys
 from contextlib import redirect_stdout
 from copy import deepcopy
+from datetime import UTC, datetime
 from pathlib import Path
 from time import perf_counter
 from zipfile import ZipFile
 
 from flow_base.adapters.host_dispatch import dispatch_mcp
-from flow_base.adapters.host_dispatch_batch import dispatch_batch
+from flow_base.adapters.host_dispatch_batch import DEADLINE_SECONDS, dispatch_batch
 from flow_base.core.service import WorkflowService
+from flow_base.execution.supervisor import process_started_at
+from flow_base.graph.capabilities import host_inventory_path, read_host_inventory
 from flow_base.graph.external import read_observation
+from flow_base.runtime import atomic_json
 
 EXAMPLE = Path(__file__).resolve().parents[1] / "examples" / "toolanything"
 OUTPUT = {"rows": 2, "columns": 2, "header_names": ["name", "qty"]}
@@ -61,11 +65,28 @@ def save(path, value):
     )
 
 
-def counters(root):
+def provider_activity(root):
     return tuple(
-        len(path.read_text(encoding="utf-8").splitlines()) if path.exists() else 0
+        path.read_text(encoding="utf-8").splitlines() if path.exists() else []
         for path in (root / "process-starts.txt", root / "tool-calls.txt")
     )
+
+
+def check_activity(root, before, starts, calls):
+    processes, invocations = (
+        entries[len(previous) :]
+        for previous, entries in zip(before, provider_activity(root), strict=True)
+    )
+    pids = [int(entry) for entry in processes]
+    live = [pid for pid in pids if process_started_at(pid) is not None]
+    activity = {
+        "process_starts": len(pids),
+        "calls": len(invocations),
+        "cleanup": {"provider_pids": pids, "live_pids": live},
+    }
+    if (len(pids), len(invocations)) != (starts, calls) or live:
+        raise RuntimeError(f"Unexpected provider activity: {activity}")
+    return activity
 
 
 def prepare(root, provider_python):
@@ -163,9 +184,26 @@ def check_receipts(work, session_id, tasks):
     return [row["provider_receipt"] for row in receipts]
 
 
+def prime_inventory(workspace):
+    """Complete catalog discovery outside either arm's timed interval."""
+    inventory = read_host_inventory(workspace)
+    expires = datetime.fromisoformat(inventory["expires_at"])
+    if (expires - datetime.now(UTC)).total_seconds() <= DEADLINE_SECONDS + 10:
+        cache = host_inventory_path(workspace)
+        # The benchmark owns this transient cache in its isolated output directory.
+        cache.replace(cache.with_suffix(".previous.json"))
+        inventory = read_host_inventory(workspace)
+        expires = datetime.fromisoformat(inventory["expires_at"])
+    if (expires - datetime.now(UTC)).total_seconds() <= DEADLINE_SECONDS + 10:
+        raise RuntimeError(
+            "Host inventory validity does not cover the measurement window."
+        )
+
+
 def sample(root, work, mode):
     service, _, _, _ = work
     session, tasks = pending(work, 5)
+    prime_inventory(service.workspace.root)
     ids = [task["id"] for task in tasks]
     if mode == "reuse":
         preview = asyncio.run(dispatch_batch(service, session, ids))
@@ -186,19 +224,19 @@ def sample(root, work, mode):
         else:
             for task_id in ids:
                 await dispatch_mcp(service, session, task_id)
+        return perf_counter()
 
-    before = counters(root)
+    before = provider_activity(root)
     start = perf_counter()
-    asyncio.run(invoke())
-    duration = perf_counter() - start
-    after = counters(root)
-    difference = [end - beginning for beginning, end in zip(before, after, strict=True)]
-    if difference != [1 if mode == "reuse" else 5, 5]:
-        raise RuntimeError(f"Unexpected subprocess or tool count: {difference}")
+    dispatch_done = asyncio.run(invoke())
+    finished = perf_counter()
     return {
-        "seconds": duration,
-        "process_starts": difference[0],
-        "calls": difference[1],
+        "seconds": finished - start,
+        "timing": {
+            "dispatch_seconds": dispatch_done - start,
+            "runner_shutdown_seconds": finished - dispatch_done,
+        },
+        **check_activity(root, before, 1 if mode == "reuse" else 5, 5),
         "receipts": check_receipts(work, session, tasks),
     }
 
@@ -206,6 +244,7 @@ def sample(root, work, mode):
 def single(root, work, runtime, baseline_source=None):
     service, _, _, _ = work
     session, tasks = pending(work, 1)
+    prime_inventory(service.workspace.root)
     env = os.environ.copy()
     if baseline_source:
         env["PYTHONPATH"] = os.pathsep.join(
@@ -217,7 +256,7 @@ def single(root, work, runtime, baseline_source=None):
         )
     elif runtime != Path(sys.executable):
         env.pop("PYTHONPATH", None)
-    before = counters(root)
+    before = provider_activity(root)
     start = perf_counter()
     result = subprocess.run(
         [
@@ -241,13 +280,11 @@ def single(root, work, runtime, baseline_source=None):
     duration = perf_counter() - start
     if result.returncode or not json.loads(result.stdout)["ok"]:
         raise RuntimeError("Single dispatch failed: " + result.stdout + result.stderr)
-    after = counters(root)
-    if [end - beginning for beginning, end in zip(before, after, strict=True)] != [
-        1,
-        1,
-    ]:
-        raise RuntimeError("Unexpected single dispatch subprocess or tool count.")
-    return {"seconds": duration, "receipts": check_receipts(work, session, tasks)}
+    return {
+        "seconds": duration,
+        **check_activity(root, before, 1, 1),
+        "receipts": check_receipts(work, session, tasks),
+    }
 
 
 def stats(values):
@@ -272,13 +309,17 @@ def compare(rows, first, second):
 def run_suite(args, progress):
     root = args.output
     prepare(root, args.provider_python)
-    work = install(root, 5)
-    single_work = install(root, 1)
     report = {
         "platform": sys.platform,
         "python": sys.version.split()[0],
         "candidate_sha256": args.candidate_sha256,
         "baseline": args.baseline_label,
+        "scope": "single" if args.single_only else "full",
+        "runtime_drives": {
+            "prior": args.baseline_python.drive,
+            "candidate": Path(sys.executable).drive,
+        },
+        "inventory_setup": "refreshed before timing when validity is insufficient",
         "status": "running",
         "warmups": [],
         "aa": [],
@@ -287,49 +328,102 @@ def run_suite(args, progress):
     }
 
     def retain():
-        save(root / "comparison.json", report)
+        atomic_json(root / "comparison.json", report)
 
-    for mode in ("reopen", "reuse"):
-        for _ in range(2):
-            report["warmups"].append({"mode": mode, **sample(root, work, mode)})
+    def attempt(group, index, arm, operation, *values):
+        try:
+            return operation(*values)
+        except (Exception, KeyboardInterrupt) as error:
+            report["status"] = (
+                "interrupted" if isinstance(error, KeyboardInterrupt) else "error"
+            )
+            report["failure"] = {
+                "group": group,
+                "index": index,
+                "arm": arm,
+                "type": type(error).__name__,
+                "message": str(error),
+            }
             retain()
-    for group, count, modes in (
+            raise
+
+    retain()
+    groups = (
         ("aa", args.aa_pairs, ("a", "a_control")),
         ("ab", args.pairs, ("reopen", "reuse")),
         ("single", args.single_pairs, ("prior", "candidate")),
-    ):
+    )
+    if args.single_only:
+        groups = groups[-1:]
+        single_work = attempt("setup", 1, "single-workflow", install, root, 1)
+    else:
+        work = attempt("setup", 1, "batch-workflow", install, root, 5)
+        single_work = attempt("setup", 2, "single-workflow", install, root, 1)
+        for mode in ("reopen", "reuse"):
+            for _ in range(2):
+                result = attempt(
+                    "warmups",
+                    len(report["warmups"]) + 1,
+                    mode,
+                    sample,
+                    root,
+                    work,
+                    mode,
+                )
+                report["warmups"].append({"mode": mode, **result})
+                retain()
+    enough = args.single_pairs >= 30 and (
+        args.single_only or args.aa_pairs >= 10 and args.pairs >= 30
+    )
+    summary, gates = {}, {}
+    for group, count, modes in groups:
         for index in range(count):
             order = modes if index % 2 == 0 else modes[::-1]
             row = {"index": index + 1, "order": order}
+            report[group].append(row)
             for mode in order:
                 if group == "single":
-                    if mode == "prior":
-                        row[mode] = single(
-                            root,
-                            single_work,
-                            args.baseline_python,
-                            args.baseline_source,
-                        )
-                    else:
-                        row[mode] = single(root, single_work, Path(sys.executable))
-                else:
-                    row[mode] = sample(
-                        root, work, "reuse" if mode == "reuse" else "reopen"
+                    runtime, source = (
+                        (args.baseline_python, args.baseline_source)
+                        if mode == "prior"
+                        else (Path(sys.executable), None)
                     )
-            report[group].append(row)
-            retain()
+                    row[mode] = attempt(
+                        group,
+                        index + 1,
+                        mode,
+                        single,
+                        root,
+                        single_work,
+                        runtime,
+                        source,
+                    )
+                else:
+                    row[mode] = attempt(
+                        group,
+                        index + 1,
+                        mode,
+                        sample,
+                        root,
+                        work,
+                        "reuse" if mode == "reuse" else "reopen",
+                    )
+                retain()
             print(f"{group} {index + 1}/{count}", file=progress, flush=True)
-    aa = compare(report["aa"], "a", "a_control")
-    ab = compare(report["ab"], "reopen", "reuse")
-    one = compare(report["single"], "prior", "candidate")
-    enough = args.aa_pairs >= 10 and args.pairs >= 30 and args.single_pairs >= 30
-    gates = {
-        "aa": all(0.9 <= aa[metric] <= 1.1 for metric in ("p50_ratio", "p95_ratio")),
-        "ab": ab["p50_ratio"] <= 0.75 and ab["p95_ratio"] <= 1.1,
-        "single": one["p95_ratio"] <= 1.1,
-    }
+        result = summary[group] = compare(report[group], *modes)
+        if group == "aa":
+            gates[group] = all(
+                0.9 <= result[metric] <= 1.1 for metric in ("p50_ratio", "p95_ratio")
+            )
+            if enough and args.stop_on_aa_failure and not gates[group]:
+                report["stopped_after"] = group
+                break
+        elif group == "ab":
+            gates[group] = result["p50_ratio"] <= 0.75 and result["p95_ratio"] <= 1.1
+        else:
+            gates[group] = result["p95_ratio"] <= 1.1
     report.update(
-        summary={"aa": aa, "ab": ab, "single": one},
+        summary=summary,
         gates=gates,
         status=("pass" if all(gates.values()) else "fail") if enough else "sample_only",
     )
@@ -350,6 +444,16 @@ def main():
     parser.add_argument("--pairs", type=int, default=30)
     parser.add_argument("--aa-pairs", type=int, default=10)
     parser.add_argument("--single-pairs", type=int, default=30)
+    parser.add_argument(
+        "--single-only",
+        action="store_true",
+        help="Measure only the prior and candidate single-dispatch comparison",
+    )
+    parser.add_argument(
+        "--stop-on-aa-failure",
+        action="store_true",
+        help="Stop a formal run after recording an out-of-range A/A comparison",
+    )
     args = parser.parse_args()
     if min(args.pairs, args.aa_pairs, args.single_pairs) < 1:
         parser.error("All sample groups require a positive count.")
