@@ -8,6 +8,7 @@ import platform
 import shutil
 import subprocess
 import sys
+import time
 import urllib.request
 from pathlib import Path
 
@@ -36,7 +37,7 @@ REQUIREMENTS = "documa-requirements.txt"
 PURE_WHEELS = {
     "red_black_tree_mod-1.22-py3-none-any.whl": (
         "red-black-tree-mod-1.22.tar.gz",
-        "48/75/bfa342a2ebfc9623b701f1c6995b9906fd2cedf6bce777d09e23303ac",
+        "48/75/bfa342a2ebfc9623b701f1c6995b9906fd6dd2cedf6bce777d09e23303ac",
         "38e3652903a2bf96379c27c2082ca0b7b905158662dd7ef0c97f4fd93a9aa908",
     ),
     "win_unicode_console-0.5-py3-none-any.whl": (
@@ -69,13 +70,21 @@ def cached_asset(url, digest, cached, local=None):
             shutil.copyfile(candidate, cached)
         else:
             pending = cached.with_suffix(cached.suffix + ".download")
-            with (
-                urllib.request.urlopen(url, timeout=120) as response,
-                pending.open("wb") as stream,
-            ):
-                shutil.copyfileobj(response, stream)
-            verify(pending, digest)
-            pending.replace(cached)
+            for attempt in range(3):
+                try:
+                    with (
+                        urllib.request.urlopen(url, timeout=120) as response,
+                        pending.open("wb") as stream,
+                    ):
+                        shutil.copyfileobj(response, stream)
+                    verify(pending, digest)
+                    pending.replace(cached)
+                    break
+                except (OSError, ValueError):
+                    pending.unlink(missing_ok=True)
+                    if attempt == 2:
+                        raise
+                    time.sleep(2**attempt)
     verify(cached, digest)
     return cached
 

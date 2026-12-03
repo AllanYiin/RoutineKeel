@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Render every ```mermaid block in the skill and keep its id marker and fallback image in sync.
 
 It understands this skill's committed markup: a stable id marker above each fence and an <img>
