@@ -46,7 +46,7 @@ sh "$workspace/flow_base/start.sh" run --task "$task_name" --input "$input_file"
 
 ## 工作流設計與工具補強
 
-設計與補強共用 `workflow-design host_contract`。入口回傳應用程式內建的交付技能，`skill_section --section <識別碼>` 按工作階段讀一節。舊工作流來源可透過 `import_workflow` 進入原工作生命週期。
+設計與補強共用 `workflow-design host_contract`。入口列出同版內建的交付、Mermaid 與 Documa 技能。`skill_section --section <識別碼>` 透過 Documa Skill Loader 載入工作階段、`mermaid` 或 `documa`。舊工作流來源可透過 `import_workflow` 進入原工作生命週期。
 流程補強、驗證與恢復見同版建置安裝說明（開發樹 `docs/blueprint-install.md`，安裝包 `blueprint-install.md`）。
 
 ## 用附件更新既有流程

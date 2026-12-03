@@ -2,7 +2,9 @@
 
 import asyncio
 import os
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
+from dataclasses import dataclass
+from pathlib import Path
 from time import time
 
 from jsonschema import Draft202012Validator, FormatChecker
@@ -44,12 +46,14 @@ def record_expired_dispatch(workspace, dispatch):
                        "not_executed", {})
 
 
-def pending_dispatch(service, session_id, task_id):
+def pending_dispatch(service, session_id, task_id, *, scope_hash=None):
     view = service.blueprint_task(session_id, "status")
     task = next((item for item in view.get("pending_tasks", []) if item["id"] == task_id), None)
     if task is None and view["status"] in {"complete", "failed", "cancelled"}:
         return view, None
     require(task is not None and task["kind"] in {"host", "external"}, "請指定已可領取的宿主工具待辦。")
+    if scope_hash is not None:
+        require(task["scope_hash"] == scope_hash, "批次待辦範圍已變更，請重新預覽。")
     if task.get("claimed"):
         return _reconcile(service, session_id, task_id), None
     return view, task
@@ -66,10 +70,10 @@ async def dispatch_host(service, session_id, task_id, *, on_delta=None):
     return await dispatch_mcp(service, session_id, task_id)
 
 
-async def dispatch_mcp(service, session_id, task_id):
+async def dispatch_mcp(service, session_id, task_id, *, connection=None, scope_hash=None, catalog=None):
     """Claim once, store the actual provider response, then reconcile the same operation."""
     workspace = service.workspace.root
-    view, task = pending_dispatch(service, session_id, task_id)
+    view, task = pending_dispatch(service, session_id, task_id, scope_hash=scope_hash)
     if task is None:
         return view
 
@@ -77,11 +81,13 @@ async def dispatch_mcp(service, session_id, task_id):
     resources = scope.get("resources") or {}
     require(not (resources.get("model_calls", 0) or resources.get("cost_micro_usd", 0)),
             "模型或付費工具需要具實際用量回執的宿主執行器。")
-    record = live_tool(workspace, scope["tool"], scope["version"])
+    record = live_tool(workspace, scope["tool"], scope["version"], offline=connection is not None, catalog=catalog)
     dispatched = False
     claim_error = None
     try:
-        async with _mcp_call(workspace, scope, record, task["inputs"], scope.get("parameters", {})) as send:
+        async with _mcp_call(
+            workspace, scope, record, task["inputs"], scope.get("parameters", {}), connection=connection,
+        ) as send:
             try:
                 claimed = service.blueprint_task(session_id, "claim", {"revision": view["revision"], "task_id": task_id})
             except FlowError as error:
@@ -109,7 +115,9 @@ async def dispatch_mcp(service, session_id, task_id):
                         workspace, dispatch["idempotency_key"], dispatch["scope_hash"], receipt, outcome, outputs,
                         efficiency_usage={"provider": children} if children is not None else None,
                     )
-    except FlowError:
+    except FlowError as error:
+        if error.details.get("reason") == "HOST_TOOL_CONTRACT_CHANGED":
+            error.details.setdefault("session_id", session_id)
         raise
     except Exception as exc:
         if claim_error is not None:
@@ -121,19 +129,61 @@ async def dispatch_mcp(service, session_id, task_id):
     return _reconcile(service, session_id, task_id)
 
 
-@asynccontextmanager
-async def _mcp_call(workspace, binding, record, arguments, parameters):
-    source_id, provider_tool = binding.get("source_id"), binding.get("provider_tool")
+@dataclass(frozen=True)
+class ConfiguredMCPSource:
+    path: Path
+    document: dict
+    source_id: str
+
+    @property
+    def entry(self):
+        return self.document["sources"][self.source_id]
+
+
+@dataclass(frozen=True)
+class MCPConnection:
+    source: ConfiguredMCPSource
+    client: object
+
+
+def configured_mcp_source(workspace, source_id):
     configuration = _host_path(workspace, os.environ.get("ROUTINEKEEL_HOST_SOURCES"))
-    require(configuration is not None and source_id and provider_tool
-            and record.get("source_id") == source_id and record.get("provider_tool") == provider_tool,
-            "此待辦須來自已配置且固定來源的宿主 MCP stdio 工具。")
+    require(configuration is not None and source_id, "此待辦須來自已配置且固定來源的宿主 MCP stdio 工具。")
     try:
         config = read_source_configuration(configuration)
-        source = config["sources"][source_id]
-        from mcp import Client, StdioServerParameters
-    except (OSError, TypeError, ValueError, KeyError, ImportError) as exc:
+        config["sources"][source_id]
+    except (OSError, TypeError, ValueError, KeyError) as exc:
         raise FlowError("CAPABILITY_UNAVAILABLE", "無法開啟已配置的 MCP 來源。") from exc
+    return ConfiguredMCPSource(configuration, config, source_id)
+
+
+@asynccontextmanager
+async def open_mcp_connection(source):
+    try:
+        from mcp import Client, StdioServerParameters
+    except ImportError as exc:
+        raise FlowError("CAPABILITY_UNAVAILABLE", "無法開啟已配置的 MCP 來源。") from exc
+    entry = source.entry
+    launch = StdioServerParameters(command=entry["command"], args=entry.get("args", []), cwd=source.path.parent)
+    async with Client(launch, read_timeout_seconds=25) as client:
+        yield MCPConnection(source, client)
+
+
+def changed_mcp_contract():
+    return FlowError(
+        "CAPABILITY_UNAVAILABLE", "MCP 工具的設定、版本或合約已改變，請先重驗綁定。",
+        reason="HOST_TOOL_CONTRACT_CHANGED", next_action="review_rebinding",
+    )
+
+
+@asynccontextmanager
+async def _mcp_call(workspace, binding, record, arguments, parameters, *, connection=None):
+    source_id, provider_tool = binding.get("source_id"), binding.get("provider_tool")
+    require(provider_tool and record.get("source_id") == source_id and record.get("provider_tool") == provider_tool,
+            "此待辦須來自已配置且固定來源的宿主 MCP stdio 工具。")
+    source = configured_mcp_source(workspace, source_id)
+    if connection is not None and connection.source != source:
+        raise changed_mcp_contract()
     if parameters:
         require("parameters" not in arguments, "工具輸入與保留的 parameters 欄位重疊。")
         arguments = {**arguments, "parameters": parameters}
@@ -143,14 +193,14 @@ async def _mcp_call(workspace, binding, record, arguments, parameters):
     mapping = record.get("output_mapping", {name: name for name in ports})
     require(isinstance(mapping, dict) and mapping.keys() == ports.keys()
             and all(isinstance(key, str) and key for key in mapping.values()), "MCP 工具的具名輸出映射無效。")
-    launch = StdioServerParameters(command=source["command"], args=source.get("args", []), cwd=configuration.parent)
-    async with asyncio.timeout(40), Client(launch, read_timeout_seconds=25) as client:
-        live = await observe_source(client, source_id, source)
+    transport = nullcontext(connection) if connection is not None else open_mcp_connection(source)
+    async with asyncio.timeout(40), transport as active:
+        client = active.client
+        live = await observe_source(client, source_id, source.entry)
         observed = live["tools"].get(binding["tool"], {})
         contract = {key: value for key, value in record.items() if key != "portable_qualification"}
-        require({key: value for key, value in observed.items() if key != "portable_qualification"} == contract
-                and config == read_source_configuration(configuration),
-                "MCP 工具的設定、版本或合約已改變，請先重驗綁定。")
+        current = {key: value for key, value in observed.items() if key != "portable_qualification"}
+        unchanged = current == contract and source.document == read_source_configuration(source.path)
 
         async def send(operation_key):
             # A single session-level call also avoids the SDK's automatic retries.
@@ -173,7 +223,11 @@ async def _mcp_call(workspace, binding, record, arguments, parameters):
             return (outcome, outputs, digest([record["receipt_id"], operation_key, result.model_dump(mode="json")]),
                     children)
 
-        yield send
+        if unchanged:
+            yield send
+    if not unchanged:
+        # Raise after the SDK task group closes so its ExceptionGroup cannot hide the cause.
+        raise changed_mcp_contract()
 
 
 async def invoke_model_tool_mcp(workspace, target, arguments, operation_key, *, deadline=None):

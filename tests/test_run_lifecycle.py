@@ -1,6 +1,5 @@
 """Run ownership and legal transitions are enforced by SQLite CAS."""
 import os
-import shutil
 import subprocess
 import sys
 import threading
@@ -13,7 +12,7 @@ from flow_base.core.lifecycle import RunStore
 from flow_base.engine import run_workflow
 from flow_base.runtime import FlowError, Runtime
 from flow_base.workspace import Workspace
-from package_paths import WORKSPACE
+from runtime_fixtures import write_task
 
 
 def _store(tmp_path):
@@ -178,21 +177,21 @@ def test_slow_live_supervisor_is_retained_until_claim_and_dead_startup_releases(
 
 @pytest.fixture
 def isolated_copy_module():
-    names = [name for name in sys.modules if name == 'ai_flow02' or name.startswith('ai_flow02.')]
+    names = [name for name in sys.modules if name == 'fixture_copy' or name.startswith('fixture_copy.')]
     previous = {name: sys.modules.pop(name) for name in names}
     try:
         yield
     finally:
         for name in list(sys.modules):
-            if name == 'ai_flow02' or name.startswith('ai_flow02.'):
+            if name == 'fixture_copy' or name.startswith('fixture_copy.'):
                 sys.modules.pop(name)
         sys.modules.update(previous)
 
 
 def test_copy_workflow_reaches_delivered_terminal_state(tmp_path, isolated_copy_module):
-    shutil.copytree(WORKSPACE / 'workflows/FLOW_檔案複製範例', tmp_path / 'copy_flow')
+    write_task(tmp_path / 'copy_flow')
     workspace = Workspace(tmp_path)
-    task = workspace.task('ai_flow02')
+    task = workspace.task('fixture_copy')
     workflow = task.configuration(workspace.runtime)
     source = tmp_path / 'input.txt'
     source.write_text('copy me', encoding='utf-8')
@@ -211,9 +210,9 @@ def test_copy_workflow_reaches_delivered_terminal_state(tmp_path, isolated_copy_
 
 
 def test_cancel_from_other_runtime_waits_for_handler_stop(tmp_path, monkeypatch, isolated_copy_module):
-    shutil.copytree(WORKSPACE / 'workflows/FLOW_檔案複製範例', tmp_path / 'copy_flow')
+    write_task(tmp_path / 'copy_flow')
     workspace = Workspace(tmp_path)
-    task = workspace.task('ai_flow02')
+    task = workspace.task('fixture_copy')
     workflow = task.configuration(workspace.runtime)
     source = tmp_path / 'input.txt'
     source.write_text('copy me', encoding='utf-8')

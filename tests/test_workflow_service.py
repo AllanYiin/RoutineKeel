@@ -76,7 +76,7 @@ def test_timeline_recovers_legacy_identity_and_surfaces_unknown_dispatch(tmp_pat
 
 
 def test_readonly_discovery_does_not_persist_missing_identity(workspace):
-    folder = workspace / 'ai_flow02'
+    folder = workspace / 'fixture_copy'
     manifest = folder / 'flow.json'
     data = json.loads(manifest.read_text(encoding='utf-8'))
     data['id'] = None
@@ -106,14 +106,14 @@ def test_plan_and_run_identity_follow_active_wal_without_state_writes(workspace)
     with closing(sqlite3.connect(database)) as writer:
         writer.execute('PRAGMA wal_autocheckpoint=0')
         writer.execute('INSERT INTO flows (flow_id,task_id,version,fingerprint,title,created,updated) VALUES(?,?,?,?,?,?,?)',
-                       (flow_id, 'ai_flow02', '1.0.0', 'fixture', 'Old official identity', 1, 1))
+                       (flow_id, 'fixture_copy', '1.0.0', 'fixture', 'Old official identity', 1, 1))
         writer.execute('INSERT INTO runs (run_id,flow_id,source,output,status,started) VALUES(?,?,?,?,?,?)',
                        (run_id, flow_id, str(source), str(workspace / 'out'), 'starting', 1))
         writer.commit()
         before = file_evidence(workspace)
-        task = service.workspace.task('ai_flow02', read_only=True)
+        task = service.workspace.task('fixture_copy', read_only=True)
         assert task.flow_id == flow_id and task.flow_id_source['freshness'] == 'live'
-        request = PlanRequest(task='ai_flow02', source=source, output=workspace / 'out')
+        request = PlanRequest(task='fixture_copy', source=source, output=workspace / 'out')
         planned = service.plan_workflow(request)
         assert planned.plan['flow_id'] == flow_id and planned.flow_id_status == 'registered'
         assert planned.plan['flow_id_source']['freshness'] == 'live'
@@ -123,7 +123,7 @@ def test_plan_and_run_identity_follow_active_wal_without_state_writes(workspace)
     journal = database.with_name(database.name + '-journal')
     journal.write_bytes(b'fixture for an unreadable hot journal')
     before = file_evidence(workspace)
-    task = service.workspace.task('ai_flow02', read_only=True)
+    task = service.workspace.task('fixture_copy', read_only=True)
     assert task.flow_id is None and task.flow_id_status == 'unavailable'
     blocked = service.plan_workflow(request)
     assert blocked.plan['flow_id'] is None and blocked.execution_spec_hash is None
@@ -141,7 +141,7 @@ def test_service_plan_is_read_only_and_keeps_legacy_plan_shape(workspace):
     before = {path.relative_to(workspace).as_posix(): path.read_bytes()
               for path in workspace.rglob('*') if path.is_file()}
     service = WorkflowService(workspace)
-    result = service.plan_workflow(PlanRequest(task='ai_flow02', source=source,
+    result = service.plan_workflow(PlanRequest(task='fixture_copy', source=source,
                                                 output=workspace / 'result'))
     assert result.plan['ready_to_prepare'] is True
     assert result.plan['workflow'] == 'file-copy'
@@ -151,7 +151,7 @@ def test_service_plan_is_read_only_and_keeps_legacy_plan_shape(workspace):
              for path in workspace.rglob('*') if path.is_file()}
     assert after == before
     assert not (workspace / 'share_states').exists()
-    cli_plan = cli(workspace, 'plan', '--task', 'ai_flow02', '--input', source,
+    cli_plan = cli(workspace, 'plan', '--task', 'fixture_copy', '--input', source,
                    '--output', workspace / 'result')['result']
     assert not (workspace / 'share_states').exists()
     for key in ('workflow', 'ready_to_prepare', 'output', 'flow_id', 'output_layout'):
@@ -163,8 +163,8 @@ def test_service_start_idempotency_status_and_artifacts(workspace):
     source.write_text('service result', encoding='utf-8')
     output = workspace / 'result'
     service = WorkflowService(workspace)
-    planned = service.plan_workflow(PlanRequest(task='ai_flow02', source=source, output=output))
-    request = StartRequest(task='ai_flow02', source=source, output=output,
+    planned = service.plan_workflow(PlanRequest(task='fixture_copy', source=source, output=output))
+    request = StartRequest(task='fixture_copy', source=source, output=output,
                            idempotency_key='service-fixture',
                            expected_spec_hash=planned.execution_spec_hash)
     started = service.start_workflow(request)
@@ -181,7 +181,7 @@ def test_service_start_idempotency_status_and_artifacts(workspace):
         service.start_workflow(request)
     assert mismatch.value.code == 'RUN_SPEC_MISMATCH'
     with pytest.raises(FlowError) as reused_key:
-        service.start_workflow(StartRequest(task='ai_flow02', source=source, output=output,
+        service.start_workflow(StartRequest(task='fixture_copy', source=source, output=output,
                                             idempotency_key='service-fixture'))
     assert reused_key.value.code == 'IDEMPOTENCY_CONFLICT'
     pointer = json.loads((delivery_root(output) / 'current.json').read_text(encoding='utf-8'))
@@ -196,14 +196,14 @@ def test_service_input_errors_do_not_create_project_state(workspace):
     outside = workspace.parent / 'outside.txt'
     outside.write_text('outside', encoding='utf-8')
     with pytest.raises(FlowError) as forbidden:
-        service.plan_workflow(PlanRequest(task='ai_flow02', source=outside))
+        service.plan_workflow(PlanRequest(task='fixture_copy', source=outside))
     assert forbidden.value.code == 'PERMISSION_DENIED'
     with pytest.raises(FlowError) as still_forbidden:
-        service.plan_workflow(PlanRequest(task='ai_flow02', source=outside,
+        service.plan_workflow(PlanRequest(task='fixture_copy', source=outside,
                                           allow_external_paths=True))
     assert still_forbidden.value.code == 'PERMISSION_DENIED'
     authorized = WorkflowService(workspace, authorized_external_paths=[outside])
-    assert authorized.plan_workflow(PlanRequest(task='ai_flow02', source=outside,
+    assert authorized.plan_workflow(PlanRequest(task='fixture_copy', source=outside,
                                                 allow_external_paths=True)).plan['ready_to_prepare']
     with pytest.raises(FlowError) as missing:
         service.plan_workflow(PlanRequest(task='missing'))
@@ -214,12 +214,11 @@ def test_service_input_errors_do_not_create_project_state(workspace):
     assert not (workspace / 'share_states').exists()
 
 
-def test_subtitle_plan_ignores_volatile_environment_readings(workspace):
+def test_media_plan_is_reproducible_and_read_only(workspace):
     source = workspace / 'fixture.mp4'
     source.write_bytes(b'fixture only; planning does not decode media')
     service = WorkflowService(workspace)
-    request = PlanRequest(task='ai_flow01', source=source, output=workspace / 'subtitles',
-                          overrides={'profile': 'asr-cpu', 'options': {'device': 'cpu'}})
+    request = PlanRequest(task='fixture_media', source=source, output=workspace / 'media-result')
     before = {path.relative_to(workspace).as_posix(): path.stat().st_size
               for path in workspace.rglob('*') if path.is_file()}
     first = service.plan_workflow(request)
@@ -252,10 +251,10 @@ def test_cli_and_service_share_catalog_plan_and_sync_run(workspace):
     output = workspace / 'result'
     service = WorkflowService(workspace)
     assert service.list_workflows() == cli(workspace, 'list')['result']
-    request = PlanRequest(task='ai_flow02', source=source, output=output)
+    request = PlanRequest(task='fixture_copy', source=source, output=output)
     assert service.plan_workflow(request).plan['workflow'] == cli(workspace, 'plan',
-        '--task', 'ai_flow02', '--input', source, '--output', output)['result']['workflow']
-    # A long-lived pytest process has loaded other versions of ai_flow02 in earlier
+        '--task', 'fixture_copy', '--input', source, '--output', output)['result']['workflow']
+    # A long-lived pytest process has loaded other versions of fixture_copy in earlier
     # cases. Real Service clients start in their own process, as does the CLI.
     script = '''
 import json, sys
@@ -264,11 +263,11 @@ from flow_base.core.types import StartRequest
 service = WorkflowService(sys.argv[1])
 action = sys.argv[2]
 if action == 'run':
-    result = service.run_workflow_sync(StartRequest(task='ai_flow02', source=sys.argv[3], output=sys.argv[4]))
+    result = service.run_workflow_sync(StartRequest(task='fixture_copy', source=sys.argv[3], output=sys.argv[4]))
 elif action == 'prepare':
-    result = service.prepare_workflow('ai_flow02')
+    result = service.prepare_workflow('fixture_copy')
 else:
-    result = service.verify_workflow('ai_flow02')
+    result = service.verify_workflow('fixture_copy')
 print(json.dumps(result, ensure_ascii=False))
 '''
     def direct_service(action):
@@ -277,20 +276,20 @@ print(json.dumps(result, ensure_ascii=False))
         assert completed.returncode == 0, completed.stderr
         return json.loads(completed.stdout.strip().splitlines()[-1])
     direct = direct_service('run')
-    via_cli = cli(workspace, 'run', '--task', 'ai_flow02', '--input', source,
+    via_cli = cli(workspace, 'run', '--task', 'fixture_copy', '--input', source,
                   '--output', output)['result']
     assert (direct['flow_id'], direct['job_id'], direct['output'], direct['status']) == (
         via_cli['flow_id'], via_cli['job_id'], via_cli['output'], via_cli['status'])
     assert direct['run_id'] != via_cli['run_id']
-    assert direct_service('prepare') == cli(workspace, 'prepare', '--task', 'ai_flow02')['result']
-    assert direct_service('verify') == cli(workspace, 'verify', '--task', 'ai_flow02')['result']
+    assert direct_service('prepare') == cli(workspace, 'prepare', '--task', 'fixture_copy')['result']
+    assert direct_service('verify') == cli(workspace, 'verify', '--task', 'fixture_copy')['result']
 
 
 def test_external_delivery_metadata_requires_explicit_core_authorization(workspace):
     source = workspace / 'input.txt'
     source.write_text('external result', encoding='utf-8')
     output = workspace.parent / (workspace.name + '-external-result')
-    report = cli(workspace, 'run', '--task', 'ai_flow02', '--input', source,
+    report = cli(workspace, 'run', '--task', 'fixture_copy', '--input', source,
                  '--output', output)['result']
     with pytest.raises(FlowError) as error:
         WorkflowService(workspace).list_run_artifacts(report['run_id'])
@@ -313,7 +312,7 @@ def test_service_open_project_is_read_only(workspace):
 
 
 def test_service_export_is_scrubbed_and_path_authorized(workspace):
-    failed = cli(workspace, 'run', '--task', 'ai_flow02', '--input',
+    failed = cli(workspace, 'run', '--task', 'fixture_copy', '--input',
                  'missing-private-marker.txt', ok=False)['error']
     run_id = failed['details']['run_id']
     target = workspace.parent / (workspace.name + '-export.json')
@@ -334,7 +333,7 @@ def test_service_export_is_scrubbed_and_path_authorized(workspace):
 def test_safe_retry_reuses_original_spec_without_reexecuting_side_effects(workspace, monkeypatch):
     monkeypatch.setattr('flow_base.engine.require_space', lambda *args: None)
     ws = Workspace(workspace)
-    task = ws.task('ai_flow02')
+    task = ws.task('fixture_copy')
     adapter = Adapter()
     original = RuntimeError('transient pure-step failure')
     def fail_once(ctx, step, deps, target):
@@ -360,7 +359,7 @@ def test_safe_retry_reuses_original_spec_without_reexecuting_side_effects(worksp
 def test_safe_retry_refuses_declared_side_effects(workspace, monkeypatch):
     monkeypatch.setattr('flow_base.engine.require_space', lambda *args: None)
     ws = Workspace(workspace)
-    task = ws.task('ai_flow02')
+    task = ws.task('fixture_copy')
     adapter = Adapter()
     def fail(ctx, step, deps, target):
         raise RuntimeError('external side effect may have happened')
@@ -382,7 +381,7 @@ def test_safe_retry_refuses_declared_side_effects(workspace, monkeypatch):
 
 def test_service_cancel_is_request_until_process_stops(workspace):
     service = WorkflowService(workspace)
-    task = service.workspace.task('ai_flow02')
+    task = service.workspace.task('fixture_copy')
     run_id = service.workspace.runtime.start_run(task.flow_id, 'fixture', workspace / 'result')
     from flow_base.core.lifecycle import RunStore
     store = RunStore(service.workspace.runtime)

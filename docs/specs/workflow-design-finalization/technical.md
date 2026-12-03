@@ -5,7 +5,7 @@
 ### 內建交付技能與指令分層
 
 - 根 `AGENTS.md` 保存整體行為、內部流程與取捨，子樹補其獨有規則。解說、命令與完整操作欄位以 `README.md`、元件文件及本規格為準。
-- `skills/routinekeel-internal/` 是唯一技能來源。底座 wheel 與 sdist 收錄同一份技能。底座及 Studio 的 ZIP 由底座 wheel 複製技能，讓檔案宿主可從元件 `AGENTS.md` 直接開啟入口。安全與回歸證據留在技能維護資源，宿主操作只讀交付入口和所需章節。
+- `skills/` 保存四套內建技能的同版來源。底座 wheel 與 sdist 收錄 `routinekeel-internal`、`mermaid-diagram`、`documa-evidence` 與 `documa-skill-loader`，底座及 Studio 的 ZIP 由底座 wheel 複製同版內容。宿主依元件 `AGENTS.md` 以 Documa Skill Loader 載入當前入口及所需章節。個別工作流的技能附件隨工作流的 `skills/` 保存。
 - MCP 初始化與 Studio `guide` 提示交付工作先走 `host_contract`。CLI 與 MCP 共用同一契約。`workflow_design` 預設 `design`，`blueprint_completion` 預設 `delivery`。`host_skill` 內只有入口、版本、SHA-256、起始章節和索引。`skill_section` 只接受索引中的固定 ID 並回傳該章節的 UTF-8 內容和 SHA-256。續作依原工作狀態選階段。兩個讀取操作不建立工作、查找工具、呼叫模型或變更資格與授權。
 - 既有 CLI／MCP 工作操作維持原樣。例行已安裝流程及一般程式維護使用原入口。若獨立 wheel 缺少技能資源，指引讀取回報元件缺件。回復時採同批底座與 Studio 套件，依維護指南備份及核對既有資料。
 

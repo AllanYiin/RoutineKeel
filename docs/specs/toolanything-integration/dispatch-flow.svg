@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="420" viewBox="0 0 1000 420" role="img" aria-labelledby="title desc">
+  <title id="title">同一工作中的批次處理</title>
+  <desc id="desc">先預覽五項待辦，確認後執行。如果第三項結果不明，保留前兩項結果，後兩項尚未送出，先查原紀錄。</desc>
+  <rect width="1000" height="420" rx="16" fill="#f4f8fb"/>
+  <g font-family="Microsoft JhengHei, Noto Sans TC, sans-serif" fill="#102b41">
+    <text x="36" y="50" font-size="24" font-weight="700">同一工作中的批次處理</text>
+
+    <rect x="36" y="100" width="278" height="274" rx="14" fill="#fff" stroke="#bccfdd"/>
+    <text x="58" y="140" font-size="20" font-weight="700">預覽這一批</text>
+    <text x="58" y="180" font-size="16">工具來源　ToolAnything</text>
+    <text x="58" y="213" font-size="16">已就緒　5 項</text>
+    <text x="58" y="245" font-size="15" fill="#345772">依你選擇的順序執行。</text>
+    <rect x="58" y="291" width="203" height="42" rx="7" fill="#245a80"/>
+    <text x="76" y="318" font-size="15" font-weight="700" fill="#fff">確認並執行這一批</text>
+
+    <rect x="362" y="100" width="278" height="274" rx="14" fill="#fff" stroke="#bccfdd"/>
+    <text x="384" y="140" font-size="20" font-weight="700">處理中</text>
+    <text x="384" y="180" font-size="16">已完成　2／5 項</text>
+    <rect x="384" y="200" width="210" height="10" rx="5" fill="#e5f0f7"/>
+    <rect x="384" y="200" width="84" height="10" rx="5" fill="#39749a"/>
+    <text x="384" y="243" font-size="15" fill="#345772">各項完成後可查結果。</text>
+
+    <rect x="686" y="100" width="278" height="274" rx="14" fill="#fff" stroke="#bccfdd"/>
+    <text x="708" y="140" font-size="20" font-weight="700">部分完成時</text>
+    <rect x="708" y="155" width="234" height="83" rx="8" fill="#fff3cf" stroke="#d2a744"/>
+    <text x="720" y="189" font-size="15" fill="#593b00">第 3 項結果待查。</text>
+    <text x="720" y="217" font-size="15" fill="#593b00">第 4、5 項尚未送出。</text>
+    <rect x="708" y="291" width="192" height="42" rx="7" fill="#245a80"/>
+    <text x="725" y="318" font-size="15" font-weight="700" fill="#fff">查第 3 項原紀錄</text>
+  </g>
+  <g fill="#345772">
+    <path d="M 326 230 H 345 V 223 L 354 233 L 345 243 V 236 H 326 Z"/>
+    <path d="M 650 230 H 669 V 223 L 678 233 L 669 243 V 236 H 650 Z"/>
+  </g>
+</svg>

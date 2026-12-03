@@ -17,11 +17,10 @@ RoutineKeel/
 │       ├── workflow_studio/
 │       └── workflow_sources/
 ├── workflows/
-├── examples/workflows/
 └── workflow_studio/
 ```
 
-根目錄啟動器準備底座與 Studio 共用的 Python 環境。`product/active.json` 記錄啟用的環境，各受管目錄會在使用時建立。完整包解壓後的 `workflows/` 起初為空。需要參考流程時，把 `examples/workflows/` 中選定的 ZIP 解壓至同一個根目錄。
+根目錄啟動器準備底座與 Studio 共用的 Python 環境。`product/active.json` 記錄啟用的環境，各受管目錄會在使用時建立。完整包解壓後的 `workflows/` 起初為空。需要使用分享流程時，在工作區匯入另行取得的流程圖分享包並重新綁定工具。
 
 ### 工作區相容性（Compatibility）
 

@@ -5,9 +5,14 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import yaml
-from routinekeel_contracts.documa import call_documa, documa_cli, load_skill_bundle
+from routinekeel_contracts.documa import (
+    documa_cli,
+    index_skill_catalog,
+    load_skill_bundle,
+)
 from routinekeel_contracts.errors import StudioError
 from routinekeel_contracts.paths import safe_relative
+from routinekeel_contracts.skill_files import SKILL_BUNDLE, check_skill_bundle
 
 from ..runtime import FlowError
 
@@ -46,6 +51,12 @@ def _materialize(catalog, aliases, declared, files):
         )
 
 
+def _selected_text(bundle):
+    # The rendered wrapper includes temporary source paths and is unsuitable
+    # for pinned workflow plans. The loader also returns the selected raw blocks.
+    return "\n\n".join(item["text"] for item in bundle["blocks"])
+
+
 def load_bundled_skills(workspace, plan, source, files):
     selected = [node for node in plan["steps"] if node["skills"]]
     for node in plan["steps"]:
@@ -60,19 +71,7 @@ def load_bundled_skills(workspace, plan, source, files):
             directory = Path(temporary)
             catalog, store = directory / "catalog", directory / "store"
             _materialize(catalog, aliases, declared, files)
-            call_documa(
-                executable,
-                "skills",
-                "root-add",
-                "bundle",
-                catalog,
-                "--store-dir",
-                store,
-                directory=directory,
-            )
-            call_documa(
-                executable, "skills", "sync", "--store-dir", store, directory=directory
-            )
+            index_skill_catalog(executable, store, catalog, "bundle")
             for node in selected:
                 referenced = list(node["skills"])
                 for key in referenced:
@@ -94,8 +93,38 @@ def load_bundled_skills(workspace, plan, source, files):
                             skill=key,
                             reason=bundle.get("code"),
                         )
-                    node["skill_text"][key] = bundle["rendered_skill_md"]
+                    node["skill_text"][key] = _selected_text(bundle)
     except (StudioError, OSError, TypeError, ValueError, yaml.YAMLError) as exc:
         raise FlowError(
             "DOCUMA_SKILL_LOAD", "Documa 無法索引或載入藍圖內附技能。"
         ) from exc
+
+
+def load_reviewed_skill_entries(workspace, attachments, assignments):
+    if not assignments:
+        return {}
+    entries = {}
+    for name in assignments:
+        prefix = f"skills/{name}/"
+        bundle = attachments.get(prefix + SKILL_BUNDLE)
+        members = (
+            check_skill_bundle(bundle)
+            if bundle is not None
+            else {
+                key.removeprefix(prefix): data
+                for key, data in attachments.items()
+                if key.startswith(prefix)
+            }
+        )
+        require_entry = members.get("SKILL.md")
+        if not require_entry:
+            raise FlowError(
+                "DOCUMA_SKILL_LOAD", "定稿指定的技能缺少已驗證來源。", skill=name
+            )
+        try:
+            entries[name] = require_entry.decode("utf-8-sig")
+        except UnicodeError as exc:
+            raise FlowError(
+                "DOCUMA_SKILL_LOAD", "定稿指定的技能入口不是有效文字。", skill=name
+            ) from exc
+    return entries

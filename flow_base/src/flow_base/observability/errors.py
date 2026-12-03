@@ -42,6 +42,25 @@ STANDARD = {
                       ['查看被鎖定的 Adapter 與目前環境。', '重新資格檢查後再建置或更新。'], 'after_fix', ['lock_hash', 'environment_fingerprint']),
     'CONTRACT_MISMATCH': ('configuration', 'error', '來源契約不一致', '目前資料、版本或交付埠與已確認的契約不同。',
                            ['核對已確認的版本與內容指紋。', '修訂候選或恢復原契約後重試。'], 'after_fix', ['expected_hash', 'observed_hash']),
+    'TOOL_CATALOG_CHANGED': ('state', 'warning', '工具清冊已變更', '先前的查詢游標需要更新。',
+                             ['從第一頁重新查詢。'], 'manual', ['registry_revision']),
+    'TOOL_CONTRACT_STALE': ('state', 'error', '工具版本已變更', '目前工具定義與先前的版本或預覽不符。',
+                            ['重新查看已安裝版本與工具契約。'], 'manual', ['contract_sha256']),
+    'TOOL_SCHEMA_UNSUPPORTED': ('configuration', 'error', '工具契約不受支援', '這個工作流版本暫時無法投影為具名工具。',
+                                ['沿既有工作流入口查詢或操作。'], 'after_fix', ['workflow_reference']),
+    'TOOL_AUTHORIZATION_REVOKED': ('permission', 'warning', '工作流工具授權已變更', '現有工具登錄已停用或版次不同。',
+                                   ['重新查看工作區工具清冊與原操作收據。'], 'manual', ['tool_ref', 'record_version']),
+    'TOOL_SESSION_UNVERIFIED': ('state', 'warning', '工作階段無法查證', '缺少可信會話或原始請求證據。',
+                                ['開啟新會話後依原收據接續工作。'], 'manual', ['session_id', 'epoch']),
+    'TOOL_PREFIX_CHANGED': ('state', 'warning', '模型工具前綴已變更', '原工具或歷史項目無法沿用此快照。',
+                            ['使用固定 MCP 入口或建立新快照。'], 'manual', ['base_schema_sha256']),
+    'TOOL_APPEND_LIMIT': ('configuration', 'warning', '已達工具追加上限', '此請求或工作階段暫時不能再載入工具。',
+                          ['使用固定 MCP 入口探索工作流。'], 'manual', ['epoch', 'append_count']),
+    'TOOL_APPEND_POSITION_UNSUPPORTED': ('configuration', 'warning', '目前會話位置不支援工具追加',
+                                         '供應商無法在目前的對話項目後新增工具。',
+                                         ['使用固定 MCP 入口探索工作流。'], 'manual', ['epoch']),
+    'TOOL_APPEND_RECONCILE_REQUIRED': ('state', 'warning', '前次工具載入待查證', '先前請求的結果需要對帳。',
+                                       ['查回原模型請求與回執後再接續。'], 'manual', ['request_ref']),
     'OPTIONAL_DECISION_REQUIRED': ('permission', 'warning', '等待替代交付確認', '選用能力的缺口需要獨立的降級版本。',
                                     ['查看省略的能力和替代交付。', '確認新版草稿及案例後再試做。'], 'manual', ['blueprint_hash', 'fallback_contract']),
     'PATTERN_DEPENDENCY_CONFLICT': ('configuration', 'error', 'Pattern 依賴互斥', '版本、權限或依賴的組合無法成立。',
@@ -149,7 +168,7 @@ STANDARD = {
 # Every base FlowError code is explicit here; tests compare this list with source.
 GROUPS = {
     'INPUT_NOT_FOUND': '''FLOW_UNKNOWN INPUT_MISSING RUN_UNKNOWN EXECUTION_UNKNOWN TASK_UNKNOWN RESOURCE_MISSING DIAGNOSTIC_UNKNOWN DELIVERY_UNKNOWN
-        CONVERSATION_CASE_UNKNOWN''',
+        CONVERSATION_CASE_UNKNOWN TOOL_NOT_FOUND''',
     'INVALID_CONFIGURATION': '''API_KEY_MISSING BUDGET_EXHAUSTED INTENT_CONFIG INTENT_PARAMETER INTENT_TASK INTENT_TRUNCATED
         OUTPUT_CONFLICT OUTPUT_LAYOUT PREFLIGHT_BLOCKED PROCESS_ARGUMENTS PROFILE_COLLISION PROFILE_INVALID
         ROUTER_DISABLED ROUTER_NOT_CONFIGURED RUN_SPEC_INVALID RUN_SPEC_MISMATCH TASK_ACTION_PARAMETERS

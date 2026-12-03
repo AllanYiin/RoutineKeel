@@ -1077,7 +1077,7 @@ def completion(service, operation, work_id=None, payload=None, *, origin=None):
 
         require(work_id is None, "內建技能指引不需提供工作識別碼。")
         if operation == "skill_section":
-            return skill_section(payload)
+            return skill_section(payload, service.workspace.root)
         require(not payload, "宿主契約查詢不需提供額外參數。")
         return {"host_skill": skill_index("delivery")}
     runtime = service.workspace.runtime

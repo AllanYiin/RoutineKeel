@@ -11,7 +11,7 @@ LAYERS = [
     (
         2,
         "工作流初稿",
-        "首次及每次收到修改建議，讀 ~/.agents/skills/mermaid-diagram/SKILL.md，"
+        "首次及每次收到修改建議，以 skill_section 的 mermaid 載入同版內建技能，"
         "依指引繪製完整流程圖。收到修改建議時用 prepare 的 reopen_draft 重新校閱，"
         "沿原工作展示當版圖與各章節後再轉交真人確認。",
     ),
@@ -34,7 +34,7 @@ def guide():
         "workflow_delivery": {
             "mcp": {"tool": "workflow_design", "operation": "host_contract"},
             "cli": "workflow-design host_contract",
-            "instruction": "交付工作流時先讀 host_skill.entry，再用 skill_section 讀當前階段。",
+            "instruction": "先確認 host_contract 的內建技能，再用 skill_section 經 Documa 載入當前階段與所需技能。",
         },
         "next_question": LAYERS[0][2],
         "layers": [{"layer": i, "title": title, "instruction": text} for i, title, text in LAYERS],

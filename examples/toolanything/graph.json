@@ -1,0 +1,58 @@
+{
+  "blueprint_schema_version": 2,
+  "workflow": {
+    "id": "toolanything_csv",
+    "goal": "檢查 CSV 列數、欄數與標頭",
+    "revision": 1,
+    "version": "1.0.0"
+  },
+  "inputs": {
+    "text": {
+      "type": "string",
+      "required": true
+    }
+  },
+  "nodes": [
+    {
+      "id": "inspect_csv",
+      "kind": "task",
+      "inputs": {
+        "text": {
+          "source": "input://text",
+          "port": {
+            "type": "string",
+            "required": true
+          }
+        }
+      },
+      "outputs": {
+        "rows": {
+          "type": "integer",
+          "required": true
+        },
+        "columns": {
+          "type": "integer",
+          "required": true
+        },
+        "header_names": {
+          "type": "array",
+          "required": true,
+          "items": {
+            "type": "string",
+            "required": true
+          }
+        }
+      },
+      "capability": "toolanything.csv_inspect",
+      "capability_version": "0.1.0",
+      "permissions": [],
+      "side_effect": "none"
+    }
+  ],
+  "outputs": {
+    "rows": "artifact://inspect_csv/rows",
+    "columns": "artifact://inspect_csv/columns",
+    "header_names": "artifact://inspect_csv/header_names"
+  },
+  "provenance": {}
+}

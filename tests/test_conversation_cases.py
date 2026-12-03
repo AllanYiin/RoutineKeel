@@ -68,17 +68,17 @@ def test_managed_dispatch_requires_current_case_preflight_and_preserves_queue_re
     service = WorkflowService(workspace, user_turn_source=lambda: event)
     source = workspace / "formal-input.txt"
     source.write_text("test fixture", encoding="utf-8")
-    request = {"task": "ai_flow02", "source": source, "idempotency_key": "same-command"}
+    request = {"task": "fixture_copy", "source": source, "idempotency_key": "same-command"}
 
     with pytest.raises(FlowError) as failure:
         service.submit_workflow(request)
     assert failure.value.code == "CONVERSATION_CASE_REQUIRED"
-    case = open_case(service, workflow_id="ai_flow02")["case_id"]
+    case = open_case(service, workflow_id="fixture_copy")["case_id"]
     scoped = {**request, "case_id": case}
     with pytest.raises(FlowError) as failure:
         service.submit_workflow(scoped)
     assert failure.value.code == "PREFLIGHT_BLOCKED"
-    plan = service.plan_workflow({"task": "ai_flow02", "source": source, "case_id": case})
+    plan = service.plan_workflow({"task": "fixture_copy", "source": source, "case_id": case})
     assert plan.plan["next_actions"][0]["arguments"]["case_id"] == case
     assert plan.plan["conversation_case"]["intent"] == "formal"
     with pytest.raises(FlowError) as failure:

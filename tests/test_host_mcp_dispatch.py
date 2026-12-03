@@ -26,6 +26,10 @@ from pathlib import Path
 journal = Path(sys.argv[1])
 advertised = sys.argv[2] == "advertise"
 evidence = json.loads(sys.argv[3]) if len(sys.argv) > 3 else {}
+with journal.with_suffix(".starts").open("a", encoding="utf-8") as start:
+    start.write(str(__import__("os").getpid()) + "\\n")
+if journal.with_suffix(".disconnect").exists():
+    sys.exit()
 schema = {"type": "object", "properties": {"echoed": {"type": "string"}}, "required": ["echoed"]}
 for field in evidence:
     schema["properties"][field] = {"type": "string"}
@@ -44,6 +48,9 @@ for line in sys.stdin:
                     "properties": {"source": {"type": "string"}}}}
             if advertised:
                 tool["outputSchema"] = schema
+                if journal.with_suffix(".drift").exists():
+                    tool["outputSchema"] = {**schema, "properties": {**schema["properties"],
+                                                                      "new_field": {"type": "string"}}}
             result = {"tools": [tool]}
         case "tools/call":
             text = params["arguments"]["source"]
@@ -52,6 +59,8 @@ for line in sys.stdin:
                 file.write(text + "\\n")
             if text == "disconnect":
                 break
+            if text == "drift-after":
+                journal.with_suffix(".drift").touch()
             if text == "error":
                 result = {"isError": True, "content": [{"type": "text", "text": "tool refused"}]}
             elif text == "input-required":
@@ -259,6 +268,53 @@ def echo_configuration(tmp_path, *, advertised=True, evidence=False):
         grant["output_mapping"].update({field: field for field in EVIDENCE_FIELDS})
     config.write_text(json.dumps({"version": 1, "sources": {"peer": source}}), encoding="utf-8")
     return config, journal
+
+
+@pytest.mark.parametrize("fault", ["drift", "disconnect"])
+def test_preclaim_mcp_error_distinguishes_drift_from_connection(tmp_path, monkeypatch, fault):
+    root = tmp_path / "workspace"
+    root.mkdir()
+    config, journal = echo_configuration(tmp_path)
+    monkeypatch.delenv("ROUTINEKEEL_HOST_CATALOG", raising=False)
+    monkeypatch.setenv("ROUTINEKEEL_HOST_SOURCES", str(config))
+    monkeypatch.setenv("FLOW_BASE_CODEX_SESSION_FILE", str(tmp_path / "unused-session.jsonl"))
+    graph = data_graph()
+    node = graph["nodes"][1]
+    node["capability"] = "peer.echo"
+    graph.update(nodes=[node], outputs={"result": "artifact://copy/result"})
+    graph["quality_contract"]["golden_cases"] = [{
+        "inputs": {"text": "hello"}, "expected": {"result": "HELLO"},
+        "replies": [{"step": "copy", "kind": "host", "outputs": {"result": "HELLO"}}],
+    }]
+    service, draft, resolution = import_graph(root, graph)
+    candidate = service.install_workflow(draft_id=draft, resolution=resolution)
+    service.install_workflow(draft_id=draft, build_id=candidate["build_id"], install_hash=candidate["install_hash"])
+    request = root / "input.json"
+    request.write_text(json.dumps({"inputs": {"text": "hello"}}), encoding="utf-8")
+    waiting = service.run_workflow_sync({"task": "graph_copy", "source": request})["blueprint"]
+    task = waiting["pending"]
+
+    marker = journal.with_suffix(f".{fault}")
+    marker.touch()
+    response = subprocess.run(
+        [sys.executable, "-m", "flow_base", "--workspace", str(root), "host-dispatch", waiting["session_id"], task["id"]],
+        capture_output=True, text=True, encoding="utf-8", timeout=45, check=False,
+    )
+    assert response.returncode == 2, response.stderr
+    error = json.loads(response.stdout)["error"]
+    assert error["code"] == "CAPABILITY_UNAVAILABLE"
+    if fault == "drift":
+        assert error["details"]["reason"] == "HOST_TOOL_CONTRACT_CHANGED"
+        assert error["details"]["next_action"] == "review_rebinding"
+    else:
+        assert "HOST_TOOL_CONTRACT_CHANGED" not in response.stdout
+    assert not journal.exists()
+    status = service.blueprint_task(waiting["session_id"], "status")
+    assert status["pending"]["id"] == task["id"] and not status["pending"].get("claimed")
+    marker.unlink()
+    result = asyncio.run(dispatch_mcp(service, waiting["session_id"], task["id"]))
+    assert result["outputs"] == {"result": "HELLO"}
+    assert journal.read_text(encoding="utf-8").splitlines() == ["hello"]
 
 
 @pytest.mark.parametrize(

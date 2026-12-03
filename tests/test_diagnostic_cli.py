@@ -276,7 +276,7 @@ def test_doctor_reports_manifest_mismatch_without_writes(tmp_path):
 def test_handler_contract_failure_maps_to_internal_catalog(workspace, monkeypatch):
     monkeypatch.setattr('flow_base.engine.require_space', lambda *args: None)
     ws = Workspace(workspace)
-    task = ws.task('ai_flow02')
+    task = ws.task('fixture_copy')
     adapter = Adapter()
     def invalid_handler(ctx, step, dependencies, target):
         outside = workspace / 'outside.txt'
@@ -295,7 +295,7 @@ def test_handler_contract_failure_maps_to_internal_catalog(workspace, monkeypatc
 
 def test_failed_run_can_be_diagnosed_explained_and_exported(workspace, monkeypatch):
     marker = 'PRIVATE_INPUT_MARKER_8374'
-    failure = _cli(workspace, 'run', '--task', 'ai_flow02', '--input', marker + '.txt',
+    failure = _cli(workspace, 'run', '--task', 'fixture_copy', '--input', marker + '.txt',
                    '--output', 'result')
     assert failure.returncode == 2
     error = json.loads(failure.stdout)['error']

@@ -7,9 +7,7 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-for project in [ROOT / 'flow_base', *(ROOT / 'workflows').iterdir()]:
-    if (project / 'src').is_dir():
-        sys.path.insert(0, str(project / 'src'))
+sys.path.insert(0, str(ROOT / "flow_base/src"))
 
 
 @pytest.fixture
@@ -85,10 +83,8 @@ def desktop_test_catalog(tmp_path_factory, monkeypatch):
 
 @pytest.fixture
 def workspace(tmp_path):
-    import shutil
+    from runtime_fixtures import write_task
 
-    from package_paths import WORKSPACE
-
-    for task, folder in {'ai_flow01': '課程影片產生字幕', 'ai_flow02': '檔案複製範例'}.items():
-        shutil.copytree(WORKSPACE / 'workflows' / ('FLOW_' + folder), tmp_path / task)
+    write_task(tmp_path / "fixture_media", media=True)
+    write_task(tmp_path / "fixture_copy")
     return tmp_path

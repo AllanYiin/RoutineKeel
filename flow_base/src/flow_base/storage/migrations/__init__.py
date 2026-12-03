@@ -8,9 +8,23 @@ from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
 
-from . import v001, v002, v003, v004, v005, v006, v007, v008, v009, v010
+from . import (
+    v001,
+    v002,
+    v003,
+    v004,
+    v005,
+    v006,
+    v007,
+    v008,
+    v009,
+    v010,
+    v011,
+    v012,
+    v013,
+)
 
-MIGRATIONS = (v001, v002, v003, v004, v005, v006, v007, v008, v009, v010)
+MIGRATIONS = (v001, v002, v003, v004, v005, v006, v007, v008, v009, v010, v011, v012, v013)
 
 
 def _tables(db):
@@ -54,6 +68,12 @@ def migrate(db: sqlite3.Connection, path: Path, *, existed: bool):
         required_tables |= v009.TABLES
     if latest >= 10:
         required_tables |= v010.TABLES
+    if latest >= 11:
+        required_tables |= v011.TABLES
+    if latest >= 12:
+        required_tables |= v012.TABLES
+    if latest >= 13:
+        required_tables |= v013.TABLES
     if version > latest:
         raise FlowError('SCHEMA_TOO_NEW', '資料庫由較新版底座建立；請使用相容版本', schema_version=version, supported=latest)
     tables = _tables(db)

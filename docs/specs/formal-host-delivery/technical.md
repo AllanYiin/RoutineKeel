@@ -35,7 +35,7 @@
 | FD-05 | 收據綁工作、工作流版本、核准指紋、實際素材、步驟、輸出內容及工具識別。合成紀錄由執行器針對實際取用的音訊、影格和時間軸產生 | 支援同範圍重讀原收據。執行結果未知時先對帳；檔案遭替換、外部回執不符或只有助理自填 JSON 時拒絕 |
 | FD-06 | 在原對話使用受管工具結果顯示正式完成及下載。結果由底座查驗本次清單與檔案後產生，並攔截模型自行組合的工作目錄連結 | 同時滿足 `result_status=accepted`、`delivery_status=published`、本次工作／Run／產物指紋一致。CLI 與 MCP 狀態相同 |
 | FD-07 | 部署前以兩次原事故的原始收據和各自的隔離重現作為獨立反例。依使用者確認保留原片刪除結果；另做收據齊全但素材遭替換的反例，以及經授權的真實正例 | 兩個隔離重現和所有拒絕案例的正式連結均為零，指標維持既有值。真實正例的驗收與交付皆通過 |
-| FD-08 | 專案常駐技能查讀兩個確定入口。Mermaid 綁 `~/.agents/skills/mermaid-diagram/SKILL.md`；流程確認展示 Studio 當版回傳的 `proposal.mermaid_markdown`。 `routinekeel-internal` 取得目標底座的 `host_contract`、版本及指紋。檔案宿主使用目標同版隨附入口；開發庫使用本庫技能來源 | 新開、恢復和獨立流程專案均可定位。來源缺失須回報，禁止模型自行挑同名副本來完成必要步驟 |
+| FD-08 | 目標底座的 `host_contract` 提供 `routinekeel-internal`、`mermaid-diagram`、`documa-evidence` 與 `documa-skill-loader` 的同版入口及指紋，`skill_section` 透過 Documa Skill Loader 載入。流程確認展示 Studio 當版回傳的 `proposal.mermaid_markdown`。工作流專用技能隨個別流程的 `skills/` 交付 | 新開、恢復和獨立流程專案均可定位。來源與 Documa 缺失須回報 |
 
 ### 架構與核心流程
 

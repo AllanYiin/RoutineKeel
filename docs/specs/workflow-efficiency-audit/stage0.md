@@ -33,22 +33,15 @@
 
 ## 重跑與回復
 
-以下命令從 repo 根目錄執行。Windows 環境測得系統暫存和 repo 的 E 槽暫存有不同 I/O 行為。基線測具把執行暫存設在系統暫存，證據留在 `dist`。請使用新的候選及輸出名稱保存原證據。
+以下命令從 repo 根目錄執行。Windows 環境測得系統暫存和 repo 的 E 槽暫存有不同 I/O 行為。基線證據位於 `dist`。請使用新的候選及輸出名稱保存原證據。
 
 ```powershell
-& 'flow_base/.venv/Scripts/python.exe' docs/specs/workflow-efficiency-audit/baseline.py `
-  --attachment 'C:/Users/allan/Downloads/RoutineKeel-工作流效率與Token檢核清單 (1).md' `
-  --package-set dist `
-  --output dist/workflow-efficiency-audit/stage0/windows.json
-
 & 'flow_base/.venv/Scripts/python.exe' -m pytest -p no:cacheprovider -q `
   tests/test_progress_usage.py tests/test_event_trace.py tests/test_workflow_evolution.py `
   tests/test_codex_tokens.py tests/test_binding_qualification.py tests/test_tool_round_journal.py `
-  'workflows/FLOW_課程影片產生字幕/tests/test_course_graph_adapter.py' `
-  'workflows/FLOW_課程影片產生字幕/tests/test_local_pipeline.py' `
   --junitxml=dist/workflow-efficiency-audit/stage0/source-regression.xml
 ```
 
-需要從同一工具附帶重跑實機時，加上 `--asr-receipt dist/asr-loop/native-qualification.json --speech-zip dist/asr-loop/native-052/stage7-asr-speech.zip`，使用資格收據指定的既有 CPU Profile 與權重。需重建隔離包時，先設 `UV_CACHE_DIR` 為 repo 的 `dist/.uv-cache`、`UV_OFFLINE=1`，再執行 `tools/release.py --candidate <新候選名>`。基線的 `--package-set` 可改指向該候選目錄。
+
 
 基線工具使用個別暫存工作區，並逐包核對 `SHA256SUMS`。SQLite 回復點取自隔離複製流程的資料庫，使用 SQLite backup API 在另一處還原，核對完整轉儲及 `integrity_check`。原提交、原有發行包和現有工作區資料可沿原路徑取用。開發候選發生問題時可停用候選，回到同一套原版 wheel 和對應的 SQLite 備份。

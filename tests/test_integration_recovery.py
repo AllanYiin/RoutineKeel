@@ -15,7 +15,7 @@ from flow_base.workspace import Workspace
 def test_hundred_mixed_runs_and_actions_keep_identity_and_outputs(workspace, monkeypatch):
     monkeypatch.setattr('flow_base.engine.require_space', lambda *args: None)
     ws = Workspace(workspace)
-    task = ws.task('ai_flow02')
+    task = ws.task('fixture_copy')
     task.manifest = task.manifest.model_copy(update={'actions': ['fixture-action']})
     adapter = Adapter()
 

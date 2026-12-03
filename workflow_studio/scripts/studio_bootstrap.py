@@ -267,12 +267,32 @@ def main(argv=None):
         bundle = verify_bundle(root)
         python, runtime = prepare(root, bundle, workspace)
         if args.prepare_only:
+            helper = "runtime/documa/prepare.py"
+            documa = {"status": "unavailable"}
+            if helper in bundle["files"]:
+                uv = find_uv(root / "runtime")
+                result = subprocess.run(
+                    [
+                        str(python),
+                        "-I",
+                        str(owned(root, root / helper)),
+                        "--uv",
+                        str(uv),
+                        *(["--offline"] if os.environ.get("UV_OFFLINE") else []),
+                    ],
+                    stdout=subprocess.PIPE,
+                    encoding="utf-8",
+                    timeout=900,
+                    check=False,
+                )
+                documa = json.loads(result.stdout)
             print(
                 json.dumps(
                     {
                         "ok": True,
                         "studio_python": str(python),
                         "runtime_python": str(runtime),
+                        "documa": documa,
                         "workspace": str(workspace),
                     }
                 )

@@ -123,6 +123,14 @@ if [ ! -f "$marker" ] || [ "$(cat "$marker")" != "$expected" ] || ! valid_runtim
   trap - EXIT HUP INT TERM
 fi
 if [ "${1:-}" = '--bootstrap-only' ]; then exit 0; fi
+if [ "${1:-}" = '--prepare-only' ]; then
+  helper="$HERE/documa/prepare.py"
+  "$python" -I -c 'import hashlib,pathlib,sys; sys.exit(hashlib.sha256(pathlib.Path(sys.argv[1]).read_bytes()).hexdigest() != sys.argv[2])' "$helper" '@DOCUMA_PREPARE_SHA256@' || exit 2
+  if [ -n "${UV_OFFLINE:-}" ]; then
+    exec "$python" -I "$helper" --uv "$UV" --offline
+  fi
+  exec "$python" -I "$helper" --uv "$UV"
+fi
 if [ "${1:-}" = '--install-media' ] || [ "${1:-}" = '--install-blueprint-media' ]; then
   media_wheel="$HERE/@MEDIA_WHEEL@"
   "$python" -I -c 'import hashlib,pathlib,sys; sys.exit(hashlib.sha256(pathlib.Path(sys.argv[1]).read_bytes()).hexdigest() != sys.argv[2])' "$media_wheel" '@MEDIA_SHA256@' || exit 2

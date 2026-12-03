@@ -64,7 +64,6 @@ def test_failed_named_build_leaves_the_previous_package_set_intact(tmp_path, mon
     old.write_bytes(b"previous")
     monkeypatch.setattr(release, "ROOT", tmp_path)
     monkeypatch.setattr(release, "DIST", dist)
-    monkeypatch.setattr(release, "discover_projects", list)
 
     def fail_build(*_):
         raise RuntimeError("injected packaging failure")
@@ -96,7 +95,6 @@ def test_standalone_component_build_is_private(tmp_path, monkeypatch, project, f
     published.write_bytes(b"existing product archive")
     monkeypatch.setattr(release, "ROOT", tmp_path)
     monkeypatch.setattr(release, "DIST", dist)
-    monkeypatch.setattr(release, "discover_projects", lambda: [release.BASE])
     builds = []
 
     def build(path, staging):

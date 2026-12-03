@@ -49,6 +49,8 @@ def bundle(root):
         if {".", ".."}.intersection(name.split("/")) or sha(owned(root, root / name)) != expected:
             raise ValueError(f"Product asset integrity check failed: {name}")
     assets = [data["requirements"], *data["wheels"], data["media"]]
+    if data.get("documa_prepare"):
+        assets.append(data["documa_prepare"])
     if not set(assets) <= data["files"].keys():
         raise ValueError("Product manifest contains unverified installation assets")
     return data, sha(manifest)
@@ -176,6 +178,18 @@ def prepare(root, uv, data, digest, *, offline, activate=True):
         return python, receipt
 
 
+def prepare_documa(root, uv, data, python, *, offline):
+    helper = data.get("documa_prepare")
+    if not helper:
+        return {"status": "unavailable"}
+    result = subprocess.run(
+        [str(python), "-I", "-X", "utf8", str(owned(root, root / helper)), "--uv", str(uv),
+         *(["--offline"] if offline else [])],
+        stdout=subprocess.PIPE, encoding="utf-8", timeout=900, check=False,
+    )
+    return json.loads(result.stdout)
+
+
 def launch(root, uv, arguments):
     data, digest = bundle(root)
     if arguments and arguments[0] == "--":
@@ -221,7 +235,9 @@ def launch(root, uv, arguments):
         raise ValueError("Legacy workspace data found. Start with upgrade preview.")
     python, receipt = prepare(root, uv, data, digest, offline=offline)
     if arguments in (["--prepare-only"], ["--prepare-only", "--offline"], ["--bootstrap-only"], ["--install-mcp"]):
-        print(json.dumps({"ok": True, "result": {**receipt, "python": str(python)}}, ensure_ascii=False))
+        with preparation_lock(root, owned(root, root / STATE), "documa.lock"):
+            documa = prepare_documa(root, uv, data, python, offline=offline)
+        print(json.dumps({"ok": True, "result": {**receipt, "python": str(python), "documa": documa}}, ensure_ascii=False))
         return 0
     if arguments in (["--install-media"], ["--install-blueprint-media"]):
         return subprocess.call([

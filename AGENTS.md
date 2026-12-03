@@ -6,10 +6,18 @@
 - 從儲存庫根執行開發驗證，使用獨立候選包留存測試和回復證據。資料庫遷移先備份並驗證還原。版本庫及發行包只收對應來源與交付內容，私人設定、資料、模型、成果和運行環境另存。
 - 依本次實際答覆及收據判斷進度。可逆且具證據的工作由宿主與應用程式接續。付費、外傳、發布、清除與私人環境變更依具體內容及現有授權處理。
 
+## 開發宿主與測試
+
+- 以 Codex 與 Claude Code 為主要開發宿主。宿主整合優先涵蓋兩者，專案準則以本檔為準。
+- 新功能先在原生 Windows 完成開發與驗證，回歸也只在 Windows 執行。WSL、macOS 與 Linux 的測試延期至使用者明確要求當次跨平台驗證。
+- 從 Windows 可收集的回歸測例隨機不放回抽取 50 個。每次變更累計最多執行 50 個不重複的案例，參數化項目各以 pytest node ID 計一例。使用 [回歸抽樣器](tools/run_sampled_regression.py) 保存種子、案例清單與結果，重跑沿用同一批案例。
+- 未經使用者對當次整庫測試明確授權，禁止啟動整庫測試，包括透過腳本、CI 或拆批執行。維護文件、既有開發計畫與子樹指引均受本節測試範圍和上限約束。必要驗證超出範圍時，先回報未覆蓋項目，取得授權後再執行。
+
 ## 常駐技能
 
-- 每次開啟或恢復 RoutineKeel 專案對話，先讀兩個常駐技能的入口。Mermaid 固定讀取使用者層的 `~/.agents/skills/mermaid-diagram/SKILL.md`，繪製或校閱工作流圖時使用該來源。
-- `routinekeel-internal` 在開發庫綁定 [技能入口](skills/routinekeel-internal/SKILL.md)。操作目標工作區時，以該環境的 MCP `workflow_design`（`operation="host_contract"`）或 CLI `workflow-design host_contract` 所回傳的版本及入口為準，依目前階段取 `skill_section`。只有檔案存取時讀同版隨附入口。缺來源時回報路徑與卡點，保留已有進度。
+- 每次開啟或恢復 RoutineKeel 專案對話，先確認同版內建的 [routinekeel-internal](skills/routinekeel-internal/SKILL.md)、[mermaid-diagram](skills/mermaid-diagram/SKILL.md)、[documa-evidence](skills/documa-evidence/SKILL.md) 與 [documa-skill-loader](skills/documa-skill-loader/SKILL.md)。操作安裝工作區時，以該環境的 `workflow_design host_contract`（MCP）或 `workflow-design host_contract`（CLI）為準。
+- 技能一律使用 Documa Skill Loader。內建技能透過 `workflow_design` 的 `skill_section` 載入指定階段、`mermaid`、`documa` 或 `skill-loader`。工作流專用技能存於該工作流的 `skills/`，依當版附件與步驟載入。缺少來源或 Documa 時回報路徑與卡點，保留已有進度。
+- 文件標準讀取方式為 Documa。用本機 Documa MCP 或 CLI 處理文件，再搜尋、讀取所需區塊及保存來源定位。格式不支援或無法取得可用證據時回報原因。
 
 ## 工作流交付
 

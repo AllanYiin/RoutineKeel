@@ -49,11 +49,18 @@ def test_bundled_host_skill_reads_one_phase_without_work_state(tmp_path, monkeyp
     original_read = host_skill._read
     reads = []
 
-    def record_read(path):
-        reads.append(path)
-        return original_read(path)
+    def record_read(path, name=host_skill.NAME):
+        reads.append((name, path))
+        return original_read(path, name)
+
+    loads = []
+
+    def record_load(workspace, name, section, member):
+        loads.append((workspace, name, section, member))
+        return original_read(member, name).decode("utf-8")
 
     monkeypatch.setattr(host_skill, "_read", record_read)
+    monkeypatch.setattr(host_skill, "_load", record_load)
     operate = getattr(engine, method)
     assert engine.list_workflows() == []
     assert reads == []
@@ -61,16 +68,21 @@ def test_bundled_host_skill_reads_one_phase_without_work_state(tmp_path, monkeyp
     index = operate("host_contract")["host_skill"]
     assert index["name"] == "routinekeel-internal" and index["first_section"] == first_section
     assert set(index["sections"]) == {"design", "review", "delivery"}
-    assert reads == ["SKILL.md"]
+    expected = [("routinekeel-internal", "SKILL.md")]
+    if method == "workflow_design":
+        expected.extend([("mermaid-diagram", "SKILL.md"), ("documa-evidence", "SKILL.md"),
+                         ("documa-skill-loader", "SKILL.md")])
+    assert reads == expected
     assert index["entry_sha256"] == hashlib.sha256(index["entry"].encode()).hexdigest()
     assert "工具綁定補強操作表" not in index["entry"]
     section = operate("skill_section", payload={"section": first_section})
-    assert reads == ["SKILL.md", f"references/operations/{first_section}.md"]
+    assert reads == expected
+    assert loads == [(tmp_path, "routinekeel-internal", first_section, f"references/operations/{first_section}.md")]
     assert section["sha256"] == hashlib.sha256(section["content"].encode()).hexdigest()
     assert list(tmp_path.rglob('*')) == before
     with pytest.raises(FlowError, match="技能章節"):
         operate("skill_section", payload={"section": "../SKILL.md"})
-    assert len(reads) == 2
+    assert len(loads) == 1
 
 
 def test_design_start_initializes_schema_without_recovering_other_runs(tmp_path, monkeypatch):
@@ -332,13 +344,17 @@ def test_completion_preflight_shares_snapshot_with_gap_diagnostics(tmp_path, des
     assert any(gap["kind"] == "capability" and gap["code"] == "PERMISSION_DENIED" for gap in result["gaps"])
 
 
-def test_packaged_binding_guides_ignore_the_legacy_workspace_directory(tmp_path, monkeypatch):
+def test_local_binding_guides_ignore_the_legacy_workspace_directory(tmp_path, monkeypatch):
     from pathlib import Path
 
     from flow_base.blueprints.binding_options import _guide
 
     legacy = tmp_path / "blueprints"
     legacy.mkdir()
+    local = tmp_path / "share_states" / "workflow_guides" / "fixture_graph.json"
+    local.parent.mkdir(parents=True)
+    capabilities = {"text.copy": {"options": [{"approach": "local_implementation"}]}}
+    local.write_text(json.dumps({"version": 1, "workflow": "fixture_graph", "capabilities": capabilities}), encoding="utf-8")
     original_stat = Path.stat
 
     def guarded_stat(path, *args, **kwargs):
@@ -346,8 +362,8 @@ def test_packaged_binding_guides_ignore_the_legacy_workspace_directory(tmp_path,
         return original_stat(path, *args, **kwargs)
 
     monkeypatch.setattr(Path, "stat", guarded_stat)
-    guide = _guide(tmp_path, {"workflow": {"id": "course-video-subtitles"}})
-    assert guide["course.description.terms"]["options"][0]["approach"] == "local_implementation"
+    guide = _guide(tmp_path, {"workflow": {"id": "fixture_graph"}})
+    assert guide == capabilities
 
 
 def _shown(proposal):

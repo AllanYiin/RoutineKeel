@@ -5,6 +5,7 @@ from routinekeel_contracts.graph_trials import trial_case_gaps
 from routinekeel_contracts.graph_validator import validate_blueprint
 from routinekeel_contracts.skill_files import SKILL_BUNDLE
 
+from ..blueprints.bundled_skills import load_reviewed_skill_entries
 from ..blueprints.source import require
 from ..runtime import FlowError, digest
 from .capabilities import resolve_graph
@@ -123,14 +124,16 @@ def build_graph(source, requested, cases, workspace, *, attachments=None, covera
         cases = []
     assignments = graph["provenance"].get("design_review", {}).get("details", {}).get("skills", {})
     reviewed_files = graph["provenance"].get("skill_files", {})
-    attachments = attachments or {}
+    attachments = {name: data for name, data in (attachments or {}).items() if name in reviewed_files}
+    entries = load_reviewed_skill_entries(workspace, attachments, assignments)
     documents = {}
     for skill, paths in assignments.items():
         prefix = f"skills/{skill}/"
         group = {name[len(prefix):]: data.decode("utf-8-sig")
                  for name, data in attachments.items()
-                 if name.startswith(prefix) and name in reviewed_files and name != prefix + SKILL_BUNDLE}
+                 if name.startswith(prefix) and name != prefix + SKILL_BUNDLE}
         require("SKILL.md" in group, "定稿指定的技能缺少已驗證來源。")
+        group["SKILL.md"] = entries[skill]
         for path in paths:
             documents.setdefault(path, {})[skill] = group
     plan = compile_plan_tree(graph, source["source_hash"], workspace, resolved, documents=documents)
