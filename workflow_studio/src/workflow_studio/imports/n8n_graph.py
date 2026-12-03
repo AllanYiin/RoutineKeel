@@ -18,10 +18,16 @@ def _unsupported(reason):
 
 def _record(ref, source, predecessor, fields):
     return {
-        "id": ref, "kind": "task", "depends_on": [predecessor] if predecessor else [],
+        "id": ref,
+        "kind": "task",
+        "depends_on": [predecessor] if predecessor else [],
         "inputs": {"item": {"source": source, "port": _RECORD}} if source else {},
-        "outputs": {"item": _RECORD}, "capability": "json.record", "capability_version": "1",
-        "permissions": [], "side_effect": "none", "parameters": {"fields": fields},
+        "outputs": {"item": _RECORD},
+        "capability": "json.record",
+        "capability_version": "1",
+        "permissions": [],
+        "side_effect": "none",
+        "parameters": {"fields": fields},
     }
 
 
@@ -47,7 +53,7 @@ def compile_graph(data, *, workflow_id, golden_cases, success_criteria=None):
     outgoing = defaultdict(dict)
     for edge in report["edges"]:
         outgoing[edge["from"]][edge["source_output"]] = edge["to"]
-    entry, = [ref for ref, node in nodes.items() if node["type"] == MANUAL]
+    (entry,) = [ref for ref, node in nodes.items() if node["type"] == MANUAL]
     converted = []
 
     def lower(ref, item=None, predecessor=None):
@@ -58,16 +64,36 @@ def compile_graph(data, *, workflow_id, golden_cases, success_criteria=None):
                 rule = node["parameters"]["conditions"]["conditions"][0]
                 field = _EXPRESSION.fullmatch(rule["leftValue"])[1]
                 routes = {"true": destinations[0], "false": destinations[1]}
-                converted.append({
-                    "id": ref, "kind": "switch", "depends_on": [predecessor], "on_error": "failed",
-                    "condition": {"source": item, "field": field, "field_type": rule["operator"]["type"],
-                                  "op": "equals", "value": rule["rightValue"]},
-                    "routes": {route: [target] for route, target in routes.items()},
-                })
-                selected = {route: {"item": lower(target, item, ref)} for route, target in routes.items()}
+                converted.append(
+                    {
+                        "id": ref,
+                        "kind": "switch",
+                        "depends_on": [predecessor],
+                        "on_error": "failed",
+                        "condition": {
+                            "source": item,
+                            "field": field,
+                            "field_type": rule["operator"]["type"],
+                            "op": "equals",
+                            "value": rule["rightValue"],
+                        },
+                        "routes": {route: [target] for route, target in routes.items()},
+                    }
+                )
+                selected = {
+                    route: {"item": lower(target, item, ref)} for route, target in routes.items()
+                }
                 join = "n8n_result"
-                converted.append({"id": join, "kind": "join", "policy": "selected_branch", "switch": ref,
-                                  "branches": selected, "outputs": {"item": _RECORD}})
+                converted.append(
+                    {
+                        "id": join,
+                        "kind": "join",
+                        "policy": "selected_branch",
+                        "switch": ref,
+                        "branches": selected,
+                        "outputs": {"item": _RECORD},
+                    }
+                )
                 return f"artifact://{join}/item"
             fields = {} if node["type"] == MANUAL else _fields(node)
             converted.append(_record(ref, item, predecessor, fields))
@@ -76,23 +102,43 @@ def compile_graph(data, *, workflow_id, golden_cases, success_criteria=None):
 
     result = lower(entry)
     graph = {
-        "blueprint_schema_version": 2, "graph_contract_version": "2.2",
-        "workflow": {"id": workflow_id, "goal": "執行原 n8n 單筆純資料流程", "revision": 1, "version": "1.0.0"},
-        "inputs": {}, "nodes": converted, "outputs": {"result": result},
-        "quality_contract": {"golden_cases": golden_cases,
-                             **({"success_criteria": success_criteria} if success_criteria else {})},
-        "provenance": {"source_import": {"format": "n8n", "profile": report["profile"],
-                                         "mapping_version": GRAPH_MAPPING_VERSION, "source_sha256": report["source_sha256"]}},
+        "blueprint_schema_version": 2,
+        "graph_contract_version": "2.2",
+        "workflow": {
+            "id": workflow_id,
+            "goal": "執行原 n8n 單筆純資料流程",
+            "revision": 1,
+            "version": "1.0.0",
+        },
+        "inputs": {},
+        "nodes": converted,
+        "outputs": {"result": result},
+        "quality_contract": {
+            "golden_cases": golden_cases,
+            **({"success_criteria": success_criteria} if success_criteria else {}),
+        },
+        "provenance": {
+            "source_import": {
+                "format": "n8n",
+                "profile": report["profile"],
+                "mapping_version": GRAPH_MAPPING_VERSION,
+                "source_sha256": report["source_sha256"],
+            }
+        },
     }
     validate_blueprint(graph)
     return graph
 
 
-def compile_source(workspace, *, relative, source_sha256, workflow_id, golden_cases, success_criteria=None):
+def compile_source(
+    workspace, *, relative, source_sha256, workflow_id, golden_cases, success_criteria=None
+):
     data = read_source(workspace, relative)
     if hashlib.sha256(data).hexdigest() != source_sha256:
         raise StudioError("IMPORT_SOURCE_CHANGED", "選取來源已更新，請重新預覽。")
-    return compile_graph(data, workflow_id=workflow_id, golden_cases=golden_cases, success_criteria=success_criteria)
+    return compile_graph(
+        data, workflow_id=workflow_id, golden_cases=golden_cases, success_criteria=success_criteria
+    )
 
 
 def imported_node(node_id, provenance):
@@ -107,10 +153,15 @@ def redact_source_node(node, provenance):
     if node.get("capability") == "json.record":
         fields = node["parameters"].get("fields", {})
         if isinstance(fields, dict):
-            parameters = {**node["parameters"], "fields": {
-                key: {**row, "value": "已遮蔽的來源常值"} if isinstance(row, dict) and "value" in row else row
-                for key, row in fields.items()
-            }}
+            parameters = {
+                **node["parameters"],
+                "fields": {
+                    key: {**row, "value": "已遮蔽的來源常值"}
+                    if isinstance(row, dict) and "value" in row
+                    else row
+                    for key, row in fields.items()
+                },
+            }
             return {**node, "parameters": parameters}
     if node["kind"] == "switch":
         return {**node, "condition": {**node["condition"], "value": "已遮蔽的來源判斷值"}}
