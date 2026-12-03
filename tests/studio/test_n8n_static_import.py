@@ -14,7 +14,9 @@ from workflow_studio.imports.n8n import (
 
 @pytest.fixture
 def source():
-    return json.loads((Path(__file__).parents[1] / "fixtures/n8n/single-item-if.json").read_bytes())
+    return json.loads(
+        (Path(__file__).parents[1] / "fixtures/n8n/single-item-if.json").read_bytes()
+    )
 
 
 def preview(source):
@@ -45,9 +47,9 @@ def test_supported_candidate_maps_branches_but_cannot_run(source):
             "IMPORT_UNSUPPORTED_CONNECTION",
         ),
         (
-            lambda d: d["nodes"][1]["parameters"]["assignments"]["assignments"][0].update(
-                type="number", value=4
-            ),
+            lambda d: d["nodes"][1]["parameters"]["assignments"]["assignments"][
+                0
+            ].update(type="number", value=4),
             "IMPORT_UNSUPPORTED_SEMANTIC",
         ),
         (
@@ -99,7 +101,10 @@ def test_nested_source_secrets_and_executable_expressions_are_never_echoed(sourc
         (b"", "IMPORT_SOURCE_INVALID"),
         (b'{"nodes": [], "nodes": []}', "IMPORT_SOURCE_INVALID"),
         (b'{"nodes": NaN}', "IMPORT_SOURCE_INVALID"),
-        (b'{"value":' + b"[null," * 65 + b"{}" + b"]" * 65 + b"}", "IMPORT_SOURCE_LIMIT"),
+        (
+            b'{"value":' + b"[null," * 65 + b"{}" + b"]" * 65 + b"}",
+            "IMPORT_SOURCE_LIMIT",
+        ),
         (b" " * (MAX_BYTES + 1), "IMPORT_SOURCE_LIMIT"),
     ],
 )
