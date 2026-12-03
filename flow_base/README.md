@@ -47,7 +47,7 @@ Windows 的 run_app.bat 只為本次 PowerShell 程序設定 ExecutionPolicy Byp
 
 0.2.2 修正 Windows PATH 同時包含多個 uv.exe 時，PowerShell 將多個路徑誤當成一個執行檔的問題。依 PATH 順序逐一執行 `uv --version`，只選一個通過檢查的完整路徑；顯示選定路徑後才進行環境修復。無需刪除電腦既有的 uv 安裝。
 
-單一工作區、底座安裝一次、任務各自一包。安裝工作區的根層含 `flow_base/`、`workflow_studio/` 與本機的 `workflows/`；`.venv/` 在根層建立，共享狀態與日誌保存在底座內。`flow_base` 不包含任何字幕辨識程式、ASR 依賴或模型；任務包才宣告自己的能力、設定與依賴。底座提供共用環境管理、資源校驗、流程登錄、執行紀錄、快取、預算帳本與自然語言入口。
+單一工作區、底座安裝一次、任務各自一包。安裝工作區的根層含 `flow_base/`、`workflow_studio/` 與本機的 `workflows/`；`.venv/` 在根層建立，共享狀態與日誌保存在底座內。各任務包自行宣告領域能力、設定與依賴。底座提供共用環境管理、資源校驗、流程登錄、執行紀錄、快取、預算帳本與自然語言入口。
 
 ## 0.2.13 對話附件更新流程
 
@@ -79,7 +79,7 @@ stdout 保持可解析結果 JSON；人類橫幅在 stderr。每次執行的 `sh
 $env:FLOW_BASE_CODEX_SESSION_FILE = 'C:\Users\你的帳號\.codex\sessions\2026\11\16\rollout-實際檔名.jsonl'
 & 'D:\flow_workspace\flow_base\start.ps1' tokens --file $env:FLOW_BASE_CODEX_SESSION_FILE
 # 之後在此 PowerShell 啟動 run/action，會繼承綁定；不影響其他視窗。
-& 'D:\flow_workspace\flow_base\start.ps1' run --task '已安裝的流程' --input 'D:\課程\影片.mp4'
+& 'D:\flow_workspace\flow_base\start.ps1' run --task '已安裝的流程' --input 'D:\資料\輸入.csv'
 ```
 
 macOS/Linux：
@@ -177,7 +177,7 @@ sh './已安裝的流程/run_app.sh' --offline
 
 --offline 限制流程資源安裝與執行；若連底座首次安裝也要禁用網路，另設定 UV_OFFLINE=1。準備失敗會記錄在 share_states/launcher 與 share_logs/launcher，重新開啟即可重試。準備資源不產生 run_id，實際執行才產生。
 
-資料夾可以改成 `ai_flow_ASR_video`、`我的字幕工具` 或含空格的名稱，不必修改 wheel 或 flow.json；掃描以同層 flow.json 為準。顯示名稱來自 title；命令的 --task 接受顯示名稱、資料夾名稱或穩定識別碼。名稱重複時會要求唯一選項，兩個資料夾含相同內部 id 時會報錯，不默默合併執行歷史。
+資料夾可以改成 `my_workflow`、`我的資料工具` 或含空格的名稱，不必修改 wheel 或 flow.json；掃描以同層 flow.json 為準。顯示名稱來自 title；命令的 --task 接受顯示名稱、資料夾名稱或穩定識別碼。名稱重複時會要求唯一選項，兩個資料夾含相同內部 id 時會報錯，不默默合併執行歷史。
 
 新流程作者可提供 module 並省略 id，首次發現時會將隨機識別碼寫入 flow.json（因此檔案需可寫）；之後更新或分享同一流程，應保留產生的 id，不要重新用缺少 id 的模板覆蓋。flow_id 由工作區自動登錄，搬移並保留 share_states 可延續；只分享乾淨流程包到另一個工作區會取得該工作區自己的 flow_id。
 
@@ -216,10 +216,10 @@ Windows PowerShell：
 ```sh
 sh ./flow_base/start.sh list
 sh ./flow_base/start.sh inspect
-sh ./flow_base/start.sh plan --task my_workflow --input "課程.mp4"
+sh ./flow_base/start.sh plan --task my_workflow --input "資料.csv"
 sh ./flow_base/start.sh prepare --task my_workflow
 sh ./flow_base/start.sh verify --task my_workflow
-sh ./flow_base/start.sh run --task my_workflow --input "課程.mp4"
+sh ./flow_base/start.sh run --task my_workflow --input "資料.csv"
 sh ./flow_base/start.sh history --task my_workflow
 ```
 
@@ -244,14 +244,13 @@ sh ./flow_base/start.sh history --task my_workflow
 
 預設無參數啟動互動入口；非互動環境則列流程。三種模式共用相同驗證與執行器：
 
-1. **離線常用語句模式**：不花 token，以任務宣告的關鍵字和規則比對。支援常見字幕、語言、CPU/GPU、輸入與輸出要求；不宣稱完整語意理解。複雜意圖應用下列兩種模式。
+1. **離線常用語句模式**：不花 token，以任務宣告的關鍵字和規則比對。可辨識已安裝流程宣告的關鍵字、參數及輸入輸出要求。複雜意圖可使用下列兩種模式。
 2. **宿主 Agent 模式**：`catalog` 輸出已安裝能力、參數白名單及 Intent Schema，宿主理解需求後用 `dispatch` 傳入 JSON；底座不再額外呼叫路由模型。這是 CLI 整合契約，並未自動安裝 ChatGPT/Codex 插件或 MCP server。
 3. **獨立 LLM 語意模式**：明確設定 provider 後用 `ask --router llm` 或聊天內 `/router llm`；每次新意圖至多一次模型呼叫，結果快取，不產生程式碼或命令。
 
 ```sh
-sh ./flow_base/start.sh ask '把「課程.mp4」做成繁體中文字幕'
-sh ./flow_base/start.sh ask '把「課程.mp4」做成繁體中文字幕' --execute
-sh ./flow_base/start.sh ask '複製「講義.txt」' --execute
+sh ./flow_base/start.sh ask '整理「資料.csv」'
+sh ./flow_base/start.sh ask '整理「資料.csv」' --execute
 sh ./flow_base/start.sh catalog
 sh ./flow_base/start.sh dispatch --intent intent.json --execute
 ```
@@ -263,9 +262,9 @@ sh ./flow_base/start.sh dispatch --intent intent.json --execute
 ```json
 {
   "task": "my_workflow",
-  "input": "課程.mp4",
+  "input": "資料.csv",
   "output": null,
-  "overrides": {"options": {"language": "zh", "traditional_chinese": true}},
+  "overrides": {},
   "questions": []
 }
 ```
@@ -322,11 +321,11 @@ uv run --locked --project flow_base --group dev --extra mcp python -m pytest tes
 
 ## 已知驗證邊界
 
-Linux x64 已實測 shell 首次安裝、無現成 uv/Python 3.12 的動態取得、真實影片抽音訊與 VAD/Whisper/SRT、重跑快取、ID 登錄與多流程隔離。Windows/macOS 入口已提供但未在真機執行，CUDA 是模擬失敗回退測試而非實體 GPU 驗證。字幕 sample 不是中文準確率基準。未實測付費 LLM，尚不宣稱所有平台 production-ready。
+Linux x64 已實測 shell 首次安裝、無現成 uv/Python 3.12 的動態取得、實際本機媒體處理、重跑快取、ID 登錄與多流程隔離。Windows/macOS 入口已提供但未在真機執行，CUDA 是模擬失敗回退測試而非實體 GPU 驗證。未實測付費 LLM，尚不宣稱所有平台 production-ready。
 
 ## 0.2.5 通用流程能力契約
 
-依賴方向只有「流程 → flow_base API」。底座不 import 任一流程，不識別模型名稱、字幕格式、QA 規則或人工核准語意；新增流程不修改底座。流程的 pyproject/lock、資源目錄、參數模型、handlers 與特殊操作都跟流程包獨立發布。
+依賴方向只有「流程 → flow_base API」。底座不 import 任一流程，不識別模型名稱、領域資料格式、QA 規則或人工核准語意；新增流程不修改底座。流程的 pyproject/lock、資源目錄、參數模型、handlers 與特殊操作都跟流程包獨立發布。
 
 manifest 的 `actions` 宣告可用操作名稱；通用命令為：
 
