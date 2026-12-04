@@ -12,12 +12,12 @@ from routinekeel_contracts.references import parse_reference
 
 from ..contracts import StudioError
 from ..imports.n8n_graph import imported_node
+from ..mermaid_rendering import render_flowchart
 from .interviews import digest
 
 PROJECTION_VERSION = 2
 ITERATION_KINDS = {"foreach", "repeat_until"}
 ROUTE_LABELS = {"true": "成立", "false": "不成立", "default": "不成立（預設）", "error": "無法判定"}
-SHAPES = {"task": ('["', '"]'), "decision": ('{"', '"}'), "terminal": ('(["', '"])')}
 STEP_LABELS = {
     "task": "任務步驟",
     "human_review": "人工校閱",
@@ -26,12 +26,6 @@ STEP_LABELS = {
     "foreach": "逐項處理",
     "repeat_until": "重複檢查",
 }
-
-
-def _safe_label(value):
-    # Use entities rather than allowing user content to become Mermaid syntax.
-    value = " ".join(value.split())
-    return re.sub(r'[#;"<>&`|\\{}\[\]]', lambda match: f"#{ord(match[0])};", value)
 
 
 def normalize_diagram_labels(model, labels, *, inherited=False):
@@ -504,26 +498,9 @@ def project_diagram(model, *, final, diagram_labels=None, previous=None):
 
 
 def render_mermaid(projection):
-    lines = [
-        "flowchart TD",
-        "  accTitle: 工作流流程圖",
-        "  accDescr: 使用具名分支及退出條件呈現當版工作流。",
-        "  classDef workflowStep fill:#dbeafe,stroke:#1d4ed8,stroke-width:2px,color:#102a52",
-    ]
-    if projection["view"] == "final":
-        lines.append(
-            "  classDef baseStep fill:#fef3c7,stroke:#92400e,stroke-width:2px,stroke-dasharray:5 3,color:#492b00"
-        )
-    for node in projection["nodes"]:
-        left, right = SHAPES[node["shape"]]
-        style = "baseStep" if node["owner"] == "base" else "workflowStep"
-        lines.append(f"  {node['id']}{left}{_safe_label(node['label'])}{right}:::{style}")
-    for edge in projection["edges"]:
-        label = edge["label"]
-        if edge["kind"] == "data" and not label:
-            label = f"{edge['from_port']} → {edge['to_port']}"
-        arrow = "-.->" if edge["kind"] == "event" else "-->"
-        if label:
-            arrow += f'|"{_safe_label(label)}"|'
-        lines.append(f"  {edge['from']} {arrow} {edge['to']}")
-    return "\n".join(lines)
+    return render_flowchart(
+        projection["nodes"],
+        projection["edges"],
+        title="工作流流程圖",
+        description="使用具名分支及退出條件呈現當版工作流。",
+    )

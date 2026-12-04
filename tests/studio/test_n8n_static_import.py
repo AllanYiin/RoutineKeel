@@ -26,7 +26,13 @@ def test_supported_candidate_maps_branches_but_cannot_run(source):
     assert result["status"] == "review_required"
     assert result["executable"] is False and result["issues"] == []
     assert len(result["nodes"]) == 5
-    assert result["diagram"].startswith("flowchart TD\n")
+    diagram = result["diagram"]
+    assert diagram.startswith("flowchart TD\n")
+    assert "classDef workflowStep fill:#dbeafe,stroke:#1d4ed8," in diagram
+    assert '(["手動啟動"]):::workflowStep' in diagram
+    assert '["設定欄位"]:::workflowStep' in diagram
+    assert '{"單筆條件"}:::workflowStep' in diagram
+    assert '-->|"符合"|' in diagram and '-->|"不符合"|' in diagram
     branches = [
         (edge["source_output"], edge["source_connection_index"], edge["label"])
         for edge in result["edges"][-2:]
