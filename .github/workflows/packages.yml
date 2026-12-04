@@ -104,8 +104,11 @@ jobs:
     if: >-
       (github.event_name == 'pull_request' && needs.quality.outputs.release_workflow_only != 'true') ||
       (github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/main' || inputs.product_only))
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    runs-on: windows-2025
+    timeout-minutes: 35
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -115,7 +118,7 @@ jobs:
         with:
           python-version: '3.12'
       - name: Install the packaging tool
-        run: python -m pip install 'uv==0.13.6'
+        run: python -m pip install 'uv==0.13.6' 'packaging==26.3'
       - name: Build the product ZIP
         env:
           RELEASE_CHANNEL: ${{ github.event_name == 'workflow_dispatch' && inputs.publish_release && !inputs.product_only && 'release' || 'candidate' }}
@@ -124,6 +127,8 @@ jobs:
         env:
           RELEASE_CHANNEL: ${{ github.event_name == 'workflow_dispatch' && inputs.publish_release && !inputs.product_only && 'release' || 'candidate' }}
         run: python tools/verify_product_release.py --release dist/release --manifest-only --expect-channel "$RELEASE_CHANNEL"
+      - name: Verify wheels for every declared product platform
+        run: python dist/workspace/product/check-lock.py
       - name: Keep verified release assets
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:

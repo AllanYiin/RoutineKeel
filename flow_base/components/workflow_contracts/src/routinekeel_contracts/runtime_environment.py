@@ -5,7 +5,7 @@ import os
 import re
 from pathlib import Path
 
-PRODUCT_MANIFEST = "routinekeel-product.json"
+PRODUCT_MANIFEST = "product/routinekeel-product.json"
 PRODUCT_STATE = Path("flow_base/share_states/product")
 PRODUCT_ENVIRONMENT_MARKER = ".routinekeel-product"
 WORKFLOW_PACKAGE_FORMAT = 1
@@ -15,10 +15,15 @@ def python_in(environment):
     return environment / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
 
 
+def product_manifest_path(root):
+    manifest = root / PRODUCT_MANIFEST
+    return manifest if manifest.is_file() else root / "routinekeel-product.json"
+
+
 def product_upgrade_error(workspace):
     root = Path(workspace).resolve()
     pending = root / PRODUCT_STATE / "pending-upgrade.json"
-    if (root / PRODUCT_MANIFEST).is_file() and (pending.exists() or pending.is_symlink()):
+    if product_manifest_path(root).is_file() and (pending.exists() or pending.is_symlink()):
         return {
             "code": "PRODUCT_UPGRADE_PENDING",
             "message": "工作區升級尚未完成。請用根目錄啟動器繼續原升級或回復。",
@@ -57,7 +62,7 @@ def active_product_environment(root):
 
 def workspace_environment(workspace):
     root = Path(workspace).resolve()
-    if (root / PRODUCT_MANIFEST).is_file():
+    if product_manifest_path(root).is_file():
         return active_product_environment(root)
     base = root / "flow_base"
     shared = root / ".venv"

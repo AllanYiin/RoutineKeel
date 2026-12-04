@@ -1,39 +1,28 @@
-"""Stage and prepare the pinned Documa companion in its own Python environment."""
+"""Stage Documa 0.9.0 wheels for the shared CPython 3.12 product environment."""
 
-import argparse
 import hashlib
-import json
 import os
-import platform
 import shutil
 import subprocess
 import sys
 import time
 import urllib.request
+import zipfile
 from pathlib import Path
 
 VERSION = "0.9.0"
 RELEASE = f"https://github.com/AllanYiin/Documa/releases/download/v{VERSION}"
 WHEELS = {
-    ("Windows", "x86_64"): (
-        "win_amd64",
-        "172f20a68b806aeafc4c2ce89f3e03c1c0f55e8c7ccf79e93c92ff1cc51c43de",
-    ),
-    ("Linux", "x86_64"): (
-        "manylinux_2_28_x86_64",
-        "113a64f7712fe4396bcecacd443f55ebeb29f0ae2cdcf2458ed29c969a3e3742",
-    ),
-    ("Linux", "aarch64"): (
-        "manylinux_2_28_aarch64",
-        "b8550fc69d62480112a9b7efd50527623776179baadc36a419bcdc6d6c57f90e",
-    ),
+    "windows-amd64": ("win_amd64", None),
+    "linux-x86_64": ("manylinux_2_28_x86_64", "bb1a947fef025d0d1996c2a04121ee19b86ac22e943e6dc7b7459785733181e2"),
+    "linux-aarch64": ("manylinux_2_28_aarch64", "6b4900680a61530010fc42d804129301233cfbaffcb317268a77723ff8786f8d"),
 }
+WINDOWS_SOURCE_SHA256 = "b7213049cca3ae6b5e706b3d520489456b62e18922b94549e4caad49e20c1e67"
 TOKENIZER = "fb374d419588a4632f3f557e76b4b70aebbca790"
 TOKENIZER_URL = (
     "https://openaipublic.blob.core.windows.net/encodings/o200k_base.tiktoken"
 )
 TOKENIZER_SHA256 = "446a9538cb6c348e3516120d7c08b09f57c36495e2acfffe59a5bf8b0cfb1a2d"
-REQUIREMENTS = "documa-requirements.txt"
 PURE_WHEELS = {
     "red_black_tree_mod-1.22-py3-none-any.whl": (
         "red-black-tree-mod-1.22.tar.gz",
@@ -54,7 +43,7 @@ def sha256(path):
 
 
 def wheel_name(platform_tag):
-    return f"documa-{VERSION}-cp310-cp310-{platform_tag}.whl"
+    return f"documa-{VERSION}-cp312-cp312-{platform_tag}.whl"
 
 
 def verify(path, expected):
@@ -92,18 +81,18 @@ def cached_asset(url, digest, cached, local=None):
 def stage(destination, cache):
     cache.mkdir(parents=True, exist_ok=True)
     destination.mkdir()
-    shutil.copyfile(__file__, destination / "prepare.py")
-    shutil.copyfile(Path(__file__).with_name(REQUIREMENTS), destination / REQUIREMENTS)
     local = os.environ.get("ROUTINEKEEL_DOCUMA_ASSETS")
     assets = {
         wheel_name(tag): (f"{RELEASE}/{wheel_name(tag)}", digest)
-        for tag, digest in WHEELS.values()
+        for tag, digest in WHEELS.values() if digest
     }
     assets[TOKENIZER] = TOKENIZER_URL, TOKENIZER_SHA256
     for name, (url, digest) in assets.items():
         shutil.copyfile(
             cached_asset(url, digest, cache / name, local), destination / name
         )
+    windows = windows_wheel(cache)
+    shutil.copyfile(windows, destination / windows.name)
     # These pure-Python dependencies are only published as sdists. Build once
     # during release assembly so installations need no build tools.
     for filename, (source, location, digest) in PURE_WHEELS.items():
@@ -150,122 +139,24 @@ def stage(destination, cache):
         )
 
 
-def prepare(assets, uv, *, offline):
-    system = platform.system()
-    machine = {"amd64": "x86_64", "arm64": "aarch64"}.get(
-        platform.machine().lower(), platform.machine().lower()
-    )
-    target = WHEELS.get((system, machine))
-    libc, version = platform.libc_ver() if system == "Linux" else ("glibc", "2.28")
-    if (
-        target is None
-        or libc != "glibc"
-        or tuple(map(int, version.split("."))) < (2, 28)
-    ):
-        return {"status": "unsupported_platform", "version": VERSION}
-    environment = Path(sys.prefix) / ".routinekeel-documa"
-    interpreter = environment / (
-        "Scripts/python.exe" if os.name == "nt" else "bin/python"
-    )
-    command = [str(interpreter), "-I", "-B", "-X", "utf8", "-m", "documa.cli"]
-    tokenizer = environment / "tokenizer" / TOKENIZER
-    marker = environment / "ready.json"
-    if environment.is_symlink() or getattr(environment, "is_junction", lambda: False)():
-        raise ValueError("Refusing a linked Documa environment")
-    tag, digest = target
-    requirements = assets / REQUIREMENTS
-    wheel = assets / wheel_name(tag)
-    verify(wheel, digest)
-    verify(assets / TOKENIZER, TOKENIZER_SHA256)
-    local_wheels = [str(wheel)]
-    dependency_hashes = {}
-    for filename in PURE_WHEELS:
-        if os.name == "nt" or not filename.startswith("win_"):
-            checksum = (assets / (filename + ".sha256")).read_text(encoding="ascii")
-            verify(assets / filename, checksum)
-            dependency_hashes[filename] = checksum
-            local_wheels.append(str(assets / filename))
-    fingerprint = {
-        "version": VERSION,
-        "wheel_sha256": digest,
-        "tokenizer_sha256": TOKENIZER_SHA256,
-        "requirements_sha256": sha256(requirements),
-        "local_wheels": dependency_hashes,
-    }
-    ready = {
-        "status": "ready",
-        "version": VERSION,
-        "command": command,
-        "tokenizer_cache": str(tokenizer.parent),
-    }
-    if (
-        marker.is_file()
-        and interpreter.is_file()
-        and tokenizer.is_file()
-        and json.loads(marker.read_text(encoding="utf-8")) == fingerprint
-    ):
-        return ready
-    flags = [str(uv), "--no-config", *(["--offline"] if offline else [])]
-    install = [
-        *flags,
-        "pip",
-        "install",
-        "--no-deps",
-        "--no-build",
-        "--python",
-        str(interpreter),
-    ]
-    commands = [
-        [
-            *flags,
-            "venv",
-            "--no-project",
-            "--allow-existing",
-            "--python",
-            "3.10",
-            str(environment),
-        ],
-        [*install, "--require-hashes", "-r", str(requirements)],
-        [*install, "--offline", *local_wheels],
-        [*flags, "pip", "check", "--python", str(interpreter)],
-    ]
-    for step in commands:
-        subprocess.run(step, check=True, timeout=600, stdout=sys.stderr)
-    tokenizer.parent.mkdir(exist_ok=True)
-    shutil.copyfile(assets / TOKENIZER, tokenizer)
-    probe = subprocess.run(
-        [*command, "--version"],
-        check=True,
-        timeout=30,
-        capture_output=True,
-        encoding="utf-8",
-    )
-    if json.loads(probe.stdout).get("documa_version") != VERSION:
-        raise ValueError("Documa returned an unexpected version")
-    temporary = marker.with_suffix(".tmp")
-    temporary.write_text(json.dumps(fingerprint), encoding="utf-8")
-    temporary.replace(marker)
-    return ready
+def windows_wheel(cache):
+    wheel = cache / wheel_name("win_amd64")
+    if not wheel.is_file():
+        if os.name != "nt" or sys.version_info[:2] != (3, 12):
+            raise RuntimeError("Build the Windows Documa wheel with CPython 3.12 on Windows x64 first.")
+        name = f"documa-{VERSION}.tar.gz"
+        source = cached_asset(f"{RELEASE}/{name}", WINDOWS_SOURCE_SHA256, cache / name)
+        subprocess.run(["uv", "build", "--no-config", "--wheel", "--python", sys.executable,
+                        "--out-dir", str(cache), str(source)], check=True, timeout=900)
+    with zipfile.ZipFile(wheel) as archive:
+        verify_windows_wheel(archive)
+    return wheel
 
 
-def main():
-    from filelock import FileLock, Timeout
-
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--uv", type=Path, required=True)
-    parser.add_argument("--offline", action="store_true")
-    args = parser.parse_args()
-    try:
-        with FileLock(str(Path(sys.prefix) / ".routinekeel-documa.lock"), timeout=900):
-            result = prepare(
-                Path(__file__).resolve().parent, args.uv, offline=args.offline
-            )
-    except (OSError, ValueError, Timeout, subprocess.SubprocessError) as error:
-        print(f"Documa preparation failed: {error}", file=sys.stderr)
-        result = {"status": "unavailable", "version": VERSION}
-    print(json.dumps(result))
-    return 0 if result["status"] == "ready" else 2
-
-
-if __name__ == "__main__":
-    sys.exit(main())
+def verify_windows_wheel(archive):
+    names = set(archive.namelist())
+    expected = {f"{name}.cp312-win_amd64.pyd" for name in (
+        "rust_office/_core", "rust_pdf/_native", "documa/_vendor/lingxi/_core",
+    )}
+    if not expected <= names:
+        raise ValueError("Documa Windows wheel is missing native CPython 3.12 modules")

@@ -80,6 +80,10 @@ python tools/run_sampled_regression.py --output dist/toolanything-sampled-regres
 
 手動啟動 `Build and release packages` 時，選擇 `product_only` 可單獨驗收整合產品。建置產出一份完整 ZIP，Windows、Linux 及 macOS 都使用這份 ZIP，並留下各自的日誌及收據。
 
+整合發行在 Windows x64 以 CPython 3.12 建置 Documa wheel，並核對 Linux 發行 wheel 的雜湊。內附 Documa 與底座、Studio 共用產品環境。Windows ARM64 和 Apple Silicon 的內附 Documa 仍待相容 wheel。`product/requirements.in` 記錄額外版本下限，`product/locks/` 保存發行時驗證的 wheel 與 SHA-256。
+
+整合發行在 Windows x64 以 CPython 3.12 建置 Documa wheel，並核對 Linux 發行 wheel 的雜湊。內附 Documa 與底座、Studio 共用產品環境。Windows ARM64 和 Apple Silicon 的內附 Documa 仍待相容 wheel。`product/requirements.in` 記錄額外版本下限，`product/locks/` 保存發行時驗證的 wheel 與 SHA-256。
+
 原生 wheel 驗收涵蓋 Windows、Linux 與 macOS 的 Python 3.11、3.12、3.13。各環境實際安裝底座、Studio 與共享契約，檢查 CLI、MCP、FileLock 與舊版 SQLite 資料。完整產品另以 Python 3.12 驗收。
 
 正式發布工作先簽發 ZIP、`versions.json` 和 `SHA256SUMS` 的 GitHub 建置證明，再下載草稿資產核對已上傳位元、發行標籤提交及簽發工作流程。下載後，可從獨立取得的發行提交執行下列安裝前驗證。

@@ -139,6 +139,12 @@ def verify_shared_environment(workspace, ready, warm):
     # POSIX venvs normally link the interpreter to the base Python executable.
     if Path(ready["python"]) != python or not python.is_file():
         raise RuntimeError("Startup did not use the interpreter in the managed product environment")
+    documa = ready.get("documa")
+    if documa and documa["status"] == "ready":
+        marker = environment / ".routinekeel-documa"
+        if (Path(documa["command"][0]) != python or warm.get("documa") != documa
+                or (marker / "pyvenv.cfg").exists() or not (marker / "ready.json").is_file()):
+            raise RuntimeError("Documa did not reuse the shared product interpreter")
     return python
 
 
