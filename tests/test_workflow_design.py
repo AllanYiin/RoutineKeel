@@ -541,6 +541,7 @@ def test_draft_mermaid_gates_tool_lookup_and_reopens_after_process_change(tmp_pa
     draft = _change(service, start, "prepare", graph=graph, design={"rules": "保留原文"})
     proposal = draft["proposal"]
     assert draft["design_stage"] == "draft_review_required"
+    original = service.workflow_design("review_diagram", draft["work_id"], {"limit": 60})
     assert proposal["mermaid_markdown"].startswith("```mermaid\nflowchart")
     assert set(proposal["review_sections"]) == {"scope", "process", "acceptance"}
     assert "build_preflight" not in proposal and not preflights and not observed
@@ -574,10 +575,29 @@ def test_draft_mermaid_gates_tool_lookup_and_reopens_after_process_change(tmp_pa
     graph["nodes"][1]["inputs"]["source"]["source"] = "artifact://prepare_text/result"
     graph["nodes"].append(prep)
     graph["workflow"]["revision"] += 1
-    revised = _change(service, approved, "prepare", "revise-flow", graph=graph, design={"rules": "保留原文"})
+    revised = _change(
+        service, approved, "prepare", "revise-flow", graph=graph, design={"rules": "保留原文"},
+        diagram_labels={"steps": {"prepare_text": "準備文字"}, "ports": {"result": "處理結果"}},
+    )
     assert revised["work_id"] == draft["work_id"] and revised["design_stage"] == "draft_review_required"
-    assert revised["draft_confirmation"] is None and "prepare_text" in revised["proposal"]["mermaid_markdown"]
+    assert revised["draft_confirmation"] is None and "準備文字" in revised["proposal"]["mermaid_markdown"]
     assert revised["proposal"]["draft_diagram_sha256"] != proposal["draft_diagram_sha256"]
+    expanded = service.workflow_design("review_diagram", revised["work_id"], {"limit": 60})
+    original_nodes = [row["item"] for row in original["items"] if row["type"] == "node"]
+    expanded_nodes = [row["item"] for row in expanded["items"] if row["type"] == "node"]
+    assert expanded_nodes[:-1] == original_nodes
+    assert expanded_nodes[-1]["node_path"] == "prepare_text"
+    original_edges = [row["item"] for row in original["items"] if row["type"] == "edge"]
+    expanded_ids = [row["item"]["id"] for row in expanded["items"] if row["type"] == "edge"]
+    input_id = next(row["id"] for row in original_nodes if row["role"] == "input")
+    copy_id = next(row["id"] for row in original_nodes if row["node_path"] == "copy")
+    replaced = [
+        row for row in original_edges if (row["from"], row["to"]) == (input_id, copy_id)
+    ]
+    assert {row["kind"] for row in replaced} == {"control", "data"}
+    assert not {row["id"] for row in replaced}.intersection(expanded_ids)
+    remaining = [row["id"] for row in original_edges if row not in replaced]
+    assert expanded_ids[: len(remaining)] == remaining
     with pytest.raises(FlowError, match="校閱範圍已更新"):
         _change(service, revised, "confirm_draft", proposal_id=proposal["proposal_id"],
                 shown_diagram_sha256=proposal["draft_diagram_sha256"], shown_sections=_shown(proposal),
@@ -586,6 +606,16 @@ def test_draft_mermaid_gates_tool_lookup_and_reopens_after_process_change(tmp_pa
         service.workflow_design("plan_tools", revised["work_id"])
     current = _confirm_draft(service, revised)
     assert service.workflow_design("plan_tools", current["work_id"])["revision"] == current["revision"]
+    same_flow = _change(service, current, "prepare", "same-flow", graph=graph, design={"rules": "保留原文"})
+    assert same_flow["proposal"]["mermaid_markdown"] == revised["proposal"]["mermaid_markdown"]
+    with pytest.raises(FlowError, match="不存在的步驟、資料埠或判斷欄位"):
+        _change(service, same_flow, "prepare", "invalid-labels", graph=graph,
+                diagram_labels={"ports": {"typo": "誤植"}})
+    cleared = _change(service, same_flow, "prepare", "clear-labels", graph=graph,
+                      design={"rules": "保留原文"}, diagram_labels={})
+    assert "準備文字" not in cleared["proposal"]["mermaid_markdown"]
+    assert "處理結果" not in cleared["proposal"]["mermaid_markdown"]
+    assert cleared["draft_confirmation"] is None
 
 
 def test_design_review_section_can_be_read_from_the_original_revision(tmp_path, workflow_design_review):
@@ -644,6 +674,7 @@ def test_user_suggestion_reopens_draft_even_with_same_diagram_and_scope(tmp_path
     assert revised["design_stage"] == "draft_review_required" and revised["draft_confirmation"] is None
     before, after = draft["proposal"], revised["proposal"]
     assert after["mermaid_markdown"] == before["mermaid_markdown"]
+    assert after["draft_diagram_sha256"] == before["draft_diagram_sha256"]
     assert after["proposal_id"] != before["proposal_id"] and _shown(after) != _shown(before)
     with pytest.raises(FlowError, match="Mermaid"):
         service.workflow_design("plan_tools", work_id)
@@ -876,6 +907,7 @@ def test_host_contract_example_and_paginated_review_use_the_same_scope(tmp_path)
     })
     draft = service.workflow_design("prepare", start["work_id"], draft_input)
     assert "graph" not in draft["proposal"] and len(json.dumps(draft).encode()) < 16000
+    assert "保留原文" in draft["proposal"]["mermaid_markdown"]
     initial_diagram_sha256 = draft["proposal"]["draft_diagram_sha256"]
     draft = _confirm_draft(service, draft)
     review = contract["review_fields"]
@@ -888,7 +920,7 @@ def test_host_contract_example_and_paginated_review_use_the_same_scope(tmp_path)
         "expected_revision": draft["revision"], "request_id": "test-contract-review", "review": review,
     })
     diagram = reviewed["proposal"]["mermaid_markdown"]
-    for label in ("檢核輸入", "檢核輸出", "整理交付結果", "檢核未通過"):
+    for label in ("保留原文", "檢核輸入", "檢核輸出", "整理交付結果", "檢核未通過"):
         assert label in diagram
     for name, section in reviewed["proposal"]["review_sections"].items():
         page = service.workflow_design("review_section", start["work_id"], {"section": name})

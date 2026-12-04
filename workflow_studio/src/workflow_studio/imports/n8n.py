@@ -10,6 +10,7 @@ from collections import Counter, deque
 from pathlib import Path
 
 from ..contracts import StudioError
+from ..mermaid_rendering import render_flowchart
 
 PROFILE = "n8n@2.49.9"
 MAPPING_VERSION = 1
@@ -205,21 +206,21 @@ def _typed_output(kind, parameters, incoming_fields):
 def _diagram(nodes, edges):
     if len(nodes) > 20:
         return None
-    lines = [
-        "flowchart TD",
-        "  accTitle: n8n 來源結構預覽",
-        "  accDescr: 已遮蔽來源節點及連線。具名條件出口依來源輸出索引呈現。",
-        "  classDef workflowStep fill:#dbeafe,stroke:#1d4ed8,stroke-width:2px,color:#102a52",
+    diagram_nodes = [
+        {
+            "id": node["source_node_id"],
+            "label": node["label"],
+            "shape": "terminal" if node["kind"] == "entry" else node["kind"],
+            "owner": "workflow",
+        }
+        for node in nodes
     ]
-    for node in nodes:
-        left, right = {"entry": ('(["', '"])'), "decision": ('{"', '"}'), "task": ('["', '"]')}[
-            node["kind"]
-        ]
-        lines.append(f"  {node['source_node_id']}{left}{node['label']}{right}:::workflowStep")
-    for edge in edges:
-        label = f'|"{edge["label"]}"|' if edge["label"] else ""
-        lines.append(f"  {edge['from']} -->{label} {edge['to']}")
-    return "\n".join(lines)
+    return render_flowchart(
+        diagram_nodes,
+        edges,
+        title="n8n 來源結構預覽",
+        description="已遮蔽來源節點及連線。具名條件出口依來源輸出索引呈現。",
+    )
 
 
 def preview_n8n(data):

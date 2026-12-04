@@ -229,14 +229,17 @@ def research_requests(variables):
     ]
 
 
-def draft_presentation(graph):
+def draft_presentation(graph, *, diagram_labels=None, previous=None):
     model, _ = validate_blueprint(graph)
     steps, variables, tools = inventory(model)
-    projection = project_diagram(model, final=False)
+    projection = project_diagram(
+        model, final=False, diagram_labels=diagram_labels, previous=previous
+    )
     return {
         "presentation_version": PRESENTATION_VERSION,
         "diagram": render_mermaid(projection),
         "projection": projection,
+        **({"diagram_labels": diagram_labels} if diagram_labels else {}),
         "base_step_catalog": catalog(),
         "steps": steps,
         "variables": variables,
@@ -335,6 +338,11 @@ def review_sections(proposal):
                     display_graph, (final or draft)["steps"]
                 ),
                 "所有步驟與資料契約": display_nodes,
+                **(
+                    {"流程圖顯示名稱": draft["diagram_labels"]}
+                    if draft.get("diagram_labels")
+                    else {}
+                ),
                 "人工校閱": decisions["review"],
                 "失敗或中斷後的處理": decisions["recovery"],
                 **(
@@ -614,9 +622,15 @@ def final_presentation(repository, proposal, review):
     if "lineage" in proposal:
         composed["provenance"]["lineage"] = proposal["lineage"]
     final, _ = validate_blueprint(composed)
-    projection = project_diagram(final, final=True)
+    draft = proposal["draft_design"]
+    projection = project_diagram(
+        final,
+        final=True,
+        diagram_labels=draft.get("diagram_labels"),
+        previous=draft.get("projection"),
+    )
     presentation = {
-        "draft_diagram": proposal["draft_design"]["diagram"],
+        "draft_diagram": draft["diagram"],
         "final_diagram": render_mermaid(projection),
         "projection": projection,
         "base_steps": design_steps(final),

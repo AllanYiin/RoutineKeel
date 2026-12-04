@@ -14,7 +14,7 @@ from test_graph_builder import data_graph
 from test_quality_feedback import decision
 
 
-def sketch(workspace, graph):
+def sketch(workspace, graph, **presentation):
     project = studio_request(
         workspace, "create", {"name": "設計規範", "task": graph["workflow"]["goal"]}
     )
@@ -27,6 +27,7 @@ def sketch(workspace, graph):
             "request_id": "draft",
             "graph": graph,
             "design": {"rules": "保持來源內容"},
+            **presentation,
         },
     )
 
@@ -65,22 +66,67 @@ def test_mermaid_shows_loop_back_edge_and_only_exits_to_downstream_after_success
         if not each:
             assert edges[step, exit_step, "branch"] == "初始值已達標"
             assert "連續 2 輪無新進展" in diagram
+        output = ids["@workflow", "output"]
+        assert (exit_step, output, "data") in edges and (step, output, "data") not in edges
         if row is final:
-            output = ids["@keel", "base.output.check"]
-            assert (exit_step, output, "data") in edges and (step, output, "data") not in edges
+            assert (output, ids["@keel", "base.output.check"], "control") in edges
         else:
             assert all(node["owner"] == "workflow" for node in projection["nodes"])
 
 
-def test_mermaid_shows_switch_predicate_and_distinct_error_exit(tmp_path):
+def test_mermaid_shows_switch_predicate_and_distinct_error_exit(tmp_path, workflow_design_review):
+    from routinekeel_contracts.base_steps import SKILL_LOAD, task_node
     from test_graph_branch_join import routed
 
     graph = routed()
     graph["provenance"] = {}
-    design = sketch(tmp_path, graph)["draft_design"]["diagram"]
-    assert '{"route · input://needs_review 等於 true？"}' in design
-    assert '-->|"成立"|' in design and '-->|"不成立"|' in design
-    assert '-->|"無法判定"|' in design and '["等待人工判斷"]' in design
+    graph["quality_contract"]["success_criteria"] = ["依輸入選擇適當處理方式"]
+    _, _, copy_step, switch = graph["nodes"]
+    switch["routes"]["false"] = ["load_skill"]
+    copy_step["depends_on"] = ["load_skill"]
+    graph["nodes"].append(task_node(SKILL_LOAD, "load_skill", {"task": "input://message"}))
+    proposal = sketch(
+        tmp_path,
+        graph,
+        diagram_labels={
+            "steps": {"route": "選擇校閱方式", "copy": "保留原文", "manual": "交由人工校閱"},
+            "ports": {"needs_review": "需校閱", "message": "原始訊息", "result": "校閱結果"},
+        },
+    )
+    initial = proposal["draft_design"]
+    finalized = finish(tmp_path, proposal, workflow_design_review(proposal))["design_review"]
+    for diagram in (initial["diagram"], finalized["final_diagram"]):
+        assert diagram.startswith("flowchart TD\n")
+        assert "classDef workflowStep fill:#dbeafe,stroke:#1d4ed8," in diagram
+        assert '(["任務輸入"]):::workflowStep' in diagram
+        assert '{"選擇校閱方式 · 需校閱 等於 是？"}:::workflowStep' in diagram
+        assert "保留原文" in diagram and "校閱結果" in diagram
+        assert '-->|"成立"|' in diagram and '-->|"不成立"|' in diagram
+        assert '-->|"無法判定"|' in diagram and '(["等待人工判斷"]):::workflowStep' in diagram
+        assert "needs_review" not in diagram and "load_skill" not in diagram
+
+    draft_nodes = {
+        row["node_path"]: row["id"]
+        for row in initial["projection"]["nodes"]
+        if row["role"] == "step"
+    }
+    final_nodes = {row["node_path"]: row for row in finalized["projection"]["nodes"]}
+    assert "load_skill" not in draft_nodes and "檢核輸入" not in initial["diagram"]
+    assert "classDef baseStep" not in initial["diagram"]
+    base_task = final_nodes["load_skill"]
+    diagram = finalized["final_diagram"]
+    assert base_task["owner"] == "base" and base_task["label"].startswith("底座 · 載入技能")
+    assert "classDef baseStep fill:#fef3c7,stroke:#92400e,stroke-width:2px,stroke-dasharray:5 3," in diagram
+    assert f'{base_task["id"]}["{base_task["label"]}"]:::baseStep' in diagram
+    assert "底座 · 檢核輸入" in diagram
+    assert any(
+        edge["from"] == draft_nodes["route"]
+        and edge["to"] == draft_nodes["copy"]
+        and edge["kind"] == "branch"
+        and edge["condition_ref"] == "route:false"
+        for edge in initial["projection"]["edges"]
+    )
+    assert finalized["draft_diagram"] == initial["diagram"]
 
 
 def test_mermaid_projection_keeps_node_and_edge_ids_across_node_order_and_escapes_labels(tmp_path):
@@ -90,9 +136,9 @@ def test_mermaid_projection_keeps_node_and_edge_ids_across_node_order_and_escape
     graph["provenance"] = {}
     graph["inputs"]["needs_review"] = {"type": "string"}
     graph["nodes"][-1]["condition"]["value"] = '確認"\nclick route "https://example.invalid" <script>'
-    first_dir, second_dir = (tmp_path / arm for arm in ("first", "second"))
-    first_dir.mkdir()
-    second_dir.mkdir()
+    first_dir, second_dir, labeled_dir = (tmp_path / arm for arm in ("first", "second", "labeled"))
+    for directory in (first_dir, second_dir, labeled_dir):
+        directory.mkdir()
     original = sketch(first_dir, graph)["draft_design"]
     reordered = sketch(second_dir, {**graph, "nodes": list(reversed(graph["nodes"]))})["draft_design"]
     for key in ("nodes", "edges", "subflows"):
@@ -103,6 +149,15 @@ def test_mermaid_projection_keeps_node_and_edge_ids_across_node_order_and_escape
     assert "<script>" not in diagram and "\nclick " not in diagram
     assert all(len(node["id"]) == 18 and node["id"].startswith("n_")
                for node in original["projection"]["nodes"])
+    localized = sketch(
+        labeled_dir, graph, diagram_labels={"steps": {"route": '檢查「Akool」的 "MP4" 結果'}}
+    )["draft_design"]
+    assert "檢查「Akool」的 #34;MP4#34; 結果" in localized["diagram"]
+    assert localized["projection"]["graph_sha256"] == original["projection"]["graph_sha256"]
+    for key in ("nodes", "edges"):
+        assert [row["id"] for row in localized["projection"][key]] == [
+            row["id"] for row in original["projection"][key]
+        ]
 
 
 def finish(workspace, draft, configuration, request_id="finalize", **overrides):
@@ -220,6 +275,17 @@ def test_final_review_requires_complete_researched_inventory_and_exact_confirmat
     assert "底座 · 檢核輸出" in shown["final_diagram"]
     assert "底座 · 整理交付結果" in shown["final_diagram"]
     shared = {node["role"]: node["id"] for node in shown["projection"]["nodes"] if node["owner"] == "base"}
+    original = draft["draft_design"]["projection"]
+    final_projection = shown["projection"]
+    assert [row["id"] for row in final_projection["nodes"][:len(original["nodes"])]] == [
+        row["id"] for row in original["nodes"]
+    ]
+    assert final_projection["edges"][:len(original["edges"])] == original["edges"]
+    boundary = {row["role"]: row["id"] for row in original["nodes"] if row["node_path"] == "@workflow"}
+    links = {(row["from"], row["to"]) for row in final_projection["edges"]}
+    assert (shared["base.input.check"], boundary["input"]) in links
+    assert (shared["base.document.index"], boundary["input"]) in links
+    assert (boundary["output"], shared["base.output.check"]) in links
     assert f'{shared["base.output.check"]} -->|"符合交付條件"| {shared["base.delivery.prepare"]}' in shown["final_diagram"]
     assert shown["base_steps"]["version"] == 1
     assert shown["base_steps"]["boundaries"]["base.delivery.prepare"]["outputs"]["archive"] == "string"
@@ -287,6 +353,11 @@ def test_approved_failure_policy_stops_or_delivers_with_follow_up(
     else:
         review["policy"]["mode"] = "stop_on_error"
     final = finish(tmp_path, draft, review)
+    final_diagram = final["design_review"]["final_diagram"]
+    if tolerate:
+        assert '-.->|"容許偏差"|' in final_diagram
+    else:
+        assert '-->|"檢核未通過"|' in final_diagram
     service = install(tmp_path, approve(tmp_path, final))
     payload = tmp_path / "input.json"
     payload.write_text(json.dumps({"inputs": {"text": "x"}}))

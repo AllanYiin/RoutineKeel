@@ -95,8 +95,14 @@ def _host_contract(workspace):
             "reply": "text response with question_id, domain, and the actual user_text",
             "prepare": (
                 "Read the design section and the built-in Mermaid skill before drafting or revising. "
-                "Prepare the workflow before discovering tools. For every user revision suggestion, set "
-                "reopen_draft=true, and display the full current flowchart and draft sections."
+                "Before the first display, use diagram_labels.steps (step path) and diagram_labels.ports "
+                "(port or field ID) for meaningful names in the user's language, Traditional Chinese by default. "
+                "Use product and file-format names as written. Name base tasks when their business action belongs "
+                "in the draft. Check the displayed node labels, data links, branch conditions and failure exits "
+                "against the graph before showing it. "
+                "Prepare the workflow before discovering tools. For user revisions, continue the saved Mermaid "
+                "in the same work, keep unchanged steps and connections, and set reopen_draft=true. Show the "
+                "full current flowchart and all draft sections, highlighting the changes."
             ),
             "confirm_draft": "Record approval of the displayed Mermaid and draft sections before tool discovery or tests.",
             "plan_tools": "Preview tool bindings and configured sources after draft approval.",
@@ -135,6 +141,10 @@ def _host_contract(workspace):
         ),
         "prepare_example": {
             "expected_revision": 1, "request_id": "prepare-text-example",
+            "diagram_labels": {
+                "steps": {"copy": "保留原文"},
+                "ports": {"text": "原文", "source": "待處理原文", "result": "交付原文"},
+            },
             "graph": {
                 "blueprint_schema_version": 2,
                 "workflow": {"id": "example_text", "goal": "回傳輸入文字", "revision": 1, "version": "1.0.0"},
