@@ -63,7 +63,10 @@ def test_activation_reuses_the_valid_environment_and_preserves_it_on_failed_prep
     monkeypatch.setattr(product_bootstrap, "subprocess", SimpleNamespace(run=run, PIPE=subprocess.PIPE))
     monkeypatch.setattr(product_bootstrap, "matches_environment", lambda python, versions: python.is_file())
     manifest = {"components": {"flow-base": "1", "workflow-studio": "1"},
-                "version": "1", "requirements": "product-requirements.txt", "wheels": ["product.whl"]}
+                "version": "1", "requirements": "product/locks/runtime.txt", "wheels": ["product.whl"],
+                "runtime_targets": [product_bootstrap.runtime_target()],
+                "documa": {"version": "0.9.0", "platform_wheels": {}}}
+    (tmp_path / "product").mkdir()
     (tmp_path / product_bootstrap.MANIFEST).touch()
     (tmp_path / ".venv").mkdir()
 
@@ -90,8 +93,10 @@ def test_offline_cache_failure_reports_missing_dependency_without_activation(
     product_bootstrap, tmp_path, monkeypatch, capsys,
 ):
     manifest = {"components": {"flow-base": "1", "workflow-studio": "1"},
-                "version": "1", "requirements": "product-requirements.txt", "wheels": ["product.whl"]}
-    monkeypatch.setattr(product_bootstrap, "__file__", str(tmp_path / "product-bootstrap.py"))
+                "version": "1", "requirements": "product/locks/runtime.txt", "wheels": ["product.whl"],
+                "runtime_targets": [product_bootstrap.runtime_target()],
+                "documa": {"version": "0.9.0", "platform_wheels": {}}}
+    monkeypatch.setattr(product_bootstrap, "__file__", str(tmp_path / "product/bootstrap.py"))
     monkeypatch.setattr(product_bootstrap, "bundle", lambda root: (manifest, "candidate"))
     monkeypatch.setattr(sys, "argv", ["product-bootstrap.py", "--uv", "uv", "--", "--prepare-only", "--offline"])
     diagnostic = "Because annotated-types was not found in the cache and you require annotated-types==0.8.0"

@@ -7,14 +7,18 @@ import os
 import platform
 import re
 import runpy
+import shutil
 import subprocess
 import sys
+import sysconfig
 import tempfile
 from contextlib import contextmanager
 from pathlib import Path
 from uuid import uuid4
 
-MANIFEST = "routinekeel-product.json"
+MANIFEST = "product/routinekeel-product.json"
+UPGRADE_HELPER = "product/upgrade.py"
+DOCUMA_STATE = ".routinekeel-documa"
 MARKER = ".routinekeel-product"
 STATE = Path("flow_base/share_states/product")
 
@@ -48,9 +52,10 @@ def bundle(root):
             raise ValueError(f"Invalid product file name: {name}")
         if {".", ".."}.intersection(name.split("/")) or sha(owned(root, root / name)) != expected:
             raise ValueError(f"Product asset integrity check failed: {name}")
-    assets = [data["requirements"], *data["wheels"], data["media"]]
-    if data.get("documa_prepare"):
-        assets.append(data["documa_prepare"])
+    documa = data["documa"]
+    assets = [data["requirements"], *data["wheels"], data["media"], UPGRADE_HELPER,
+              documa["requirements"], documa["tokenizer"], *documa["platform_wheels"].values(),
+              *documa["supporting_wheels"], *documa["windows_wheels"]]
     if not set(assets) <= data["files"].keys():
         raise ValueError("Product manifest contains unverified installation assets")
     return data, sha(manifest)
@@ -110,21 +115,46 @@ def current_environment(root, state, fingerprint, versions):
         python = python_in(environment)
         marker = owned(root, environment / MARKER)
         if (marker.is_file() and marker.read_text(encoding="ascii") == fingerprint["manifest_sha256"]
-                and python.is_file() and matches_environment(python, versions)):
+                and python.is_file() and matches_environment(python, versions)
+                and ("documa" not in versions or (environment / DOCUMA_STATE / "ready.json").is_file())):
             return python, active
     return None
 
 
+def runtime_target():
+    if os.name == "nt":
+        return sysconfig.get_platform().lower().replace("win-", "windows-", 1)
+    return f"{platform.system().lower()}-{platform.machine().lower()}"
+
+
+class UnsupportedProductPlatform(ValueError):
+    pass
+
+
 def prepare(root, uv, data, digest, *, offline, activate=True):
+    target = runtime_target()
+    if target not in data["runtime_targets"]:
+        raise UnsupportedProductPlatform(target)
+    documa = data["documa"]
+    documa_wheel = documa["platform_wheels"].get(target)
+    locks = [data["requirements"]]
+    wheels = list(data["wheels"])
+    versions = dict(data["components"])
+    if documa_wheel:
+        locks.append(documa["requirements"])
+        wheels.extend([documa_wheel, *documa["supporting_wheels"]])
+        if os.name == "nt":
+            wheels.extend(documa["windows_wheels"])
+        versions["documa"] = documa["version"]
     state = owned(root, root / STATE)
     state.mkdir(parents=True, exist_ok=True)
     fingerprint = {
         "manifest_sha256": digest, "platform": platform.system(),
-        "architecture": platform.machine(), "python": platform.python_version(),
+        "architecture": platform.machine(), "target": target, "python": platform.python_version(),
     }
     uv_flags = [str(uv), "--no-config", *(["--offline"] if offline else [])]
     with preparation_lock(root, state):
-        active = current_environment(root, state, fingerprint, data["components"])
+        active = current_environment(root, state, fingerprint, versions)
         if active is not None:
             return active
         generation = uuid4().hex[:16]
@@ -137,7 +167,9 @@ def prepare(root, uv, data, digest, *, offline, activate=True):
              "--python", sys.executable, str(environment)], stdout=sys.stderr, check=True,
         )
         install = [*uv_flags, "pip", "install", "--python", str(python), "--no-build", "--no-deps"]
-        requirements = [*install, "--require-hashes", "-r", str(root / data["requirements"])]
+        requirements = [*install, "--require-hashes"]
+        for lock in locks:
+            requirements.extend(["-r", str(root / lock)])
         if offline:
             result = subprocess.run(
                 requirements, stdout=sys.stderr, stderr=subprocess.PIPE, encoding="utf-8", errors="replace",
@@ -155,14 +187,17 @@ def prepare(root, uv, data, digest, *, offline, activate=True):
         else:
             subprocess.run(requirements, stdout=sys.stderr, check=True)
         subprocess.run(
-            [*install, "--offline", *(str(root / name) for name in data["wheels"])],
+            [*install, "--offline", *(str(root / name) for name in wheels)],
             stdout=sys.stderr, check=True,
         )
         subprocess.run(
             [*uv_flags, "pip", "check", "--python", str(python)], stdout=sys.stderr, check=True,
         )
-        if not matches_environment(python, data["components"]):
+        if not matches_environment(python, versions):
             raise RuntimeError("The product environment has incorrect component versions")
+        documa_status = {"status": "unsupported_platform", "version": documa["version"], "target": target}
+        if documa_wheel:
+            documa_status = verify_shared_documa(root, environment, python, documa, data["files"][documa_wheel])
         (environment / MARKER).write_text(digest, encoding="ascii")
         with tempfile.TemporaryDirectory(prefix="check-", dir=directory) as scratch:
             subprocess.run(
@@ -171,23 +206,30 @@ def prepare(root, uv, data, digest, *, offline, activate=True):
             )
         receipt = {
             "schema_version": 1, "generation": generation, "fingerprint": fingerprint,
-            "version": data["version"], "components": data["components"], "ready": True,
+            "version": data["version"], "components": data["components"], "ready": True, "documa": documa_status,
         }
         if activate:
             write_receipt(state / "active.json", receipt)
         return python, receipt
 
 
-def prepare_documa(root, uv, data, python, *, offline):
-    helper = data.get("documa_prepare")
-    if not helper:
-        return {"status": "unavailable"}
-    result = subprocess.run(
-        [str(python), "-I", "-X", "utf8", str(owned(root, root / helper)), "--uv", str(uv),
-         *(["--offline"] if offline else [])],
-        stdout=subprocess.PIPE, encoding="utf-8", timeout=900, check=False,
-    )
-    return json.loads(result.stdout)
+def verify_shared_documa(root, environment, python, documa, wheel_digest):
+    state = environment / DOCUMA_STATE
+    tokenizer = root / documa["tokenizer"]
+    cache = state / "tokenizer"
+    cache.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(tokenizer, cache / tokenizer.name)
+    command = [str(python), "-I", "-B", "-X", "utf8", "-m", "documa.cli"]
+    subprocess.run([str(python), "-I", "-B", "-c",
+                    "import rust_office._core, rust_pdf._native, documa._vendor.lingxi._core"],
+                   check=True, timeout=30)
+    output = subprocess.check_output([*command, "--version"], encoding="utf-8", timeout=30)
+    if json.loads(output).get("documa_version") != documa["version"]:
+        raise RuntimeError("Unexpected Documa version in the shared environment")
+    write_receipt(state / "ready.json", {"version": documa["version"], "wheel_sha256": wheel_digest,
+                                       "tokenizer_sha256": sha(tokenizer)})
+    return {"status": "ready", "version": documa["version"], "command": command,
+            "tokenizer_cache": str(cache)}
 
 
 def launch(root, uv, arguments):
@@ -200,10 +242,8 @@ def launch(root, uv, arguments):
     else:
         offline = bool(os.environ.get("UV_OFFLINE")) or arguments == ["--prepare-only", "--offline"]
     if arguments[:1] == ["upgrade"]:
-        helper_name = "product-upgrade.py"
-        if helper_name not in data["files"]:
-            raise ValueError("Product upgrade helper is not covered by the manifest")
-        helper = runpy.run_path(str(owned(root, root / helper_name)))
+        helper = runpy.run_path(str(owned(root, root / UPGRADE_HELPER)))
+
         def mutation_lock():
             state = owned(root, root / STATE)
             state.mkdir(parents=True, exist_ok=True)
@@ -235,9 +275,7 @@ def launch(root, uv, arguments):
         raise ValueError("Legacy workspace data found. Start with upgrade preview.")
     python, receipt = prepare(root, uv, data, digest, offline=offline)
     if arguments in (["--prepare-only"], ["--prepare-only", "--offline"], ["--bootstrap-only"], ["--install-mcp"]):
-        with preparation_lock(root, owned(root, root / STATE), "documa.lock"):
-            documa = prepare_documa(root, uv, data, python, offline=offline)
-        print(json.dumps({"ok": True, "result": {**receipt, "python": str(python), "documa": documa}}, ensure_ascii=False))
+        print(json.dumps({"ok": True, "result": {**receipt, "python": str(python)}}, ensure_ascii=False))
         return 0
     if arguments in (["--install-media"], ["--install-blueprint-media"]):
         return subprocess.call([
@@ -258,9 +296,15 @@ def main():
     parser.add_argument("--uv", type=Path, required=True)
     parser.add_argument("arguments", nargs=argparse.REMAINDER)
     args = parser.parse_args()
-    root = Path(__file__).resolve().parent
+    root = Path(__file__).resolve().parent.parent
     try:
         return launch(root, args.uv, args.arguments)
+    except UnsupportedProductPlatform as exc:
+        print(json.dumps({"ok": False, "error": {
+            "code": "PRODUCT_UNSUPPORTED_PLATFORM", "target": str(exc),
+            "message": "此平台缺少可驗證的原生 wheel，無法準備 RoutineKeel。",
+        }}, ensure_ascii=False))
+        return 1
     except OfflineDependenciesUnavailable as exc:
         print(json.dumps({
             "ok": False,

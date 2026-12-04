@@ -1,0 +1,2 @@
+# Additional compatibility constraints for the product runtime.
+cryptography>=51.0.0

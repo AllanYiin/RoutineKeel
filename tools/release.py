@@ -128,7 +128,6 @@ def write_bootstrap(dest, wheel, version, media_wheel=None, *, contracts_wheel):
         body = body.replace('@CONTRACTS_WHEEL@', contracts_wheel.name).replace('@CONTRACTS_SHA256@', sha(contracts_wheel))
         body = body.replace('@MEDIA_WHEEL@', media_wheel.name if media_wheel else '')
         body = body.replace('@MEDIA_SHA256@', sha(media_wheel) if media_wheel else '')
-        body = body.replace('@DOCUMA_PREPARE_SHA256@', sha(documa_assets / 'prepare.py'))
         body = body.replace('@UV_SH_CASES@', '\n'.join(sh_cases)).replace('@UV_PS_CASES@', '\n'.join(ps_cases))
         (dest / name).write_text(body, encoding='utf-8-sig' if name.endswith('.ps1') else 'utf-8', newline='\n')
     (dest / 'start.sh').chmod(0o755)
@@ -197,7 +196,7 @@ def build_project(path, staging):
         contents = contents.replace('../../workflow_studio/', '../workflow_studio/')
         (dest / document).write_text(contents, encoding='utf-8')
     shutil.copyfile(path / 'specs/agent-operation.md', dest / 'agent-operation.md')
-    sources = [(BASE, 'flow_base/'), (ROOT / 'tools', 'tools/'),
+    sources = [(BASE, 'flow_base/'), (ROOT / 'tools', 'tools/'), (ROOT / 'product', 'product/'),
                *((ROOT / skill, skill + '/') for skill in BUILTIN_SKILLS),
                (ROOT / 'examples/blueprint-install', 'examples/blueprint-install/')]
     source_archive(dest / 'source.zip', sources)
@@ -232,16 +231,18 @@ def workspace_directories(workspace):
 
 
 def write_product_assets(workspace, version, channel):
-    requirements = workspace / "product-requirements.txt"
-    run([
-        "uv", "export", "--locked", "--project", str(ROOT / "tools/product_environment"),
-        "--no-dev", "--no-emit-project", "--no-emit-package", "flow-base",
-        "--no-emit-package", "workflow-studio", "--no-emit-package", "routinekeel-contracts",
-        "--output-file", str(requirements), "--no-header", "--quiet",
-    ])
-    product_bootstrap = workspace / "product-bootstrap.py"
+    product = workspace / "product"
+    product.mkdir()
+    shutil.copytree(ROOT / "product/locks", product / "locks")
+    source_requirements = product / "requirements.in"
+    shutil.copyfile(ROOT / "product/requirements.in", source_requirements)
+    lock_checker = product / "check-lock.py"
+    shutil.copyfile(ROOT / "product/check-lock.py", lock_checker)
+    requirements = product / "locks/runtime.txt"
+    documa_requirements = product / "locks/documa.txt"
+    product_bootstrap = product / "bootstrap.py"
     shutil.copyfile(ROOT / "tools/product_bootstrap.py", product_bootstrap)
-    product_upgrade = workspace / "product-upgrade.py"
+    product_upgrade = product / "upgrade.py"
     shutil.copyfile(ROOT / "tools/product_upgrade.py", product_upgrade)
     studio_version = project_info(STUDIO)[1]
     if studio_version != version:
@@ -253,7 +254,10 @@ def write_product_assets(workspace, version, channel):
     media, = (workspace / "flow_base").glob("routinekeel_blueprint_media-*.whl")
     wheels = [base_wheel, studio_wheel, contracts]
     documa = sorted((workspace / 'flow_base/documa').iterdir())
-    relative = lambda path: path.relative_to(workspace).as_posix()
+
+    def relative(path):
+        return path.relative_to(workspace).as_posix()
+
     manifest = {
         "schema_version": 1,
         "version": version,
@@ -263,12 +267,25 @@ def write_product_assets(workspace, version, channel):
         "requirements": relative(requirements),
         "wheels": [relative(wheel) for wheel in wheels],
         "media": relative(media),
-        "documa_prepare": 'flow_base/documa/prepare.py',
+        "runtime_targets": ["windows-amd64", "windows-arm64", "linux-x86_64", "linux-aarch64", "darwin-arm64"],
+        "documa": {
+            "version": documa_runtime.VERSION,
+            "requirements": relative(documa_requirements),
+            "tokenizer": f"flow_base/documa/{documa_runtime.TOKENIZER}",
+            "supporting_wheels": [f"flow_base/documa/{wheel}" for wheel in documa_runtime.PURE_WHEELS
+                                  if not wheel.startswith("win_unicode_console")],
+            "windows_wheels": [f"flow_base/documa/{wheel}" for wheel in documa_runtime.PURE_WHEELS
+                               if wheel.startswith("win_unicode_console")],
+            "platform_wheels": {target: f"flow_base/documa/{documa_runtime.wheel_name(tag)}"
+                                for target, (tag, _) in documa_runtime.WHEELS.items()},
+            "source_sha256": documa_runtime.WINDOWS_SOURCE_SHA256,
+        },
         "files": {relative(path): sha(path) for path in [
-            requirements, product_bootstrap, product_upgrade, media, *wheels, *documa,
+            requirements, documa_requirements, source_requirements, lock_checker, product_bootstrap,
+            product_upgrade, media, *wheels, *documa,
         ]},
     }
-    (workspace / "routinekeel-product.json").write_text(
+    (product / "routinekeel-product.json").write_text(
         json.dumps(manifest, indent=2) + "\n", encoding="utf-8",
     )
     shell = '#!/bin/sh\nHERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)\nexec sh "$HERE/flow_base/start.sh" "$@"\n'
@@ -278,7 +295,9 @@ def write_product_assets(workspace, version, channel):
         '& (Join-Path $PSScriptRoot "flow_base/start.ps1") @args\nexit $LASTEXITCODE\n', encoding="utf-8",
     )
     (workspace / "run_app.bat").write_text(
-        '@echo off\npowershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0start.ps1" %*\nexit /b %ERRORLEVEL%\n',
+        '@echo off\nsetlocal\npowershell.exe -NoLogo -NoProfile -File "%~dp0start.ps1" %*\n'
+        'set "ROUTINEKEEL_EXIT=%ERRORLEVEL%"\n'
+        'if not "%ROUTINEKEEL_EXIT%"=="0" if "%~1"=="" pause\nexit /b %ROUTINEKEEL_EXIT%\n',
         encoding="ascii",
     )
 
@@ -306,7 +325,7 @@ def write_workspace_archive(staging, reports, channel):
     (workspace / 'README.md').write_text(
         f'# RoutineKeel 本機工作區\n\n{facts}\n\n'
         '在根目錄執行 `start.ps1 --prepare-only`（Windows）或 `sh start.sh --prepare-only`（macOS、Linux），'
-        '準備底座與 Studio 的共用 Python 環境。看到就緒收據後，可以在桌面對話說'
+        '準備底座、Studio 與內附 Documa 的共用 CPython 3.12 環境。看到就緒收據後，可以在桌面對話說'
         '「建立工作流」、「執行工作流」或「改善工作流」。\n\n'
         'Studio 保存工作流草案及各次修訂。流程確認後由底座建置同一版本，在臨時工作區載入並實際測試。'
         '通過後才安裝到正式工作區。'
@@ -319,7 +338,10 @@ def write_workspace_archive(staging, reports, channel):
         '宿主指引位於 workflow_studio/AGENTS.md。全包首次解壓時，workflows/ 保持空白。\n\n'
         '可另外取得可攜式流程圖分享包，匯入後依接收端環境檢查及重新綁定工具。'
         '[分享包匯入指引](flow_base/blueprint-install.md#沿工作流接續)\n\n'
-        '共享執行紀錄與狀態位於 flow_base/share_logs/ 和 flow_base/share_states/。\n', encoding='utf-8')
+        '共享執行紀錄與狀態位於 flow_base/share_logs/ 和 flow_base/share_states/。\n\n'
+        '共用 Documa wheel 隨 Windows x64、Linux x64 和 Linux ARM64 發行。'
+        'Windows ARM64 與 Apple Silicon 本機只提供主程式相依套件。'
+        'Intel Mac 仍待符合版本下限的 cryptography wheel。\n', encoding='utf-8')
     write_product_assets(workspace, version, channel)
     output = staging / 'release' / f'RoutineKeel-workspace-{version}.zip'
     with zipfile.ZipFile(output, 'w', zipfile.ZIP_DEFLATED) as archive:
@@ -364,24 +386,24 @@ def check_wheel_metadata(data, filename, name, version):
 
 def verify_documa_assets(archive, manifest):
     root = 'flow_base/documa/'
-    prepare = root + 'prepare.py'
-    pinned = {
-        root + documa_runtime.wheel_name(tag): digest
-        for tag, digest in documa_runtime.WHEELS.values()
-    }
-    pinned[root + documa_runtime.TOKENIZER] = documa_runtime.TOKENIZER_SHA256
-    required = {prepare, root + documa_runtime.REQUIREMENTS, *pinned}
-    for wheel in documa_runtime.PURE_WHEELS:
-        required.update({root + wheel, root + wheel + '.sha256'})
+    documa = manifest['documa']
     files = manifest['files']
-    if manifest.get('documa_prepare') != prepare or not required <= files.keys():
-        raise ValueError('Product manifest is missing required Documa assets')
-    if any(files[name] != digest for name, digest in pinned.items()):
+    expected_wheels = {target: root + documa_runtime.wheel_name(tag)
+                       for target, (tag, _) in documa_runtime.WHEELS.items()}
+    if documa['platform_wheels'] != expected_wheels or documa['version'] != documa_runtime.VERSION:
+        raise ValueError('Unexpected Documa runtime wheel matrix')
+    pinned = {root + documa_runtime.wheel_name(tag): digest
+              for tag, digest in documa_runtime.WHEELS.values() if digest}
+    pinned[root + documa_runtime.TOKENIZER] = documa_runtime.TOKENIZER_SHA256
+    if any(files.get(name) != digest for name, digest in pinned.items()):
         raise ValueError('Embedded Documa asset does not match its pinned digest')
     for wheel in documa_runtime.PURE_WHEELS:
         digest = archive.read('RoutineKeel/' + root + wheel + '.sha256').decode('ascii')
-        if digest != files[root + wheel]:
+        if digest != files.get(root + wheel):
             raise ValueError(f'Embedded Documa dependency checksum mismatch: {wheel}')
+    windows = archive.read('RoutineKeel/' + expected_wheels['windows-amd64'])
+    with zipfile.ZipFile(io.BytesIO(windows)) as wheel:
+        documa_runtime.verify_windows_wheel(wheel)
 
 
 def verify_embedded_skills(archive, base_wheel):
@@ -446,7 +468,7 @@ def verify_release_manifest(directory, *, expected_channel=None, allow_provenanc
             for member in archive.namelist()
         ):
             raise ValueError("Product archive contains a bundled workflow")
-        manifest = json.loads(archive.read('RoutineKeel/routinekeel-product.json'))
+        manifest = json.loads(archive.read('RoutineKeel/product/routinekeel-product.json'))
         if (manifest['schema_version'], manifest['version'], manifest.get('channel'), manifest['components']) != (
             1, version, channel, dict.fromkeys(components, version),
         ):
@@ -454,7 +476,8 @@ def verify_release_manifest(directory, *, expected_channel=None, allow_provenanc
         if 'compatibility' in manifest and manifest['compatibility'] != product_compatibility():
             raise ValueError('Product manifest compatibility does not match its source contracts')
         wheel_names = [*manifest['wheels'], manifest['media']]
-        required_files = {manifest['requirements'], 'product-bootstrap.py', 'product-upgrade.py', *wheel_names}
+        required_files = {manifest['requirements'], manifest['documa']['requirements'],
+                          'product/bootstrap.py', 'product/upgrade.py', *wheel_names}
         if not required_files <= manifest['files'].keys():
             raise ValueError('Product manifest is missing a required asset digest')
         for filename, digest in manifest['files'].items():

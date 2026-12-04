@@ -283,7 +283,9 @@ def compatibility_fields(value):
 
 
 def source_compatibility(source):
-    manifest = safe_path(source, "routinekeel-product.json")
+    manifest = safe_path(source, "product/routinekeel-product.json")
+    if not manifest.exists():
+        manifest = safe_path(source, "routinekeel-product.json")
     if not manifest.exists():
         return None
     if not manifest.is_file():

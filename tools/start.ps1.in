@@ -1,7 +1,13 @@
 $ErrorActionPreference = 'Stop'
 $LauncherArgs = @($args)
 $env:FLOW_BASE_WORKSPACE = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
-$Product = Test-Path -LiteralPath (Join-Path $env:FLOW_BASE_WORKSPACE 'routinekeel-product.json') -PathType Leaf
+$ProductManifest = Join-Path $env:FLOW_BASE_WORKSPACE 'product/routinekeel-product.json'
+$ProductBootstrap = Join-Path $env:FLOW_BASE_WORKSPACE 'product/bootstrap.py'
+if (-not (Test-Path -LiteralPath $ProductManifest -PathType Leaf)) {
+    $ProductManifest = Join-Path $env:FLOW_BASE_WORKSPACE 'routinekeel-product.json'
+    $ProductBootstrap = Join-Path $env:FLOW_BASE_WORKSPACE 'product-bootstrap.py'
+}
+$Product = Test-Path -LiteralPath $ProductManifest -PathType Leaf
 if ($Product -and $LauncherArgs.Count -gt 0 -and ($LauncherArgs[0] -eq '--offline' -or
         ($LauncherArgs[0] -eq '--prepare-only' -and $LauncherArgs -contains '--offline'))) {
     $env:UV_OFFLINE = '1'
@@ -185,8 +191,22 @@ if ($Product) {
     Set-FlowLaunchState 'running'
     Stop-Transcript | Out-Null
     $TranscriptActive = $false
-    & $BasePython -I -X utf8 (Join-Path $env:FLOW_BASE_WORKSPACE 'product-bootstrap.py') --uv $UvExe -- @LauncherArgs
-    $CommandExitCode = $LASTEXITCODE
+    $ProductTemp = Join-Path $env:FLOW_BASE_HOME 'product\tmp'
+    [System.IO.Directory]::CreateDirectory($ProductTemp) | Out-Null
+    $SavedTempDir = $env:TMPDIR
+    $SavedTemp = $env:TEMP
+    $SavedTmp = $env:TMP
+    try {
+        $env:TMPDIR = $ProductTemp
+        $env:TEMP = $ProductTemp
+        $env:TMP = $ProductTemp
+        & $BasePython -I -X utf8 $ProductBootstrap --uv $UvExe -- @LauncherArgs
+        $CommandExitCode = $LASTEXITCODE
+    } finally {
+        $env:TMPDIR = $SavedTempDir
+        $env:TEMP = $SavedTemp
+        $env:TMP = $SavedTmp
+    }
     if ($CommandExitCode -eq 0) { Set-FlowLaunchState 'completed' } else { Set-FlowLaunchState 'failed' }
     exit $CommandExitCode
 }
@@ -269,11 +289,7 @@ if (($LauncherArgs.Count -eq 1) -and ($LauncherArgs[0] -eq '--install-mcp')) {
 }
 # Command execution: keep noninteractive output inside the launch transcript.
 if (($LauncherArgs.Count -eq 1) -and ($LauncherArgs[0] -eq '--prepare-only')) {
-    $DocumaHelper = Join-Path $PSScriptRoot 'documa/prepare.py'
-    if ((Get-FlowSha256 $DocumaHelper) -ne '@DOCUMA_PREPARE_SHA256@') { throw 'Documa helper integrity check failed.' }
-    $DocumaArgs = @('--uv', $UvExe)
-    if ($env:UV_OFFLINE) { $DocumaArgs += '--offline' }
-    & $Python -I $DocumaHelper @DocumaArgs
+    & $Python -I -B -X utf8 -m documa.cli --version
     $CommandExitCode = $LASTEXITCODE
     Stop-Transcript | Out-Null
     $TranscriptActive = $false

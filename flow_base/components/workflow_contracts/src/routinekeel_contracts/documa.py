@@ -62,8 +62,7 @@ _PROCESS_ENV = frozenset(
 
 
 def _managed_documa():
-    environment = Path(sys.prefix) / ".routinekeel-documa"
-    return environment / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+    return Path(sys.executable)
 
 
 def documa_cli(workspace):
@@ -71,6 +70,8 @@ def documa_cli(workspace):
     observed = os.environ.get("ROUTINEKEEL_DOCUMA")
     if not observed and managed.is_file() and (Path(sys.prefix) / ".routinekeel-documa/ready.json").is_file():
         return managed
+    if not observed and (Path(sys.prefix) / ".routinekeel-product").is_file():
+        raise StudioError("DOCUMA_UNAVAILABLE", "此發行包沒有在共用環境提供目前平台的 Documa。")
     observed = observed or shutil.which("documa")
     executable = Path(observed or "")
     if (

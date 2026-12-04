@@ -12,10 +12,10 @@ from pathlib import Path
 
 from routinekeel_contracts.runtime_environment import (
     PRODUCT_ENVIRONMENT_MARKER,
-    PRODUCT_MANIFEST,
     PRODUCT_STATE,
     active_product_environment,
     product_environment,
+    product_manifest_path,
     product_upgrade_error,
 )
 
@@ -154,7 +154,7 @@ def observe_versions():
 
 def observe_product(root, versions):
     at = observed_at()
-    manifest_path = root / PRODUCT_MANIFEST
+    manifest_path = product_manifest_path(root)
     if not manifest_path.exists() and not manifest_path.is_symlink():
         return check('product', 'unknown', 'PRODUCT_MANIFEST_UNAVAILABLE', '工作區未提供產品 manifest。',
                      '使用已安裝產品的工作區查詢產品摘要。', at, matches_manifest=None)
