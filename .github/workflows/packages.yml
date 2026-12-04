@@ -284,6 +284,7 @@ jobs:
           test "$tag_commit" = "$GITHUB_SHA"
           if ! gh release view "$tag" --json isDraft >/dev/null 2>&1; then
             notes="請下載 RoutineKeel-workspace-$version.zip，並以 SHA256SUMS 與 GitHub 建置證明核對。整包含 Flow Base、Workflow Studio、共享契約與 Adapter SDK、Blueprint Media、四份內建技能及 Documa 資產。解壓後使用根目錄啟動器準備共用環境。"
+            notes+=$'\n\nWindows ARM64 內附原生 Documa 與 tiktoken，與 Flow Base、Studio 共用 CPython 3.12。'
             if [ "$REUSE_050_ACCEPTANCE" = true ]; then
               notes+=$'\n\n本版沿用已通過的 [Windows 50 案抽樣](https://github.com/AllanYiin/RoutineKeel/actions/runs/47228290830)與[三平台候選整包驗收](https://github.com/AllanYiin/RoutineKeel/actions/runs/47228810046)。'
             fi
