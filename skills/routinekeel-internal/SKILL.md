@@ -2,7 +2,7 @@
 name: routinekeel-internal
 description: 交付 RoutineKeel 工作流。適用於以 Studio／flow_base 新建、改版、定稿、沿原 work_id 補強，或驗證、安裝及分享指定工作流版本。一般程式修補、文件摘要、例行執行已安裝流程與發行整個 RoutineKeel 產品，各依其原有入口處理。
 license: MIT
-metadata: {"author":"RoutineKeel","language":"zh-TW","category":"ops","short-description":"沿原工作完成 RoutineKeel 工作流交付","version":"0.2.4"}
+metadata: {"author":"RoutineKeel","language":"zh-TW","category":"ops","short-description":"沿原工作完成 RoutineKeel 工作流交付","version":"0.2.5"}
 ---
 
 # RoutineKeel 工作流交付
@@ -11,7 +11,7 @@ metadata: {"author":"RoutineKeel","language":"zh-TW","category":"ops","short-des
 
 以目標工作區、實際使用者答覆、工作版次及收據判斷進度。先辨識本次要到設計、可執行版本、安裝或另行分享哪一站。續作先用原 `work_id` 查 `status`，再讀目前階段的指引。僅有多筆工作確實符合時，請使用者指明目標。
 
-- 新工作及收到任何工作流修改建議時，先以 `skill_section` 載入[設計與初稿確認](references/operations/design.md)與同版 `mermaid` 技能。主動補齊初稿細節並排除已知不達標的方法。每次收到修改建議都重畫整張圖，展示當版後取得實際流程確認，才查找、選擇及試測工具。
+- 新工作及收到任何工作流修改建議時，先以 `skill_section` 載入[設計與初稿確認](references/operations/design.md)與同版 `mermaid` 技能。主動補齊初稿細節並排除已知不達標的方法。修訂沿原工作擴充既有 Mermaid，保留未受影響的節點和連線。展示當版並取得實際流程確認，才查找、選擇及試測工具。
 - 工具預檢或定稿時讀[建置預檢與送交](references/operations/review.md)。先確認可封裝與接線，再備完整案例。展示同版定稿並取得獨立的送交確認。
 - 待補強、驗證、安裝或分享時讀[驗證及交付](references/operations/delivery.md)。沿原工作解決缺口，按必要驗證、使用者授權及實際收據交付。
 

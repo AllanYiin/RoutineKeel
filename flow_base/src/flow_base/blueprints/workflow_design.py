@@ -100,8 +100,9 @@ def _host_contract(workspace):
                 "Use product and file-format names as written. Name base tasks when their business action belongs "
                 "in the draft. Check the displayed node labels, data links, branch conditions and failure exits "
                 "against the graph before showing it. "
-                "Prepare the workflow before discovering tools. For every user revision suggestion, set "
-                "reopen_draft=true, and display the full current flowchart and draft sections."
+                "Prepare the workflow before discovering tools. For user revisions, continue the saved Mermaid "
+                "in the same work, keep unchanged steps and connections, and set reopen_draft=true. Show the "
+                "full current flowchart and all draft sections, highlighting the changes."
             ),
             "confirm_draft": "Record approval of the displayed Mermaid and draft sections before tool discovery or tests.",
             "plan_tools": "Preview tool bindings and configured sources after draft approval.",
