@@ -96,10 +96,13 @@ def test_mermaid_shows_switch_predicate_and_distinct_error_exit(tmp_path, workfl
     initial = proposal["draft_design"]
     finalized = finish(tmp_path, proposal, workflow_design_review(proposal))["design_review"]
     for diagram in (initial["diagram"], finalized["final_diagram"]):
-        assert "選擇校閱方式 · 需校閱 等於 是？" in diagram
+        assert diagram.startswith("flowchart TD\n")
+        assert "classDef workflowStep fill:#dbeafe,stroke:#1d4ed8," in diagram
+        assert '(["任務輸入"]):::workflowStep' in diagram
+        assert '{"選擇校閱方式 · 需校閱 等於 是？"}:::workflowStep' in diagram
         assert "保留原文" in diagram and "校閱結果" in diagram
         assert '-->|"成立"|' in diagram and '-->|"不成立"|' in diagram
-        assert '-->|"無法判定"|' in diagram and '["等待人工判斷"]' in diagram
+        assert '-->|"無法判定"|' in diagram and '(["等待人工判斷"]):::workflowStep' in diagram
         assert "needs_review" not in diagram and "load_skill" not in diagram
 
     draft_nodes = {
@@ -109,9 +112,13 @@ def test_mermaid_shows_switch_predicate_and_distinct_error_exit(tmp_path, workfl
     }
     final_nodes = {row["node_path"]: row for row in finalized["projection"]["nodes"]}
     assert "load_skill" not in draft_nodes and "檢核輸入" not in initial["diagram"]
-    assert final_nodes["load_skill"]["owner"] == "base"
-    assert "底座 · 載入技能" in finalized["final_diagram"]
-    assert "底座 · 檢核輸入" in finalized["final_diagram"]
+    assert "classDef baseStep" not in initial["diagram"]
+    base_task = final_nodes["load_skill"]
+    diagram = finalized["final_diagram"]
+    assert base_task["owner"] == "base" and base_task["label"].startswith("底座 · 載入技能")
+    assert "classDef baseStep fill:#fef3c7,stroke:#92400e,stroke-width:2px,stroke-dasharray:5 3," in diagram
+    assert f'{base_task["id"]}["{base_task["label"]}"]:::baseStep' in diagram
+    assert "底座 · 檢核輸入" in diagram
     assert any(
         edge["from"] == draft_nodes["route"]
         and edge["to"] == draft_nodes["copy"]
@@ -346,6 +353,11 @@ def test_approved_failure_policy_stops_or_delivers_with_follow_up(
     else:
         review["policy"]["mode"] = "stop_on_error"
     final = finish(tmp_path, draft, review)
+    final_diagram = final["design_review"]["final_diagram"]
+    if tolerate:
+        assert '-.->|"容許偏差"|' in final_diagram
+    else:
+        assert '-->|"檢核未通過"|' in final_diagram
     service = install(tmp_path, approve(tmp_path, final))
     payload = tmp_path / "input.json"
     payload.write_text(json.dumps({"inputs": {"text": "x"}}))
