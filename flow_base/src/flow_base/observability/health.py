@@ -12,10 +12,10 @@ from pathlib import Path
 
 from routinekeel_contracts.runtime_environment import (
     PRODUCT_ENVIRONMENT_MARKER,
-    product_manifest_path,
     PRODUCT_STATE,
     active_product_environment,
     product_environment,
+    product_manifest_path,
     product_upgrade_error,
 )
 
