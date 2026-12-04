@@ -150,6 +150,7 @@ def prepare(
     skills=None,
     lineage=None,
     *,
+    diagram_labels=None,
     _pattern_compositions=None,
     _pattern_rehearsal=None,
     _source_import=None,
@@ -183,8 +184,13 @@ def prepare(
             graph["provenance"]["pattern_rehearsal"] = _pattern_rehearsal
     if _source_import is not None:
         graph = {**graph, "provenance": {"source_import": _source_import}}
+    from .diagram_projection import normalize_diagram_labels
+
     model, order = validate_blueprint(graph)
     canonical = model.model_dump(mode="json", exclude_none=True)
+    provided_labels = normalize_diagram_labels(model, diagram_labels)
+    for entries in provided_labels.values():
+        check_portable(list(entries.values()))
 
     def edit(db, state):
         if state["phase"] == "paused":
@@ -293,7 +299,13 @@ def prepare(
 
         check_portable(canonical)
         check_portable(visible_design(summary))
-        proposed["draft_design"] = draft_presentation(canonical)
+        labels = provided_labels
+        if diagram_labels is None and state.get("blueprint_proposal"):
+            previous_draft = state["blueprint_proposal"].get("draft_design", {})
+            labels = normalize_diagram_labels(
+                model, previous_draft.get("diagram_labels"), inherited=True
+            )
+        proposed["draft_design"] = draft_presentation(canonical, diagram_labels=labels)
         proposed["status"] = "design_review_required"
         proposed["review_sections"] = review_sections(proposed)
         proposed["display_text"] = review_text(proposed)
@@ -310,6 +322,7 @@ def prepare(
             "graph": canonical,
             "design": design,
             "skills": skills,
+            **({"diagram_labels": provided_labels} if diagram_labels is not None else {}),
             **revision_source,
         },
         edit,
