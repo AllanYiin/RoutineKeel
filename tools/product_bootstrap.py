@@ -55,7 +55,7 @@ def bundle(root):
     documa = data["documa"]
     assets = [data["requirements"], *data["wheels"], data["media"], UPGRADE_HELPER,
               documa["requirements"], documa["tokenizer"], *documa["platform_wheels"].values(),
-              *documa["supporting_wheels"], *documa["windows_wheels"]]
+              *documa["supporting_wheels"], *documa["windows_wheels"], *documa.get("bundled_dependencies", [])]
     if not set(assets) <= data["files"].keys():
         raise ValueError("Product manifest contains unverified installation assets")
     return data, sha(manifest)
@@ -168,6 +168,9 @@ def prepare(root, uv, data, digest, *, offline, activate=True):
         )
         install = [*uv_flags, "pip", "install", "--python", str(python), "--no-build", "--no-deps"]
         requirements = [*install, "--require-hashes"]
+        if documa_wheel:
+            for directory in sorted({(root / name).parent for name in documa.get("bundled_dependencies", [])}):
+                requirements.extend(["--find-links", str(directory)])
         for lock in locks:
             requirements.extend(["-r", str(root / lock)])
         if offline:
@@ -221,7 +224,7 @@ def verify_shared_documa(root, environment, python, documa, wheel_digest):
     shutil.copyfile(tokenizer, cache / tokenizer.name)
     command = [str(python), "-I", "-B", "-X", "utf8", "-m", "documa.cli"]
     subprocess.run([str(python), "-I", "-B", "-c",
-                    "import rust_office._core, rust_pdf._native, documa._vendor.lingxi._core"],
+                    "import rust_office._core, rust_pdf._native, documa._vendor.lingxi._core, tiktoken._tiktoken"],
                    check=True, timeout=30)
     output = subprocess.check_output([*command, "--version"], encoding="utf-8", timeout=30)
     if json.loads(output).get("documa_version") != documa["version"]:

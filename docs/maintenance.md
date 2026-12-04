@@ -27,7 +27,7 @@ python tools/run_sampled_regression.py --output dist/sampled-regression
 
 單元件開發測試使用具名候選，例如 `python tools/release.py --project flow_base --candidate base-dev`。底座或 Studio 的測試 ZIP、雜湊及清單都位於該候選的 `components/`。
 
-候選內附 Windows x64、Linux x64 與 Linux ARM64 的 Documa 0.9.0 CPython 3.10 wheel、tokenizer，以及兩個在建置時預先轉成 wheel 的相依。組裝時核對上游 SHA-256。建置器可以從 `ROUTINEKEEL_DOCUMA_ASSETS` 指定的目錄讀取同一批官方檔案，或首次下載後保存在 `dist/documa-assets/`。整包 `--prepare-only` 另回傳 `documa` 就緒狀態及本機命令。離線準備須先備妥 CPython 與鎖定相依快取。
+整包內附的 Documa 0.9.0 與底座及 Studio 共用 CPython 3.12。建置器可從 `ROUTINEKEEL_DOCUMA_ASSETS` 指定的目錄讀取官方 Linux wheel，或核對上游 SHA-256 後下載到 `dist/documa-assets/`。整包 `--prepare-only` 回傳 `documa` 就緒狀態及本機命令。離線準備須先備妥 CPython 與鎖定相依快取。
 
 ## 整合產品驗收
 
@@ -80,9 +80,7 @@ python tools/run_sampled_regression.py --output dist/toolanything-sampled-regres
 
 手動啟動 `Build and release packages` 時，選擇 `product_only` 可單獨驗收整合產品。建置產出一份完整 ZIP，Windows、Linux 及 macOS 都使用這份 ZIP，並留下各自的日誌及收據。
 
-整合發行在 Windows x64 以 CPython 3.12 建置 Documa wheel，並核對 Linux 發行 wheel 的雜湊。內附 Documa 與底座、Studio 共用產品環境。Windows ARM64 和 Apple Silicon 的內附 Documa 仍待相容 wheel。`product/requirements.in` 記錄額外版本下限，`product/locks/` 保存發行時驗證的 wheel 與 SHA-256。
-
-整合發行在 Windows x64 以 CPython 3.12 建置 Documa wheel，並核對 Linux 發行 wheel 的雜湊。內附 Documa 與底座、Studio 共用產品環境。Windows ARM64 和 Apple Silicon 的內附 Documa 仍待相容 wheel。`product/requirements.in` 記錄額外版本下限，`product/locks/` 保存發行時驗證的 wheel 與 SHA-256。
+正式整包使用原生 Windows x64 和 ARM64 runner 建置 Documa CPython 3.12 wheel，並核對官方 Linux wheel 的 SHA-256。Windows ARM64 runner 也建置 tiktoken wheel。組裝時把它的雜湊加入鎖檔，整包驗收則在原生 ARM64 共用環境載入 Studio 技能。Apple Silicon 的內附 Documa 仍待相容 wheel。`product/requirements.in` 記錄額外版本下限，`product/locks/` 保存發行時驗證的 wheel 與 SHA-256。
 
 原生 wheel 驗收涵蓋 Windows、Linux 與 macOS 的 Python 3.11、3.12、3.13。各環境實際安裝底座、Studio 與共享契約，檢查 CLI、MCP、FileLock 與舊版 SQLite 資料。完整產品另以 Python 3.12 驗收。
 
