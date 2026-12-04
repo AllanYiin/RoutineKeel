@@ -2,8 +2,11 @@
 
 import json
 import re
+from collections import defaultdict
+from functools import cache
 
 from routinekeel_contracts.base_steps import BOUNDARIES, TASKS
+from routinekeel_contracts.execution_review import step_paths
 from routinekeel_contracts.graph_validator import validate_structure
 from routinekeel_contracts.references import parse_reference
 
@@ -11,10 +14,18 @@ from ..contracts import StudioError
 from ..imports.n8n_graph import imported_node
 from .interviews import digest
 
-PROJECTION_VERSION = 1
+PROJECTION_VERSION = 2
 ITERATION_KINDS = {"foreach", "repeat_until"}
 ROUTE_LABELS = {"true": "成立", "false": "不成立", "default": "不成立（預設）", "error": "無法判定"}
 SHAPES = {"task": ('["', '"]'), "decision": ('{"', '"}'), "terminal": ('(["', '"])')}
+STEP_LABELS = {
+    "task": "任務步驟",
+    "human_review": "人工校閱",
+    "switch": "分支判斷",
+    "join": "彙整結果",
+    "foreach": "逐項處理",
+    "repeat_until": "重複檢查",
+}
 
 
 def _safe_label(value):
@@ -23,11 +34,43 @@ def _safe_label(value):
     return re.sub(r'[#;"<>&`|\\{}\[\]]', lambda match: f"#{ord(match[0])};", value)
 
 
-def _predicate_label(condition, *, redacted=False):
-    source = condition.source + ("." + condition.field if condition.field else "")
-    comparison = {"equals": "等於", "less_than": "小於", "greater_than": "大於"}[condition.op]
-    value = "本機來源判斷值" if redacted else json.dumps(condition.value, ensure_ascii=False)
-    return f"{source} {comparison} {value}"
+def normalize_diagram_labels(model, labels, *, inherited=False):
+    if labels is None:
+        return {}
+    if not isinstance(labels, dict) or labels.keys() - {"steps", "ports"}:
+        raise StudioError("INPUT_INVALID", "diagram_labels 須以 steps、ports 提供顯示名稱。")
+    steps = dict(step_paths(model))
+    ports = set(model.inputs) | set(model.outputs)
+    for node in steps.values():
+        ports.update(node.outputs)
+        ports.update(name.rsplit("/", 1)[-1] for name, _ in _source_ports(node))
+        if node.kind in ITERATION_KINDS:
+            ports.update(node.body.inputs)
+        if node.kind in {"switch", "repeat_until"} and node.condition.field:
+            ports.add(node.condition.field)
+    known_keys = {"steps": steps.keys(), "ports": ports}
+    normalized = {}
+    for group, entries in labels.items():
+        if not isinstance(entries, dict) or any(
+            not isinstance(key, str)
+            or not isinstance(value, str)
+            or not value.strip()
+            or len(value) > 120
+            for key, value in entries.items()
+        ):
+            raise StudioError("INPUT_INVALID", "流程圖顯示名稱須為 1 至 120 字的文字。")
+        if not inherited and entries.keys() - known_keys[group]:
+            raise StudioError(
+                "INPUT_INVALID", "流程圖顯示名稱對應到不存在的步驟、資料埠或判斷欄位。"
+            )
+        current = {
+            key: " ".join(value.split())
+            for key, value in entries.items()
+            if key in known_keys[group]
+        }
+        if current:
+            normalized[group] = current
+    return normalized
 
 
 class _Projection:
@@ -37,6 +80,7 @@ class _Projection:
         self.nodes = {}
         self.edges = {}
         self.subflows = []
+        self.implementation_nodes = set()
 
     def endpoint(self, path, role="step"):
         return "n_" + digest({"workflow": self.workflow_id, "path": path, "role": role})[:16]
@@ -71,6 +115,8 @@ class _Projection:
             raise StudioError("BLUEPRINT_BLOCKED", "流程圖連線識別碰撞。")
 
     def finish(self, model):
+        if self.implementation_nodes:
+            self._collapse_implementation()
         if any(
             edge["from"] not in self.nodes or edge["to"] not in self.nodes
             for edge in self.edges.values()
@@ -85,6 +131,54 @@ class _Projection:
             "subflows": sorted(self.subflows, key=lambda row: row["id"]),
         }
         return {**payload, "projection_sha256": digest(payload)}
+
+    def _collapse_implementation(self):
+        outgoing = defaultdict(list)
+        for edge in self.edges.values():
+            outgoing[edge["from"]].append(edge)
+        hidden = self.implementation_nodes & outgoing.keys()
+
+        @cache
+        def visible_exits(start):
+            pending = [start]
+            visited, exits = set(), set()
+            while pending:
+                node = pending.pop()
+                if node not in hidden:
+                    exits.add(node)
+                elif node not in visited:
+                    visited.add(node)
+                    pending.extend(edge["to"] for edge in outgoing[node])
+            return exits
+
+        original = self.edges
+        self.edges = {}
+        branch_routes = {
+            (edge["from"], edge["to"]) for edge in original.values() if edge["kind"] == "branch"
+        }
+        for identifier, edge in original.items():
+            if edge["from"] in hidden:
+                continue
+            if edge["to"] not in hidden:
+                self.edges[identifier] = edge
+                continue
+            branch = edge["kind"] == "branch"
+            if not branch and (edge["from"], edge["to"]) in branch_routes:
+                continue
+            for target in visible_exits(edge["to"]):
+                self.edge(
+                    edge["from"],
+                    target,
+                    "branch" if branch else "control",
+                    label=edge["label"] if branch else "",
+                    condition_ref=edge["condition_ref"] if branch else None,
+                )
+        for identifier in hidden:
+            del self.nodes[identifier]
+        for subflow in self.subflows:
+            subflow["entry"] = sorted(
+                {target for entry in subflow["entry"] for target in visible_exits(entry)}
+            )
 
 
 def _source_ports(node):
@@ -105,11 +199,50 @@ def _source_ports(node):
     return sorted(sources)
 
 
-def project_diagram(model, *, final):
+def project_diagram(model, *, final, diagram_labels=None):
     view = _Projection(model, final)
+    diagram_labels = diagram_labels or {}
+    step_labels = diagram_labels.get("steps", {})
+    port_labels = diagram_labels.get("ports", {})
+    names = {}
+    for index, (path, node) in enumerate(sorted(step_paths(model)), start=1):
+        base = TASKS.get(getattr(node, "capability", None))
+        names[path] = step_labels.get(path) or (
+            base[0] if base else f"{STEP_LABELS[node.kind]} {index}"
+        )
     policy = model.quality_contract.get("execution_review", {})
     checks = policy.get("critical_steps", {}) if final else {}
     strict = policy.get("mode") == "stop_on_error"
+
+    def source_label(source, prefix):
+        ref = parse_reference(source)
+        if ref.scheme == "artifact":
+            if ref.port in port_labels:
+                return port_labels[ref.port]
+            name = names[prefix + ref.owner]
+            return f"{name}的輸出資料"
+        return port_labels.get(ref.owner, "輸入資料")
+
+    def predicate_label(condition, prefix, *, redacted=False):
+        source = source_label(condition.source, prefix)
+        if condition.field:
+            source += "的" + port_labels.get(condition.field, "判斷欄位")
+        comparison = {"equals": "等於", "less_than": "小於", "greater_than": "大於"}[condition.op]
+        if redacted:
+            value = "本機來源判斷值"
+        elif isinstance(condition.value, bool):
+            value = "是" if condition.value else "否"
+        else:
+            value = json.dumps(condition.value, ensure_ascii=False)
+        return f"{source} {comparison} {value}"
+
+    def data_edge(start, end, from_port, to_port):
+        source = port_labels.get(from_port)
+        target = port_labels.get(to_port.rsplit("/", 1)[-1])
+        label = (
+            f"{source or '來源資料'} → {target or '接收資料'}" if source or target else "傳遞資料"
+        )
+        view.edge(start, end, "data", label=label, from_port=from_port, to_port=to_port)
 
     def shared(role, label, shape="task"):
         return view.node(
@@ -171,15 +304,11 @@ def project_diagram(model, *, final):
         for node in graph.nodes:
             path = prefix + node.id
             review = checks.get(path, {})
-            base = final and getattr(node, "capability", None) in TASKS
-            owner = "base" if base else "workflow"
-            label = (
-                f"底座 · {TASKS[node.capability][0]} · {path}"
-                if base
-                else f"工作流 · {path}"
-                if final
-                else path
-            )
+            base = getattr(node, "capability", None) in TASKS
+            owner = "base" if final and base else "workflow"
+            label = names[path]
+            if final:
+                label = ("底座 · " if base else "工作流 · ") + label
             if node.kind == "human_review":
                 label += " · 人工等待"
             if review.get("machine"):
@@ -188,9 +317,14 @@ def project_diagram(model, *, final):
                 label += " · 須人工校閱"
             shape = "decision" if node.kind == "switch" or node.kind in ITERATION_KINDS else "task"
             if node.kind == "switch":
-                label += f" · {_predicate_label(node.condition, redacted=imported_node(node.id, model.provenance))}？"
+                predicate = predicate_label(
+                    node.condition, prefix, redacted=imported_node(node.id, model.provenance)
+                )
+                label += f" · {predicate}？"
             elif node.kind == "foreach":
-                label += f" · {node.items} 還有下一項？最多 {node.max_items} 項"
+                label += (
+                    f" · {source_label(node.items, prefix)}還有下一項？最多 {node.max_items} 項"
+                )
             elif node.kind == "repeat_until":
                 label += f" · 可進入下一輪？最多 {node.max_iterations} 輪"
             elif node.kind == "join":
@@ -201,6 +335,8 @@ def project_diagram(model, *, final):
                 }
                 label += f" · {joins[node.policy]}"
             step = view.node(path, label, owner=owner, shape=shape)
+            if not final and base and path not in step_labels:
+                view.implementation_nodes.add(step)
             if node.kind == "switch" and (strict or node.on_error != "route"):
                 action = (
                     "等待人工判斷"
@@ -233,13 +369,11 @@ def project_diagram(model, *, final):
                     parent = reference.owner
                     if strict and routes.get((parent, node.id)) == "error":
                         continue
-                    view.edge(
-                        completed[parent], step, "data", from_port=reference.port, to_port=name
-                    )
+                    data_edge(completed[parent], step, reference.port, name)
                     connected.add(parent)
                 elif reference.scheme == "input":
                     origin = view.endpoint(prefix[:-1]) if prefix else root_input
-                    view.edge(origin, step, "data", from_port=reference.owner, to_port=name)
+                    data_edge(origin, step, reference.owner, name)
             for parent in sorted(dependencies[node.id]):
                 route = routes.get((parent, node.id))
                 if strict and route == "error":
@@ -288,13 +422,8 @@ def project_diagram(model, *, final):
                 origin = (
                     completed[reference.owner] if reference.scheme == "artifact" else root_input
                 )
-                view.edge(
-                    origin,
-                    root_output,
-                    "data",
-                    from_port=reference.port if reference.scheme == "artifact" else reference.owner,
-                    to_port=name,
-                )
+                from_port = reference.port if reference.scheme == "artifact" else reference.owner
+                data_edge(origin, root_output, from_port, name)
 
     def loop(node, path, step):
         each = node.kind == "foreach"
@@ -323,7 +452,10 @@ def project_diagram(model, *, final):
         else:
             finished = view.node(path, "輸出已達標的值", role="exit")
             end_round = view.node(
-                path, _predicate_label(node.condition) + "？", role="round_end", shape="decision"
+                path,
+                predicate_label(node.condition, path + "/") + "？",
+                role="round_end",
+                shape="decision",
             )
             view.edge(
                 end_round, finished, "branch", label="已達標", condition_ref=f"{path}:satisfied"
@@ -362,7 +494,7 @@ def render_mermaid(projection):
         lines.append(f"  {node['id']}{left}{_safe_label(node['label'])}{right}:::{style}")
     for edge in projection["edges"]:
         label = edge["label"]
-        if edge["kind"] == "data":
+        if edge["kind"] == "data" and not label:
             label = f"{edge['from_port']} → {edge['to_port']}"
         arrow = "-.->" if edge["kind"] == "event" else "-->"
         if label:
