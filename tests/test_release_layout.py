@@ -141,7 +141,7 @@ def test_release_manifest_fails_early_when_public_assets_drift(release_copy, cha
                 content = source.read(item)
                 if change == 'readme' and item.filename == 'RoutineKeel/README.md':
                     content = content.replace(path.stem.removeprefix('RoutineKeel-workspace-').encode(), b'0.0.0', 1)
-                if item.filename == 'RoutineKeel/routinekeel-product.json':
+                if item.filename == 'RoutineKeel/product/routinekeel-product.json':
                     manifest = json.loads(content)
                     if change == 'product':
                         manifest['version'] = '0.0.0'
@@ -171,14 +171,19 @@ def test_release_manifest_fails_early_when_public_assets_drift(release_copy, cha
 
 def test_product_manifest_covers_shared_bootstrap_lock_and_wheels():
     with zipfile.ZipFile(full_archive()) as archive:
-        product = json.loads(archive.read('RoutineKeel/routinekeel-product.json'))
+        product = json.loads(archive.read('RoutineKeel/product/routinekeel-product.json'))
         assert product['schema_version'] == 1
         assert product['components']['flow-base'] == product['version']
         assert product['components']['workflow-studio'] == product['version']
         assert len(product['wheels']) == 3
-        assert product['documa_prepare'] == 'flow_base/documa/prepare.py'
-        assert sum(name.startswith('flow_base/documa/documa-0.9.0-cp310-cp310-')
-                   for name in product['files']) == 3
+        assert product['documa']['requirements'] == 'product/locks/documa.txt'
+        assert sum(name.startswith('flow_base/documa/documa-0.9.0-cp312-cp312-')
+                   for name in product['files']) == len(product['documa']['platform_wheels'])
+        if 'windows-arm64' in product['documa']['platform_wheels']:
+            dependency, = product['documa']['bundled_dependencies']
+            lock = archive.read('RoutineKeel/' + product['documa']['requirements']).decode('utf-8')
+            assert dependency.endswith('-cp312-cp312-win_arm64.whl')
+            assert '--hash=sha256:' + product['files'][dependency] in lock
         for name, digest in product['files'].items():
             assert hashlib.sha256(archive.read('RoutineKeel/' + name)).hexdigest() == digest
         requirements = archive.read('RoutineKeel/' + product['requirements']).decode('utf-8')

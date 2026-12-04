@@ -58,8 +58,8 @@ def read_release(directory, version, installation):
             raise ValueError('The receipt does not point to an interpreter inside the isolated installation')
     with zipfile.ZipFile(archive) as bundle:
         names = bundle.namelist()
-        integrated = 'RoutineKeel/routinekeel-product.json' in names
-        locks = [name for name in names if name.endswith(('product-requirements.txt', 'studio-requirements.txt'))]
+        integrated = bool({'RoutineKeel/product/routinekeel-product.json', 'RoutineKeel/routinekeel-product.json'} & names)
+        locks = [name for name in names if name.endswith(('product/locks/runtime.txt', 'product/locks/documa.txt', 'product-requirements.txt', 'studio-requirements.txt'))]
         if not integrated:
             base, = [name for name in names if name.startswith(f'RoutineKeel/flow_base/flow_base-{version}-') and name.endswith('.whl')]
             locks.append(base)

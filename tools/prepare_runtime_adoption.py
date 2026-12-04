@@ -30,7 +30,7 @@ def main(argv=None):
     output.mkdir(parents=True, exist_ok=False)
     extract(archive, output)
     workspace = output / 'RoutineKeel'
-    integrated = (workspace / 'routinekeel-product.json').is_file()
+    integrated = any((workspace / path).is_file() for path in ('product/routinekeel-product.json', 'routinekeel-product.json'))
     seed_cache(args.runtime_cache, workspace / 'flow_base/share_states/packages')
     seed_cache(args.studio_cache, workspace / 'workflow_studio/share_states/packages')
     environment = base_environment()

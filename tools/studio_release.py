@@ -78,7 +78,7 @@ def launcher_files():
 set -eu
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 cd "$HERE"
-if [ -f "$HERE/../routinekeel-product.json" ]; then
+if [ -f "$HERE/../product/routinekeel-product.json" ] || [ -f "$HERE/../routinekeel-product.json" ]; then
   if [ "${1:-}" = '--prepare-only' ]; then
     exec sh "$HERE/../start.sh" "$@"
   fi
@@ -106,7 +106,8 @@ $Arguments = @($args)
 try {
     $Root = $PSScriptRoot
     $Parent = Split-Path -Parent $Root
-    if (Test-Path -LiteralPath (Join-Path $Parent 'routinekeel-product.json') -PathType Leaf) {
+    if ((Test-Path -LiteralPath (Join-Path $Parent 'product/routinekeel-product.json') -PathType Leaf) -or
+        (Test-Path -LiteralPath (Join-Path $Parent 'routinekeel-product.json') -PathType Leaf)) {
         $ProductLauncher = Join-Path $Parent 'start.ps1'
         if ($Arguments.Count -gt 0 -and $Arguments[0] -eq '--prepare-only') {
             & $ProductLauncher @Arguments
