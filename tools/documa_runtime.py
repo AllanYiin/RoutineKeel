@@ -24,7 +24,7 @@ WINDOWS_SOURCE_SHA256 = "b7213049cca3ae6b5e706b3d520489456b62e18922b94549e4caad4
 TIKTOKEN_VERSION = "0.14.0"
 TIKTOKEN_ARM64_WHEEL = f"tiktoken-{TIKTOKEN_VERSION}-cp312-cp312-win_arm64.whl"
 TIKTOKEN_SOURCE_URL = (
-    "https://files.pythonhosted.org/packages/66/62/167a842aa0429d45f5e797354fd4343a96f6043c675c7b8d36e6/"
+    "https://files.pythonhosted.org/packages/source/t/tiktoken/"
     f"tiktoken-{TIKTOKEN_VERSION}.tar.gz"
 )
 TIKTOKEN_SOURCE_SHA256 = "231dec90efcdccf1b565a1416107736f1e09b1a08fe736ef9d6363e626d03874"
