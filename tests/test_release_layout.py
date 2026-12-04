@@ -178,7 +178,12 @@ def test_product_manifest_covers_shared_bootstrap_lock_and_wheels():
         assert len(product['wheels']) == 3
         assert product['documa']['requirements'] == 'product/locks/documa.txt'
         assert sum(name.startswith('flow_base/documa/documa-0.9.0-cp312-cp312-')
-                   for name in product['files']) == 3
+                   for name in product['files']) == len(product['documa']['platform_wheels'])
+        if 'windows-arm64' in product['documa']['platform_wheels']:
+            dependency, = product['documa']['bundled_dependencies']
+            lock = archive.read('RoutineKeel/' + product['documa']['requirements']).decode('utf-8')
+            assert dependency.endswith('-cp312-cp312-win_arm64.whl')
+            assert '--hash=sha256:' + product['files'][dependency] in lock
         for name, digest in product['files'].items():
             assert hashlib.sha256(archive.read('RoutineKeel/' + name)).hexdigest() == digest
         requirements = archive.read('RoutineKeel/' + product['requirements']).decode('utf-8')

@@ -47,7 +47,7 @@ def release_files(name, version):
         return json.load(response)["urls"]
 
 
-def audit(target, locks, wheels, minimums):
+def audit(target, locks, wheels, minimums, bundled_hashes):
     system, sys_platform, machine, platforms = TARGETS[target]
     environment = default_environment()
     environment.update(platform_system=system, sys_platform=sys_platform, platform_machine=machine,
@@ -56,6 +56,11 @@ def audit(target, locks, wheels, minimums):
                        python_full_version="3.12.0", implementation_version="3.12.0")
     tags = set(cpython_tags(python_version=(3, 12), platforms=platforms))
     tags.update(compatible_tags(python_version=(3, 12), interpreter="cp312", platforms=platforms))
+    local = {}
+    for wheel, digest in bundled_hashes.items():
+        name, version, _, wheel_tags = parse_wheel_filename(Path(wheel).name)
+        if tags & wheel_tags:
+            local.setdefault((name, str(version)), set()).add(digest)
     selected = {}
     for requirement, pin, hashes in locks:
         if requirement.marker and not requirement.marker.evaluate(environment):
@@ -64,6 +69,8 @@ def audit(target, locks, wheels, minimums):
         if name in selected:
             raise ValueError(f"{target}: duplicate active lock for {name}")
         selected[name] = pin
+        if hashes & local.get((name, pin), set()):
+            continue
         if not any(
             not item["yanked"] and item["packagetype"] == "bdist_wheel"
             and item["digests"]["sha256"] in hashes
@@ -101,7 +108,8 @@ def main():
             wheels = [*wheels, wheel, *documa["supporting_wheels"]]
             if target.startswith("windows-"):
                 wheels.extend(documa["windows_wheels"])
-        count = audit(target, locks, wheels, minimums)
+        bundled = {name: manifest["files"][name] for name in documa.get("bundled_dependencies", [])} if wheel else {}
+        count = audit(target, locks, wheels, minimums, bundled)
         print(f"{target}: {count} locked wheels, Documa {'included' if wheel else 'unavailable'}")
 
 

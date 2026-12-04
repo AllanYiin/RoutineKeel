@@ -253,7 +253,18 @@ def write_product_assets(workspace, version, channel):
     contracts, = (workspace / "flow_base").glob("routinekeel_contracts-*.whl")
     media, = (workspace / "flow_base").glob("routinekeel_blueprint_media-*.whl")
     wheels = [base_wheel, studio_wheel, contracts]
-    documa = sorted((workspace / 'flow_base/documa').iterdir())
+    documa_root = workspace / 'flow_base/documa'
+    documa = sorted(documa_root.iterdir())
+    tiktoken_arm64 = documa_root / documa_runtime.TIKTOKEN_ARM64_WHEEL
+    arm64 = (documa_root / documa_runtime.wheel_name('win_arm64')).is_file()
+    if arm64 != tiktoken_arm64.is_file() or (channel == 'release' and not arm64):
+        raise ValueError('A Windows ARM64 release requires both native Documa and tiktoken wheels')
+    if arm64:
+        lines = documa_requirements.read_text(encoding='utf-8').splitlines(keepends=True)
+        prefix = f'tiktoken=={documa_runtime.TIKTOKEN_VERSION} '
+        pin, = (index for index, line in enumerate(lines) if line.startswith(prefix) and line.endswith('\\\n'))
+        lines.insert(pin + 1, f'    --hash=sha256:{sha(tiktoken_arm64)} \\\n')
+        documa_requirements.write_text(''.join(lines), encoding='utf-8', newline='\n')
 
     def relative(path):
         return path.relative_to(workspace).as_posix()
@@ -277,7 +288,9 @@ def write_product_assets(workspace, version, channel):
             "windows_wheels": [f"flow_base/documa/{wheel}" for wheel in documa_runtime.PURE_WHEELS
                                if wheel.startswith("win_unicode_console")],
             "platform_wheels": {target: f"flow_base/documa/{documa_runtime.wheel_name(tag)}"
-                                for target, (tag, _) in documa_runtime.WHEELS.items()},
+                                for target, (tag, _) in documa_runtime.WHEELS.items()
+                                if target != 'windows-arm64' or arm64},
+            "bundled_dependencies": [relative(tiktoken_arm64)] if arm64 else [],
             "source_sha256": documa_runtime.WINDOWS_SOURCE_SHA256,
         },
         "files": {relative(path): sha(path) for path in [
@@ -339,8 +352,9 @@ def write_workspace_archive(staging, reports, channel):
         '可另外取得可攜式流程圖分享包，匯入後依接收端環境檢查及重新綁定工具。'
         '[分享包匯入指引](flow_base/blueprint-install.md#沿工作流接續)\n\n'
         '共享執行紀錄與狀態位於 flow_base/share_logs/ 和 flow_base/share_states/。\n\n'
-        '共用 Documa wheel 隨 Windows x64、Linux x64 和 Linux ARM64 發行。'
-        'Windows ARM64 與 Apple Silicon 本機只提供主程式相依套件。'
+        '內附 Documa 的平台由就緒收據的 `result.documa.status` 標明。'
+        '完整發行含 Windows x64／ARM64 與 Linux x64／ARM64 的共用 Documa。'
+        'Apple Silicon 本機提供主程式相依套件。'
         'Intel Mac 仍待符合版本下限的 cryptography wheel。\n', encoding='utf-8')
     write_product_assets(workspace, version, channel)
     output = staging / 'release' / f'RoutineKeel-workspace-{version}.zip'
@@ -388,8 +402,15 @@ def verify_documa_assets(archive, manifest):
     root = 'flow_base/documa/'
     documa = manifest['documa']
     files = manifest['files']
+    arm64 = (root + documa_runtime.wheel_name('win_arm64')) in files
+    tiktoken = root + documa_runtime.TIKTOKEN_ARM64_WHEEL
+    if arm64 != (tiktoken in files) or (manifest['channel'] == 'release' and not arm64):
+        raise ValueError('Missing native Windows ARM64 Documa or tiktoken')
+    if documa.get('bundled_dependencies', []) != ([tiktoken] if arm64 else []):
+        raise ValueError('Unexpected bundled Documa dependencies')
     expected_wheels = {target: root + documa_runtime.wheel_name(tag)
-                       for target, (tag, _) in documa_runtime.WHEELS.items()}
+                       for target, (tag, _) in documa_runtime.WHEELS.items()
+                       if target != 'windows-arm64' or arm64}
     if documa['platform_wheels'] != expected_wheels or documa['version'] != documa_runtime.VERSION:
         raise ValueError('Unexpected Documa runtime wheel matrix')
     pinned = {root + documa_runtime.wheel_name(tag): digest
@@ -404,6 +425,11 @@ def verify_documa_assets(archive, manifest):
     windows = archive.read('RoutineKeel/' + expected_wheels['windows-amd64'])
     with zipfile.ZipFile(io.BytesIO(windows)) as wheel:
         documa_runtime.verify_windows_wheel(wheel)
+    if arm64:
+        with zipfile.ZipFile(io.BytesIO(archive.read('RoutineKeel/' + expected_wheels['windows-arm64']))) as wheel:
+            documa_runtime.verify_windows_wheel(wheel, 'win_arm64')
+        with zipfile.ZipFile(io.BytesIO(archive.read('RoutineKeel/' + tiktoken))) as wheel:
+            documa_runtime.verify_tiktoken_arm64(wheel)
 
 
 def verify_embedded_skills(archive, base_wheel):

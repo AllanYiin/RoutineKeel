@@ -7,6 +7,7 @@ import re
 import shutil
 import subprocess
 import sys
+import sysconfig
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
@@ -140,6 +141,10 @@ def verify_shared_environment(workspace, ready, warm):
     if Path(ready["python"]) != python or not python.is_file():
         raise RuntimeError("Startup did not use the interpreter in the managed product environment")
     documa = ready.get("documa")
+    if sysconfig.get_platform() == "win-arm64" and (
+        ready["fingerprint"].get("target") != "windows-arm64" or not documa or documa["status"] != "ready"
+    ):
+        raise RuntimeError("Windows ARM64 did not prepare its native shared Documa environment")
     if documa and documa["status"] == "ready":
         marker = environment / ".routinekeel-documa"
         if (Path(documa["command"][0]) != python or warm.get("documa") != documa
@@ -443,6 +448,9 @@ def main():
     if ready["version"] != version or warm["version"] != version:
         raise RuntimeError("Product startup receipt version does not match the release archive")
     routes = verify_public_routes(output, workspace, python, env)
+    if ready["fingerprint"].get("target") == "windows-arm64":
+        invoke(output, workspace, "arm64-documa-skill", [str(python), "-I", "-X", "utf8", "-m", "flow_base",
+               "--workspace", str(workspace), "workflow-design", "skill_section", "--section", "mermaid"], env)
     review = verify_draft_approval(output, python, env)
     stream = verify_studio_stream(output, workspace, python, env)
     recovery = verify_recovery(output, workspace, launcher, python, env)
@@ -450,6 +458,7 @@ def main():
         raise RuntimeError("The product created the retired workspace directory")
     write_json(output / "receipt.json", {
         "archive": name, "sha256": sha256, "version": version, "platform": ready["fingerprint"]["platform"],
+        "target": ready["fingerprint"].get("target"), "documa": ready.get("documa", {}).get("status"),
         "cold_seconds": cold, "restart_seconds": seconds, "generation": ready["generation"],
         "python": str(python), "missing": missing, "public_routes": routes, "draft_review": review,
         "studio_stream": stream, "recovery": recovery,
