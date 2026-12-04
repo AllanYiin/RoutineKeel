@@ -2,10 +2,12 @@
 
 ## SNAPSHOT — 當前狀態
 
-最後更新：2026-12-04T06:09+08:00
+最後更新：2026-12-04T08:01+08:00
 交接狀態：refined
 
 ### 目標與授權範圍
+
+使用者授權推進 RoutineKeel 0.5.0、三平台發行驗收及發布，並於發布時明確同意沿用既有結果、略過長時間驗證。回歸只抽 Windows 50 個不重複案例，禁止整庫回歸。
 
 依 devloop 完成 RK01–RK17 及 Stage 12 本機交付候選。最新候選的原生 CI 與正式發布各依實際授權。目前另外依 devloop 實作純對話正式交付規格。正式原稿外送與扣點另依實際授權。
 
@@ -20,6 +22,8 @@
 使用者改採 Windows 隨機抽樣 50 案。整庫與其他平台測試須取得當次明確授權。
 
 ### 目前進度
+
+PR #28 已合併，兩份 README 改用通用工作流說明。0.5.0 版本、三份鎖檔、整包驗證與發行流程已更新，候選 RC2 已通過包內校驗。PR #29 已合併到 main 471915f4，Windows 抽樣 49 通過、1 跳過。相同候選 ZIP 1c7507c3… 的 Windows、Linux、macOS 整包驗收通過。GitHub Latest 已發布 0.5.0，來源 3846aa24，公開 ZIP 2c80f67c8266… 的封裝、SHA-256 與建置證明已通過本機獨立查驗。
 
 純對話正式交付 Stage 0–2 本機完成，Stage 3 的事故回放、Windows 候選及正式入口通過。原短影音工作已確認 Studio 第 9 版、送交第 11 版；設計第 12 版、補強第 29 版，六項本機 Adapter 通過，五項供應商宿主綁定待補。R4 隔離重播及技能來源已驗。R5 升級回退保留原案與 11 檔。R6 重驗原案 6 個本機 Adapter、13 案通過。原環境仍使用既有安裝。0.4.6 交付候選 bc2fdf3b… 已過 Windows／WSL 整包、各 55 個中斷及 0.4.5 遷移回退。同候選歷史整庫與隔離 CPU Ollama 補驗已對帳，底座 1,305、Studio 597 案均有通過證據。 R6 隔離 Studio 補強第 39 版恢復四項綁定，六項本機資格通過。bc2fdf3b… 正式效能重測維持 adopt_default=false，最新候選公開草稿已在本機備妥。
 
@@ -47,6 +51,7 @@ PR #23 待完整 CI。macOS 來源回歸逾時仍待追查。
 
 ### DECISIONS
 
+- 0.5.0 本次沿用 Windows 50 案與三平台候選驗收，略過重跑與真人走查。正式 ZIP 重新建置、簽發並下載查驗。
 - 0.4.5 公開完整包與 0.4.6 main e7115e4 重建的完整包作效能基準，使用同一個檔案複製工作流測資。
 - Windows 在 C 槽隔離路徑量測，WSL 在 Linux 原生暫存檔案系統；依序測，以降低相互資源干擾。
 - 佇列首筆進度讀取實際持久化步驟事件，另計入列回執時間。空快取離線路徑也比較缺少依賴的拒絕結果。
@@ -92,17 +97,14 @@ PR #23 待完整 CI。macOS 來源回歸逾時仍待追查。
 
 ### 證據索引
 
+- https://github.com/AllanYiin/RoutineKeel/pull/28
+- https://github.com/AllanYiin/RoutineKeel/pull/29
+- https://github.com/AllanYiin/RoutineKeel/actions/runs/47228290830
+- dist/candidate-rk-0.5.0-rc2/release/versions.json
 - docs/specs/reliability-and-release/implementation-plan.md
 - https://github.com/AllanYiin/RoutineKeel/rules/28448960
-- dist/rk-reliability/stage4/verification.md
-- dist/rk-reliability/stage5/verification.md
-- dist/rk-reliability/stage6/verification.md
 - https://github.com/AllanYiin/RoutineKeel/pull/21
 - https://github.com/AllanYiin/RoutineKeel/actions/runs/46614395521
-- dist/rk-reliability/stage7/verification.md
-- dist/rk-reliability/stage8/verification.md
-- dist/rk-reliability/stage9/verification.md
-- dist/rk-reliability/stage10/verification.md
 - docs/specs/reliability-and-release/implementation-verification.md
 - docs/specs/formal-host-delivery/technical.md
 - dist/formal-host-delivery/ 下的 stage0-verification.json、stage0-replay.json、stage1-verification.json、stage3-candidate-progress.json、stage3-incident-replay.json、studio-revised-draft-receipt.json、studio-draft-r9-review.md、studio-r9-confirmation-receipt.json、studio-r11-finalization-receipt.json、studio-r11-media-qualification-receipt.json、stage3-provider-binding-gate.xml
@@ -122,7 +124,6 @@ PR #23 待完整 CI。macOS 來源回歸逾時仍待追查。
 - dist/dynamic-workflow-tools/stage6/windows-r1-suite-summary.json
 - dist/dynamic-workflow-tools/stage7/r2-final-release-pin.json
 - docs/specs/toolanything-integration/verification.md
-- dist/rk-reliability/stage11/ 與 stage12/ 原始收據；逐案定位見上一版快照與文件驗證索引。
 - dist/toolanything-devloop/ 下的 windows-comparison-v3.status、native-comparison-v3.status
 - dist/workflow-free-final-audit.json
 - dist/workflow-free-source-20261204/dist/candidate-product-only-clean-20261204/release/versions.json
@@ -131,6 +132,13 @@ PR #23 待完整 CI。macOS 來源回歸逾時仍待追查。
 - dist/toolanything-devloop/windows-formal-713a3e44-comparison.json
 - dist/candidate-toolanything-windows-handoff-0f10724/handoff-check.json
 - dist/toolanything-devloop/windows-benchmark-receipt-failure-check.json
+- 0.4.6 歷史回歸與 CI 細節見既有可靠性驗證索引及 Devnote 上一份快照備份。
+- https://github.com/AllanYiin/RoutineKeel/actions/runs/47228810046
+- dist/rk050-pr29-sample/sample.json
+- dist/rk050-native-ci/
+- https://github.com/AllanYiin/RoutineKeel/releases/tag/build-3846aa24398f925dc2cc4fd76a026632ed490ae5
+- https://github.com/AllanYiin/RoutineKeel/actions/runs/47232203574
+- dist/rk050-public-release-verification.json
 
 ### VALIDATION
 
@@ -139,23 +147,17 @@ PR #23 待完整 CI。macOS 來源回歸逾時仍待追查。
 - Stage 8 正式簽發資料 — NOT_RUN：本機 gh 離線拒絕未簽發測資，正向政策用替身核對。真實 0.4.6 正式資產仍需 Stage 6 發布授權。
 - Stage 11 Windows 與 WSL 正式效能配對 — FAIL：四份完整 40 對有效配對重算相符。Windows 入列與首筆進度、WSL 首筆進度的 p50 超標；14 組的 p95 均在上限，預設不採用。
 - Stage 12 交付候選 Windows／WSL 產品驗收 — PASS：單一 bc2fdf3b… ZIP 在兩平台離線重啟、CLI／MCP、升級、回退及 TEST_FAILED 公開診斷成功。校驗 1,061 個未變封裝項目及 21 個經審核的差異。
-- Stage 12 交付候選雙平台中斷、真實舊版遷移與黑箱 — PASS：同一 ZIP 在 Windows 與 WSL 各 55 個中斷案例、實際公開 0.4.5 遷移及回退、離線收件均通過。Windows 三個 Python 版本共 21 項 wheel 安裝檢查通過。
-- Stage 12 交付來源的 CI 本機預演 — PASS：本機 patch 對遠端基線 e7115e42 重播得到 66272f5e。959 個實際來源檔核對，同位元 842 個、僅換行格式異同 117 個。乾淨 WSL 原生暫存環境通過三份鎖、Ruff、打包和離線安裝回退。原生 GitHub Linux／macOS CI 仍待授權。
-- Stage 12 Windows 原跳過項的 WSL 補驗 — PASS：已審查來源 66272f5e：底座 1,257 通過、48 跳過，跨宿主一案過；Studio 591 通過，六項 FFmpeg 補跑全過。合併 Windows／WSL 收據並去除重複後，底座 1,288、Studio 597 不重複案例通過，17 個模型選用案另用既有 Gemma 在隔離 CPU Ollama 補跑，全過。
 - 正式交付 Stage 0 — PASS：69 項正常回歸與兩個隔離重現。已核對原始收據與渲染來源指紋，兩份原片維持已刪除。
 - 正式交付 Stage 1 本機 — PASS：53 項最新範圍通過。較早的 62 項含服務測試也全過。CLI／MCP 受管案件、阻擋缺件和原生事件形狀已核對。
 - 正式交付 Stage 2 — PASS：126 項關聯與 25 項最新定向測試，含受信審看後的新 Run、替換來源與竄改清單拒絕。
 - 正式交付 Stage 3 本機 — PASS：兩次回放零正式連結、R2 Windows 整包啟動與回退、已安裝受管案件測試通過。
-- Stage 12 本機最終測例對帳 — PASS：Windows／WSL 與隔離 Ollama 0.40.19 的收據逐案對帳，底座 1,305、Studio 597。早輪 E 槽 37 個失敗留存，同 ID 在兩次 C 槽驗收均通過。原生 CI 與正式簽發仍待授權。
 - Studio 第 9 版確認與第 11 版送交 — PASS：實際答覆已提交，回讀設計第 12 版及同一來源指紋。
 - 短影音本機六項資格 — PASS：原工作補強第 29 版以合成案例及已安裝本機工具重驗，六項均通過。
 - 真實供應商與成片 — BLOCKED：五項缺可核驗的宿主清冊、工具版本與對應回執，素材外送與扣點未授權。
 - R4 至 R6 隔離驗收 — PASS：R4 事故重播與技能來源，R5 19 項升級回歸及原案搬移回退，R6 53 項回歸及原案六個 Adapter 的 13 個案例通過。
 - Stage 12 交付包正式效能採用門檻 — FAIL：bc2fdf3b… 的 Windows A/A 三對佇列失敗，兩個佇列指標無法判定。WSL 佇列首筆進度 p50 為 627.2 ms，高於 620.6 ms。另 24 次診斷重播未重現 Windows 失敗，採用仍停用。
 - R6 Studio 隔離綁定回讀 — PASS：隔離補強第 39 版以原案案例重綁四個 Adapter，六項本機資格通過。原案仍為補強第 29 版，待五項供應商綁定及目標原生桌面交付。
-- 工作流效率及匯入 Stage 0–3 階段測試 — PASS：Windows／WSL 基線與 Stage 1 各 70、47 項。Stage 2 各 54 項。Stage 3 Windows 75 項，WSL 68 項加 6 項，Tk 案轉由 Windows 取得實測。鎖版 Mermaid 離線實際渲染。
 - 工作流效率與 n8n Stage 4–7 — PASS：隔離 n8n 五個案例逐節點對照安裝後 RoutineKeel。Stage 6 兩平台各 615 項 Studio，底座及流程 Windows 1,303 項、WSL 1,293 項通過，環境跳過各 52、61 項。最終候選 2986b4402781 的雙平台安裝、回退及 n8n CLI／MCP 重開通過。
-- PR #22 CI 與同來源本機檢查 — FAIL：15 成功、3 失敗、1 取消、1 跳過。必要檢查、9 格 wheel、三平台整包及 Linux／Windows 來源通過。Studio 三平台格式失敗，測試未執行，本機同樣需格式化 7 檔。macOS 來源達 30 分鐘上限取消。
 - 動態工具 Stage 0–5 — PASS：逐階段收據已列於 docs/specs/cache-aware-dynamic-tools/verification.md。Windows 與 WSL 通過相對應的功能及回歸。
 - 動態工具雙宿主 — PASS：Codex App Server 在斷網 WSL 使用真實 MCP，Claude Code 在 Windows 使用本機模型替身，兩者完成複製流程。
 - 動態工具 Stage 6 候選及查詢延遲 — PASS：21 檔裝包來源相符。候選 6a191823…，250 筆清冊 Windows p95 199.77 ms／WSL 44.35 ms。
@@ -169,11 +171,15 @@ PR #23 待完整 CI。macOS 來源回歸逾時仍待追查。
 - 產品封裝移除舊流程 — PASS：單一產品 ZIP，SHA-256 f7d1e1e58060…，掃描 1534 個內外層項目。實際收據見 dist/workflow-free-final-audit.json。
 - Windows 整包啟動檢查 — FAIL：隔離探測的完整啟動逾時。離線補跑已安裝服務套件，產品自檢仍逾時。CLI 回讀清冊為空。
 - Windows 隨機抽樣回歸 — PASS：種子 7286890311838112848。抽出 50 案，47 通過、3 跳過、0 失敗。重算抽樣一致。
-- GitHub Windows 抽樣觸發路徑 — NOT_RUN：YAML 與觸發條件已本機靜態驗證，尚未推送或執行 GitHub Actions。
 - ToolAnything Windows 正式效能 — PASS：713a3e44… 的 A/A、批次與同槽單次全過。見整合驗證。
 - ToolAnything 交接候選封裝 — PASS：e86d5141… 的 manifest、包內指引及四個 wheel 內容比對通過。
 - ToolAnything Windows 量測失敗收據 — PASS：正常配對、次臂失敗及安裝中斷通過。
 - ToolAnything Windows 正式效能補測 — FAIL：保留跨槽單次超標及較早 A/A 超標的歷史收據。
+- 0.5.0 Windows 候選封裝 — PASS：RC2 產品 ZIP cdc97e4a… 及封裝清單通過；Documa 目標 wheel 或 Studio 內建技能遺漏均被拒絕。三份鎖檔與 Ruff 檢查通過。
+- 0.5.0 Windows 抽樣 — PASS：GitHub run 47228290830 收據，種子 11095458090124564709，49 通過、1 跳過。
+- 0.5.0 三平台候選整包 — PASS：GitHub run 47228810046 三個平台同一 SHA-256，Documa 在 Windows、Linux 為 ready，macOS 為 unsupported_platform。
+- 0.5.0 RC1 本機 Windows 冷啟動 — FAIL：E 槽隔離環境 start.ps1 --prepare-only 在 600 秒逾時；相同版本的 GitHub Windows 整包及 Documa 啟動通過，兩份 ZIP 指紋各自留存。
+- 0.5.0 正式 GitHub 發行 — PASS：GitHub run 47232203574。實際公開 ZIP、版本清單與 SHA256SUMS 的建置簽章均通過獨立信任根查驗。
 
 # HISTORY
 
@@ -1890,3 +1896,31 @@ Windows 驗收已按 AC-01 至 AC-07 對帳。量測器新增逐臂收據與失�
 <!-- devnote-review:87c93a45c41cdfd15dac8ce6 -->
 
 依時間與主題提交 Windows 50 案抽樣及 CI（ad9fb11）、ToolAnything 效能驗證工具（f1ff066）、Windows 驗收與候選交付文件（8cd7a31）。WSL、Linux 與 macOS 維持延期。
+
+
+## [2026-12-04T07:35+08:00] 0.5.0 候選及發行前 CI
+
+<!-- devnote-review:7580d095ce512f010d170137 -->
+
+核對通用說明 PR #28 已合併。0.5.0 候選包含四個產品 wheel、四份內建技能及固定 Documa 資產。PR #29 已開始發行前檢查。正式發行尚待實際驗收。
+
+
+## [2026-12-04T07:39+08:00] 0.5.0 合併與候選驗收
+
+<!-- devnote-review:a51c53f38bd7d86662e66b5d -->
+
+PR #29 已合併，Windows 50 案抽樣與同 ZIP 三平台整包驗收通過。正式發布待本版真人走查回報。
+
+
+## [2026-12-04T07:39+08:00] 0.5.0 本機冷啟動補記
+
+<!-- devnote-review:64bfea93c6e9bb1d7949e858 -->
+
+保留 RC1 本機 Windows 冷啟動逾時證據及通過的原生 GitHub 候選收據。
+
+
+## [2026-12-04T08:01+08:00] 0.5.0 正式發布及公開資產查驗
+
+<!-- devnote-review:486a3c894ab420cc6f9d4303 -->
+
+使用者授權略過長時間驗證。PR #32 將單次發布綁定已通過的來源與收據。0.5.0 已公開為 Latest，實際 ZIP SHA-256 2c80f67c8266d396d75d589ac4c2e54204c3c83a73f5d6a76b82b7a8de99185f，包內校驗與建置簽章通過。
