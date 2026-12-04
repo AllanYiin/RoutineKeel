@@ -229,10 +229,12 @@ def research_requests(variables):
     ]
 
 
-def draft_presentation(graph, *, diagram_labels=None):
+def draft_presentation(graph, *, diagram_labels=None, previous=None):
     model, _ = validate_blueprint(graph)
     steps, variables, tools = inventory(model)
-    projection = project_diagram(model, final=False, diagram_labels=diagram_labels)
+    projection = project_diagram(
+        model, final=False, diagram_labels=diagram_labels, previous=previous
+    )
     return {
         "presentation_version": PRESENTATION_VERSION,
         "diagram": render_mermaid(projection),
@@ -620,11 +622,15 @@ def final_presentation(repository, proposal, review):
     if "lineage" in proposal:
         composed["provenance"]["lineage"] = proposal["lineage"]
     final, _ = validate_blueprint(composed)
+    draft = proposal["draft_design"]
     projection = project_diagram(
-        final, final=True, diagram_labels=proposal["draft_design"].get("diagram_labels")
+        final,
+        final=True,
+        diagram_labels=draft.get("diagram_labels"),
+        previous=draft.get("projection"),
     )
     presentation = {
-        "draft_diagram": proposal["draft_design"]["diagram"],
+        "draft_diagram": draft["diagram"],
         "final_diagram": render_mermaid(projection),
         "projection": projection,
         "base_steps": design_steps(final),

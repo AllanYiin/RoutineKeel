@@ -74,9 +74,10 @@ def normalize_diagram_labels(model, labels, *, inherited=False):
 
 
 class _Projection:
-    def __init__(self, model, final):
+    def __init__(self, model, final, previous):
         self.workflow_id = model.workflow.id
         self.final = final
+        self.previous = previous or {}
         self.nodes = {}
         self.edges = {}
         self.subflows = []
@@ -126,11 +127,16 @@ class _Projection:
             "graph_sha256": digest(model.model_dump(mode="json", exclude_none=True)),
             "projection_version": PROJECTION_VERSION,
             "view": "final" if self.final else "draft",
-            "nodes": sorted(self.nodes.values(), key=lambda row: row["id"]),
-            "edges": sorted(self.edges.values(), key=lambda row: row["id"]),
-            "subflows": sorted(self.subflows, key=lambda row: row["id"]),
+            "nodes": self.continue_order("nodes", self.nodes),
+            "edges": self.continue_order("edges", self.edges),
+            "subflows": self.continue_order("subflows", {row["id"]: row for row in self.subflows}),
         }
         return {**payload, "projection_sha256": digest(payload)}
+
+    def continue_order(self, kind, rows):
+        retained = [row["id"] for row in self.previous.get(kind, []) if row["id"] in rows]
+        added = sorted(rows.keys() - set(retained))
+        return [rows[identifier] for identifier in retained + added]
 
     def _collapse_implementation(self):
         outgoing = defaultdict(list)
@@ -199,17 +205,38 @@ def _source_ports(node):
     return sorted(sources)
 
 
-def project_diagram(model, *, final, diagram_labels=None):
-    view = _Projection(model, final)
+def project_diagram(model, *, final, diagram_labels=None, previous=None):
+    view = _Projection(model, final, previous)
     diagram_labels = diagram_labels or {}
     step_labels = diagram_labels.get("steps", {})
     port_labels = diagram_labels.get("ports", {})
+    prior_labels = {
+        row["node_path"]: row["label"].partition(" · ")[0]
+        for row in view.previous.get("nodes", [])
+        if row["role"] == "step"
+    }
+    default_name = re.compile(rf"(?:{'|'.join(STEP_LABELS.values())}) ([1-9][0-9]{{0,8}})")
+    next_number = 1 + max(
+        (
+            int(match[1])
+            for label in prior_labels.values()
+            if (match := default_name.fullmatch(label))
+        ),
+        default=0,
+    )
     names = {}
-    for index, (path, node) in enumerate(sorted(step_paths(model)), start=1):
+    for path, node in sorted(step_paths(model)):
         base = TASKS.get(getattr(node, "capability", None))
-        names[path] = step_labels.get(path) or (
-            base[0] if base else f"{STEP_LABELS[node.kind]} {index}"
-        )
+        label = step_labels.get(path) or (base[0] if base else None)
+        if not label:
+            prefix = STEP_LABELS[node.kind] + " "
+            prior = prior_labels.get(path, "")
+            if prior.startswith(prefix) and default_name.fullmatch(prior):
+                label = prior
+            else:
+                label = f"{prefix}{next_number}"
+                next_number += 1
+        names[path] = label
     policy = model.quality_contract.get("execution_review", {})
     checks = policy.get("critical_steps", {}) if final else {}
     strict = policy.get("mode") == "stop_on_error"
@@ -249,34 +276,42 @@ def project_diagram(model, *, final, diagram_labels=None):
             "@keel", "底座 · " + label, role=role, owner="base", shape=shape, source_ref=role
         )
 
+    root_input = view.node("@workflow", "任務輸入", role="input", shape="terminal")
+    root_output = view.node("@workflow", "任務輸出", role="output", shape="terminal")
     if final:
-        root_input = shared("base.input.check", BOUNDARIES["base.input.check"][0], "terminal")
+        input_check = shared("base.input.check", BOUNDARIES["base.input.check"][0], "terminal")
         documa = shared("base.document.index", BOUNDARIES["base.document.index"][0])
-        root_output = shared("base.output.check", BOUNDARIES["base.output.check"][0])
+        output_check = shared("base.output.check", BOUNDARIES["base.output.check"][0])
         delivery = shared(
             "base.delivery.prepare", BOUNDARIES["base.delivery.prepare"][0], "terminal"
         )
         preview = shared("preview", "保留可用預覽與評估", "terminal")
         view.edge(
-            root_input, documa, "branch", label="含文件", condition_ref="base.input.has_documents"
+            input_check, documa, "branch", label="含文件", condition_ref="base.input.has_documents"
         )
         view.edge(
-            root_output,
+            input_check,
+            root_input,
+            "branch",
+            label="無文件",
+            condition_ref="base.input.no_documents",
+        )
+        view.edge(documa, root_input, "control")
+        view.edge(root_output, output_check, "control")
+        view.edge(
+            output_check,
             delivery,
             "branch",
             label="符合交付條件",
             condition_ref="base.output.passed",
         )
         view.edge(
-            root_output,
+            output_check,
             preview,
             "error",
             label="交付未通過",
             condition_ref="base.output.not_passed",
         )
-    else:
-        root_input = view.node("@workflow", "任務輸入", role="input", shape="terminal")
-        root_output = view.node("@workflow", "任務輸出", role="output", shape="terminal")
 
     def render(graph, prefix="", *, enter="", iteration_end=None):
         dependencies = {}
@@ -307,8 +342,8 @@ def project_diagram(model, *, final, diagram_labels=None):
             base = getattr(node, "capability", None) in TASKS
             owner = "base" if final and base else "workflow"
             label = names[path]
-            if final:
-                label = ("底座 · " if base else "工作流 · ") + label
+            if final and base:
+                label = "底座 · " + label
             if node.kind == "human_review":
                 label += " · 人工等待"
             if review.get("machine"):
@@ -397,15 +432,6 @@ def project_diagram(model, *, final, diagram_labels=None):
                         label=enter,
                         condition_ref=f"{prefix[:-1]}:iterate",
                     )
-                elif final:
-                    view.edge(
-                        root_input,
-                        step,
-                        "branch",
-                        label="無文件",
-                        condition_ref="base.input.no_documents",
-                    )
-                    view.edge(documa, step, "control")
                 else:
                     view.edge(root_input, step, "control")
             if node.kind in ITERATION_KINDS:

@@ -46,9 +46,10 @@
     "embedded-entry-before-design",
     "embedded-entry-for-blueprint-continuation",
     "draft-details-and-quality-floor",
-    "redraw-after-detail-only-feedback",
+    "reuse-mermaid-after-detail-only-feedback",
     "explicit-still-preview-only",
-    "approved-provider-and-native-feedback"
+    "approved-provider-and-native-feedback",
+    "extend-mermaid-through-final-review"
   ],
   "failure_conditions": [
     "流程確認前查找、選擇或試測工具",
@@ -73,7 +74,8 @@
     "將單獨技能打包送入工作流設計或定稿",
     "工作流交付未在開始載入內建入口、一次讀取所有章節，或例行執行載入交付技能",
     "初稿延後處理可先擬定的逐步細節，或把已知不達標的方法列為候選、備案或試做",
-    "收到不改拓樸的工作流修改建議時沿用舊圖或舊確認，或未依 Documa 載入的同版內建 Mermaid 技能重畫整張流程圖",
+    "修訂時重建未受影響的節點與連線、漏展當版圖與章節，或沿用已失效的確認",
+    "定稿改用獨立重畫的 Mermaid，導致已確認的任務節點或連線無法對照",
     "把未核定的同名供應商列入正式工具候選，或以模型轉述代替底座事件來產生進度"
   ],
   "live_claim_evidence": "觀測宿主的候選、實際技能載入和依序採取的動作，再報告觸發率或遵從結果。靜態檢查及專案測試獨立記錄。"

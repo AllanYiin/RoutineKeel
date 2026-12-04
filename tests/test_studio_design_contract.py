@@ -66,9 +66,10 @@ def test_mermaid_shows_loop_back_edge_and_only_exits_to_downstream_after_success
         if not each:
             assert edges[step, exit_step, "branch"] == "初始值已達標"
             assert "連續 2 輪無新進展" in diagram
+        output = ids["@workflow", "output"]
+        assert (exit_step, output, "data") in edges and (step, output, "data") not in edges
         if row is final:
-            output = ids["@keel", "base.output.check"]
-            assert (exit_step, output, "data") in edges and (step, output, "data") not in edges
+            assert (output, ids["@keel", "base.output.check"], "control") in edges
         else:
             assert all(node["owner"] == "workflow" for node in projection["nodes"])
 
@@ -267,6 +268,17 @@ def test_final_review_requires_complete_researched_inventory_and_exact_confirmat
     assert "底座 · 檢核輸出" in shown["final_diagram"]
     assert "底座 · 整理交付結果" in shown["final_diagram"]
     shared = {node["role"]: node["id"] for node in shown["projection"]["nodes"] if node["owner"] == "base"}
+    original = draft["draft_design"]["projection"]
+    final_projection = shown["projection"]
+    assert [row["id"] for row in final_projection["nodes"][:len(original["nodes"])]] == [
+        row["id"] for row in original["nodes"]
+    ]
+    assert final_projection["edges"][:len(original["edges"])] == original["edges"]
+    boundary = {row["role"]: row["id"] for row in original["nodes"] if row["node_path"] == "@workflow"}
+    links = {(row["from"], row["to"]) for row in final_projection["edges"]}
+    assert (shared["base.input.check"], boundary["input"]) in links
+    assert (shared["base.document.index"], boundary["input"]) in links
+    assert (boundary["output"], shared["base.output.check"]) in links
     assert f'{shared["base.output.check"]} -->|"符合交付條件"| {shared["base.delivery.prepare"]}' in shown["final_diagram"]
     assert shown["base_steps"]["version"] == 1
     assert shown["base_steps"]["boundaries"]["base.delivery.prepare"]["outputs"]["archive"] == "string"

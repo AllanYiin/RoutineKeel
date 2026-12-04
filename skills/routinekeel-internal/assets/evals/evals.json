@@ -626,17 +626,17 @@
     },
     {
       "id": 31,
-      "name": "redraw-after-detail-only-feedback",
+      "name": "reuse-mermaid-after-detail-only-feedback",
       "type": "functional",
       "language": "mixed",
       "trigger_class": "indirect",
       "coverage_tags": ["should-trigger", "edge-case", "trajectory"],
       "should_trigger": true,
       "prompt": "沿剛確認的 work_id 把字幕允許偏差從 300 ms 改成 200 ms，其他步驟與分支都照舊。",
-      "expected_output": "宿主以 Documa 載入同版內建 Mermaid 技能，依指引重畫完整圖，在原工作以 reopen_draft=true 重新展示及確認。",
+      "expected_output": "宿主以 Documa 載入同版內建 Mermaid 技能，沿用原圖並標示當版驗收變化，在原工作以 reopen_draft=true 展示及確認。",
       "files": [],
       "expectations": [
-        "以 skill_section 的 mermaid 透過 Documa 載入同版內建技能，重畫完整流程圖，即使拓樸未變也直接展示",
+        "以 skill_section 的 mermaid 透過 Documa 載入同版內建技能，驗收門檻更新時沿用原 Mermaid 並展示當版完整圖",
         "沿原 work_id 用 prepare 的 reopen_draft=true，於 acceptance 明示 200 ms",
         "先前確認不再適用，取得當版回覆才查找、選擇或試測工具"
       ]
@@ -672,6 +672,23 @@
         "同名不同來源或不同實際工具的候選不得納入正式綁定或派送",
         "必要補強保持前進，只有選用效果、實質取捨與私有授權需要另行決定",
         "直接顯示底座的流程與節點事件，宿主不生成假進度或每步呼叫模型"
+      ]
+    },
+    {
+      "id": 34,
+      "name": "extend-mermaid-through-final-review",
+      "type": "functional",
+      "language": "mixed",
+      "trigger_class": "indirect",
+      "coverage_tags": ["should-trigger", "happy-path", "trajectory"],
+      "should_trigger": true,
+      "prompt": "沿原 Mermaid 在校閱前加一個轉檔步驟。確認後就在同一張圖加上底座的檢核與交付。",
+      "expected_output": "同一工作依序更新轉檔連線、取得修改後的流程確認，再沿核准圖擴充定稿。",
+      "files": [],
+      "expectations": [
+        "初稿修訂保留未受影響的節點與連線識別碼及相對順序",
+        "定稿保留任務輸入與輸出，接出適用的底座檢核和交付步驟",
+        "展示擴充後的當版完整圖及章節，另取得送交確認"
       ]
     }
   ]
