@@ -2,7 +2,7 @@
 
 ## SNAPSHOT — 當前狀態
 
-最後更新：2026-12-06T16:56+08:00
+最後更新：2026-12-07T00:15+08:00
 交接狀態：refined
 
 ### 目標與授權範圍
@@ -21,7 +21,7 @@
 
 使用者改採 Windows 隨機抽樣 50 案。整庫與其他平台測試須取得當次明確授權。
 
-本輪依使用者確認修改工作流交付規則，並提交、推送至現有 GitHub 分支。
+依 devloop 完成工作流安裝內基礎驗證、執行期核准及實跑補驗。
 
 ### 目前進度
 
@@ -39,7 +39,7 @@ PR #22 已合併。後續草稿 PR #23（8f295418）修正 7 檔 Ruff 格式，G
 
 ToolAnything Windows 功能通過，713a3e44… Windows 三項正式效能全過。交接包 e86d5141… 已封裝。PR 抽樣 CI 已本機提交。
 
-工作流首裝、合併校閱及依實際執行狀態回報已在原始碼實作。本機隔離 CLI 從一次確認、安裝受阻、沿原設計續裝到以正式識別碼執行均通過。
+工作流安裝與驗證 Stage 0–7 本機完成，R3 Windows 整包及以包內 Python 驗證首次安裝與實跑補驗通過。語義選取維持試行。
 
 ### 下一步
 
@@ -53,7 +53,7 @@ ToolAnything 批次採用待同候選 WSL 正式量測獲准並通過。
 
 PR #23 待完整 CI。macOS 來源回歸逾時仍待追查。
 
-工作流交付修正已具本機驗證證據。產品發行或正式工作區升級另依授權處理。
+工作流安裝與驗證 R3 已通過本機候選驗收。發布或正式工作區採用另依當次授權。
 
 ### DECISIONS
 
@@ -146,8 +146,8 @@ PR #23 待完整 CI。macOS 來源回歸逾時仍待追查。
 - https://github.com/AllanYiin/RoutineKeel/releases/tag/build-3846aa24398f925dc2cc4fd76a026632ed490ae5
 - https://github.com/AllanYiin/RoutineKeel/actions/runs/47232203574
 - dist/rk050-public-release-verification.json
-- dist/workflow-design-approval-to-run.json
-- dist/workflow-design-approval-sampled/sample.json
+- docs/specs/workflow-installation-evidence/technical.md
+- dist/workflow-installation-devloop/source-verification.json
 
 ### VALIDATION
 
@@ -180,12 +180,10 @@ PR #23 待完整 CI。macOS 來源回歸逾時仍待追查。
 - ToolAnything Windows 量測失敗收據 — PASS：正常配對、次臂失敗及安裝中斷通過。
 - ToolAnything Windows 正式效能補測 — FAIL：保留跨槽單次超標及較早 A/A 超標的歷史收據。
 - 0.5.0 Windows 候選封裝 — PASS：RC2 產品 ZIP cdc97e4a… 及封裝清單通過；Documa 目標 wheel 或 Studio 內建技能遺漏均被拒絕。三份鎖檔與 Ruff 檢查通過。
-- 0.5.0 Windows 抽樣 — PASS：GitHub run 47228290830 收據，種子 11095458090124564709，49 通過、1 跳過。
 - 0.5.0 三平台候選整包 — PASS：GitHub run 47228810046 三個平台同一 SHA-256，Documa 在 Windows、Linux 為 ready，macOS 為 unsupported_platform。
 - 0.5.0 RC1 本機 Windows 冷啟動 — FAIL：E 槽隔離環境 start.ps1 --prepare-only 在 600 秒逾時；相同版本的 GitHub Windows 整包及 Documa 啟動通過，兩份 ZIP 指紋各自留存。
 - 0.5.0 正式 GitHub 發行 — PASS：GitHub run 47232203574。實際公開 ZIP、版本清單與 SHA256SUMS 的建置簽章均通過獨立信任根查驗。
-- 工作流合併校閱與首次執行 — PASS：隔離 Windows CLI 以一次確認送交，安裝受阻後沿同一工作及候選續裝，取得安裝回執再以正式識別碼執行。
-- 工作流交付修正 Windows 抽樣 — PASS：種子 4099448219270027276，48 通過、2 跳過、0 失敗。
+- 工作流安裝與驗證 R3 — PASS：Windows 50 案全過。同 ZIP 整包啟動、CLI／MCP、升級回退及首次安裝與實跑補驗均通過。
 
 # HISTORY
 
@@ -1937,3 +1935,17 @@ PR #29 已合併，Windows 50 案抽樣與同 ZIP 三平台整包驗收通過。
 <!-- devnote-review:ebec6314f499f97837ca53b2 -->
 
 預設新設計沿同一工作完成首次安裝。加入唯讀工具預檢與合併校閱入口，依實際回執回報準備、排隊及執行狀態。驗證安裝受阻後續裝及首次執行，Windows 抽樣 48 通過、2 跳過。
+
+
+## [2026-12-06T23:18+08:00] 整理安裝內驗證與實跑補驗規格
+
+<!-- devnote-review:97ae522682a5fa24133c667e -->
+
+整理首次安裝、執行時核准費用、實跑補驗及以能力語義選取回歸。技術規格加入六類能力候選與 MCP 連線證據，執行程式待實作。
+
+
+## [2026-12-07T00:15+08:00] 完成工作流安裝與能力驗證 R3 候選
+
+<!-- devnote-review:3a5d61bc3243cdff0e3863ae -->
+
+底座在安裝內批次驗證，實際派送前確認費用，正式交付逐項補驗。Windows 同一批 50 案全過，含本機模型。R3 候選 SHA-256 28fc56848ce68289862ef9733193a73e21977aefbb9b1a60d46d3dda461d5995，整包及正式入口驗收通過。語義抽樣保持試行。
