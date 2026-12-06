@@ -23,61 +23,23 @@
 
 ## 發布位置
 
-本目錄是可審閱的 Wiki 原稿，不代表 GitHub Wiki 已發布。查核時倉庫 `has_wiki=true`，但 Wiki URL 返回專案首頁、Wiki Git clone 未取得內容，網頁端未登入。完成首次 Wiki 建立及具備對應登入／Git 存取後，可發布以下頁面。
+本目錄是可審閱的 Wiki 原稿。請透過 PR 修改，合併至 `main` 後由 [Publish Wiki](../../.github/workflows/publish-wiki.yml) 發布到 [GitHub Wiki](https://github.com/AllanYiin/RoutineKeel/wiki)。修改本目錄或發布 workflow 會觸發同步，也可在 Actions 的 **Publish Wiki** 選擇 `main` 手動執行。
 
-保留 `Home.md`、`_Sidebar.md`、`_Footer.md` 的檔名；其他頁面的檔名也是 Wiki 頁面名稱。此 README 只供原稿維護，不發布為 Wiki 頁面。
+首次發布前，請以有 Wiki 編輯權限的 GitHub 帳號開啟 Wiki 分頁並儲存 `Home`，讓 GitHub 建立 `RoutineKeel.wiki.git`。若 workflow 已因缺少首頁而失敗，建立首頁後可手動重跑。
 
-### 將原稿轉成 Wiki 連結
+保留 `Home.md`、`_Sidebar.md`、`_Footer.md` 的檔名。其他頁面的檔名也是 Wiki 頁面名稱。此 README 只供原稿維護。
 
-原稿使用一般 Markdown 的相對 `.md` 連結，便於在 repository／PR 閱讀；GitHub Wiki 的頁面連結改用不含 `.md` 的名稱。以下完整 Python 程式只匯出到新的本機目錄，不連網、不提交，也不覆寫既有目錄。
+發布時會以 `main` 原稿更新同名頁面，並透過 Wiki Git 裡的 `.routinekeel-wiki-pages` 記錄已同步的頁面。原稿刪除或改名時，Action 只會清理先前同步過的頁面。首次同步前請先將需要保留的同名 Wiki 修改合併回原稿。每次發布都保留 Wiki Git 歷史，內容相同時略過提交。
 
-將程式另存為 `export_routinekeel_wiki.py`：
+### 本機預覽
 
-```python
-import argparse
-import re
-from pathlib import Path
-
-
-def main():
-    parser = argparse.ArgumentParser(description="Export RoutineKeel Wiki Markdown")
-    parser.add_argument("--source", type=Path, required=True)
-    parser.add_argument("--output", type=Path, required=True)
-    args = parser.parse_args()
-    source = args.source.resolve(strict=True)
-    files = sorted(p for p in source.glob("*.md") if p.name != "README.md")
-    if not files or not (source / "Home.md").is_file():
-        parser.error("Source must contain Home.md and Wiki Markdown pages")
-    pages = {p.stem for p in files}
-    converted = {}
-    pattern = re.compile(r"\]\(([A-Za-z0-9_-]+)\.md(#[^)]*)?\)")
-
-    def replace_link(match):
-        if match[1] not in pages:
-            raise ValueError(f"Unknown Wiki page: {match[1]}")
-        return f"]({match[1]}{match[2] or ''})"
-
-    for path in files:
-        converted[path.name] = pattern.sub(replace_link, path.read_text(encoding="utf-8"))
-    args.output.mkdir(parents=True, exist_ok=False)
-    for name, content in converted.items():
-        (args.output / name).write_text(content, encoding="utf-8")
-    print(f"Exported {len(converted)} pages to {args.output.resolve()}")
-
-
-if __name__ == "__main__":
-    main()
-```
-
-從儲存庫根目錄執行，`../RoutineKeel-wiki-export` 必須尚未存在：
+預覽與 Action 共用 [匯出程式](export_wiki.py)。程式會移除頁間連結的 `.md` 副檔名，保留頁內錨點與原有完整網址。Action 另用 `--wiki-url` 產生 Wiki 絕對連結。從儲存庫根目錄執行，輸出路徑須為新目錄。
 
 ```text
-python export_routinekeel_wiki.py --source docs/wiki --output ../RoutineKeel-wiki-export
+python docs/wiki/export_wiki.py --source docs/wiki --output ../RoutineKeel-wiki-export
 ```
 
-先在 GitHub Wiki 建立首次 Home 頁，再以有權限的身分 clone `https://github.com/AllanYiin/RoutineKeel.wiki.git`。檢查既有頁面與差異後，將匯出檔放入 Wiki checkout，提交並推送。若已有同名內容，先比較再整合，避免直接蓋掉他人修改。
-
-**發布後驗證：** Home、側欄及所有頁面可開啟；頁間連結導向 Wiki；來源連結仍指向固定提交；程式區塊、表格及繁體中文顯示正常。保留 Wiki commit 以供回復。
+發布後從 Actions 摘要取得來源與 Wiki 的 commit，開啟 Wiki 首頁和側欄核對頁面、頁間連結、固定提交的來源連結，以及程式區塊、表格和繁體中文顯示。
 
 ## 維護規則
 
