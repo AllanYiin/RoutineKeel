@@ -34,6 +34,8 @@
 
 續編時先用 `status` 取回目前階段。既有待審工作沿原 `work_id` 讀回版次及已確認的決定，視需要更新提案並在同一輪校閱。查歷史時，以 `history` 的 `revision` 讀取指定版次，或以 `limit`、`after_revision` 和 `through_revision` 分頁。
 
+首次安裝的預設是安裝內驗證基礎能力，正式執行再補驗。可在校閱中明確選擇先試做。安裝後查 `finalization.installation.basic_verification` 及 `finalization.capability_acceptance`。費率可在設計時呈現，付費派送依當次執行正式核准。
+
 草擬優先使用目前專案的訪談及使用者指定來源。需要填補具體缺口或比對時才讀其他案例。案例和交接紀錄供規劃，實際採用仍需現版答覆。補 Adapter、封裝宣告或素材時，先檢查是否仍在已確認範圍。流程、交付、驗收意圖或授權出現實質變動時，展示差異並取得新的確認。
 
 ### 對話範例
