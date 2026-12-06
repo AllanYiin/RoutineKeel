@@ -431,7 +431,10 @@ def verify(ws, key, resolution, cases, *, build_id=None, coverage=None, offline=
                 collect_cases=collect_cases,
             )
         if src.get("blueprint_schema_version") == 2:
-            from ..graph.runtime_environment import basic_verification, binding_environment
+            from ..graph.runtime_environment import (
+                basic_verification,
+                binding_environment,
+            )
 
             evidence["basic_verification"] = basic_verification(
                 ws.root, src["graph"], {"bindings": capability_evidence}, binding_environment(ws.root)

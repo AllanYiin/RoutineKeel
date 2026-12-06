@@ -16,7 +16,10 @@ def check_with_studio(ir, registry, package=None, *, package_bytes=None):
         from routinekeel_contracts.graph import Task
         from routinekeel_contracts.graph_validator import validate_blueprint
         from routinekeel_contracts.models import ToolSignature
-        from routinekeel_contracts.package import read_package_bytes, verify_package_bytes
+        from routinekeel_contracts.package import (
+            read_package_bytes,
+            verify_package_bytes,
+        )
         from routinekeel_contracts.validator import validate_ir
     except ImportError:
         return {"policy_version": POLICY_VERSION, "status": "NOT_RUN", "reason": "缺少必要的契約驗證器"}
