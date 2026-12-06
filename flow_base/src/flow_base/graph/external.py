@@ -30,7 +30,7 @@ def scope_for(session_id, node_id, attempt, binding, values, configuration, *,
         scope["parameters"] = parameters
     if skill_documents:
         scope["skill_documents_hash"] = digest(skill_documents)
-    for key in ("source_id", "provider_tool", "model_profile"):
+    for key in ("source_id", "provider_tool", "model_profile", "pricing"):
         if key in binding:
             scope[key] = binding[key]
     if "model_profile" in scope:

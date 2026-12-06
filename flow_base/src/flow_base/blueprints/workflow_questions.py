@@ -67,7 +67,7 @@ def reviewed_questions(workspace, state, proposal):
         questions.append(_question(
             work_id, "case_strategy", "choice", "這些案例要在何時驗收？", [cases, options],
             options=options, recommended_id=options[-1]["id"], cases=case_review(rows, [])["cases"],
-            cases_hash=digest(cases),
+            cases_hash=digest(cases), required=len(options) == 1,
         ))
     questions.append(_question(
         work_id, "submit_for_finalization", "yes_no", "是否將這一版流程送交工作流定稿？",
@@ -116,6 +116,8 @@ def collect_answers(state, previous, answers):
 def confirmed_choices(questions, recorded):
     choices = []
     for row in questions:
+        if row.get("required") is False and row["key"] not in recorded:
+            continue
         answer = recorded[row["key"]]
         choice = {**answer, "key": row["key"]}
         if "cases_hash" in row:

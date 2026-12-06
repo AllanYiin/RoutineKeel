@@ -124,6 +124,8 @@ def _preflight(service, state, *, advance_search=False):
     )
     report, validated_graph = service._blueprint_readiness(
         key, offline=state["offline"], planning_search=search, tool_snapshot=tool_snapshot,
+        **({"defer_case_acceptance": True}
+           if state.get("case_strategy", {}).get("mode") == "observe_runtime" else {}),
     )
     decisions = {item["node"]: item for item in report.get("portable_decisions", [])}
     graph = validated_graph if state["blueprint_schema_version"] == 2 else None
@@ -275,6 +277,7 @@ def _preflight(service, state, *, advance_search=False):
     if graph is not None:
         from .adapter_development import work_orders
 
+        updated["basic_verification"] = report.get("basic_verification")
         updated["binding_plan"] = binding_options.binding_plan(
             gaps, state.get("binding_selections", {}), decisions.values()
         )
@@ -563,6 +566,18 @@ def _apply_workflow_choices(service, current, origin, *, reuse_review=False):
     from .workflow_questions import tool_option_scope
 
     changes, selections, reviewed_texts = [], [], {}
+    review = current.get("case_review", {})
+    if (reuse_review and origin.get("finalization_receipt_id") and current["intent"] == "install"
+            and review.get("scope_hash") and review.get("default_strategy") != "synthetic_trial"
+            and current["workflow_id"] not in service.workspace.discover(read_only=True)
+            and not current.get("case_strategy") and current.get("trial", {}).get("outcome") != "failed"
+            and all(answer["key"] != "case_strategy" for answer in origin["confirmed_choices"])):
+        current = _preflight(service, {
+            **current, "case_strategy": {
+                "mode": "observe_runtime", "scope_hash": review["scope_hash"],
+                "approval_receipt_id": origin["finalization_receipt_id"], "source": "first_install_default",
+            },
+        })
     for answer in sorted(origin["confirmed_choices"], key=lambda row: row["key"] != "case_strategy"):
         key = answer["key"]
         if key == "case_strategy":

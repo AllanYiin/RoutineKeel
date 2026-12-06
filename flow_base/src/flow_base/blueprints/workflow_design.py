@@ -463,6 +463,7 @@ def _view(service, store, state, completion=None, *, observing=False):
         key: completion[key] for key in (
             "status", "revision", "gaps", "binding_plan", "binding_progress", "case_review",
             "case_strategy", "trial_progress", "installation", "update", "adapter_development", "host_dispatch",
+            "basic_verification",
         ) if key in completion
     }
     if state.get("rollback"):
@@ -481,6 +482,12 @@ def _view(service, store, state, completion=None, *, observing=False):
         view["next_action"] = "advance"
     if completion["status"] == "verified":
         evidence["installation"] = {"status": "pending" if state.get("installation_approval") else "not_requested"}
+    if scope := evidence.get("installation", {}).get("capability_acceptance"):
+        from ..graph.execution_evidence import progress
+
+        evidence["capability_acceptance"] = progress(
+            service.workspace.runtime, scope["plan_sha256"], scope["required_nodes"], scope.get("equivalent_nodes")
+        )
     if state["status"] == "finalizing" and evidence.get("trial_progress", {}).get("worker_alive") is False:
         view["next_action"] = "advance"
     if state["status"] in {"finalizing", "finalized"}:
@@ -1148,7 +1155,7 @@ def workflow_design(service, operation, work_id=None, payload=None):
                 raise FlowError("REVISION_CONFLICT", "送交決定與已保存的回覆不同，請先更新答案。")
             questions = [row for row in state["questions"] if row["kind"] == "choice"]
             if body["decision"] == "approve":
-                require(all(row["key"] in recorded for row in questions),
+                require(all(row["key"] in recorded or row.get("required") is False for row in questions),
                         "請在送交定稿前完成本版工具及驗收方式的選擇。")
             host_approval = _design_host_approval(service, state, operation, request_hash, body["user_text"])
             approved, studio_revision, handoff = _studio_handoff(

@@ -186,6 +186,8 @@ def design_preflight(proposal, workspace, *, tool_snapshot=None):
         "capability_gaps": readiness["gaps"],
         "build_gaps": readiness["build_gaps"],
         "binding_environment": readiness["binding_environment"],
+        **({"basic_verification": readiness["basic_verification"]}
+           if "basic_verification" in readiness else {}),
     }
     workflow_submission = proposal.get("workflow_submission")
     if workflow_submission:

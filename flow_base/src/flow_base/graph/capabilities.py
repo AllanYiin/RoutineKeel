@@ -306,6 +306,10 @@ def resolve_task(node, workspace, *, offline=False, catalog=None):
         description.update(provider="desktop_host", tool=node.capability)
         resources = description.get("resources") or {}
         from .model_budget import batch_rule
+        from .pricing import pricing_observation
+
+        if pricing := pricing_observation(record):
+            description["pricing"] = pricing
 
         if batch_rule(resources, description["inputs"]) and (
             record.get("kind") == "native" or record.get("network") or "model_budget" in description["inputs"]

@@ -15,7 +15,7 @@ from .production_provenance import (
     requires_design_review,
 )
 from .records import check_source_import
-from .runtime_environment import binding_environment, runtime_mismatch
+from .runtime_environment import basic_verification, binding_environment, runtime_mismatch
 
 
 def verify_pattern_admission(graph, workspace):
@@ -30,7 +30,8 @@ def verify_pattern_admission(graph, workspace):
         require(receipt.get("verified") is True, "缺少目前有效的 Pattern 與 Pack 資格。")
 
 
-def preflight_graph(graph, workspace, *, offline=False, planning_search=None, tool_snapshot=None):
+def preflight_graph(graph, workspace, *, offline=False, planning_search=None, tool_snapshot=None,
+                    defer_case_acceptance=False):
     environment = binding_environment(workspace)
     if environment["status"] == "mismatch":
         return {
@@ -39,7 +40,7 @@ def preflight_graph(graph, workspace, *, offline=False, planning_search=None, to
             "binding_environment": environment, "fingerprint": environment["runtime_id"],
         }
     resolved = resolve_graph(graph, workspace, offline=offline, planning_search=planning_search,
-                             require_model_measurement=True, tool_snapshot=tool_snapshot)
+                             require_model_measurement=not defer_case_acceptance, tool_snapshot=tool_snapshot)
     cases = graph["quality_contract"].get("golden_cases")
     build_gaps = trial_case_gaps(cases, graph["outputs"])
     if requires_design_review(graph):
@@ -66,6 +67,7 @@ def preflight_graph(graph, workspace, *, offline=False, planning_search=None, to
     return {
         **resolved,
         "binding_environment": environment,
+        "basic_verification": basic_verification(workspace, graph, resolved, environment),
         "status": "blocked" if admission_failed else resolved["status"],
         "build_status": "blocked" if resolved["gaps"] or build_gaps else "ready",
         "build_gaps": build_gaps,
@@ -85,7 +87,9 @@ def build_graph(source, requested, cases, workspace, *, attachments=None, covera
         raise FlowError(gap["code"], gap["reason"], expected_python=gap["expected_python"],
                         actual_python=gap["actual_python"])
     verify_pattern_admission(graph, workspace)
-    resolved = resolve_graph(graph, workspace, offline=offline, require_model_measurement=True)
+    resolved = resolve_graph(
+        graph, workspace, offline=offline, require_model_measurement=deferred_acceptance is None
+    )
     require(
         resolved["status"] == "ready",
         "有未綁定的能力：" + str([g["node"] for g in resolved["gaps"]]),

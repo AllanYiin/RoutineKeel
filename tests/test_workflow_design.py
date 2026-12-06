@@ -999,6 +999,7 @@ def test_plain_text_cli_design_runs_and_exports_the_finalized_workflow(tmp_path,
     assert state["proposal"]["combined_confirmation"] is True
     assert "安裝於目前工作區" in state["proposal"]["review_sections"]["scope"]["display_text"]
     selected = _approval(state)
+    selected["answers"] = []
     yes = next(question for question in state["questions"] if question["kind"] == "yes_no")
     selected["answers"].append({"question_id": yes["question_id"], "scope_hash": yes["scope_hash"],
                                 "value": True, "user_text": "是，送交工作流定稿"})
@@ -1014,6 +1015,8 @@ def test_plain_text_cli_design_runs_and_exports_the_finalized_workflow(tmp_path,
     assert state["design_stage"] == "ready_to_run"
     assert state["finalization"]["status"] == "installed"
     assert state["finalization"]["installation"]["version"] == state["finalized"]["version"]
+    assert state["finalization"]["case_strategy"]["mode"] == "observe_runtime"
+    assert state["finalization"]["installation"]["basic_verification"]["environment"]["status"] == "ready"
     assert state["answers"]["submit_for_finalization"]["user_text"] == "是，送交工作流定稿"
 
     source = tmp_path / "text.json"
@@ -1023,6 +1026,8 @@ def test_plain_text_cli_design_runs_and_exports_the_finalized_workflow(tmp_path,
     # A cold Windows invocation includes the supervised worker and publication.
     run = cli(tmp_path, "run", "--task", workflow_id, "--input", source, timeout=120)["result"]
     assert run["blueprint"]["outputs"] == {"original": "plain text", "upper": "PLAIN TEXT"}
+    assert run["blueprint"]["capability_acceptance"]["status"] == "fully_verified"
+    assert design("status", work_id)["finalization"]["capability_acceptance"]["status"] == "fully_verified"
     assert not (tmp_path / "blueprints").exists()
 
     preview = design("preview_share", work_id, {"destination": "shares/workflow.zip"})

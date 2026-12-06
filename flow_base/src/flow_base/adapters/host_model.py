@@ -47,6 +47,8 @@ class OllamaBinding(BaseModel):
     endpoint: str = "http://127.0.0.1:11434"
     model: str = Field(pattern=r"^[A-Za-z0-9_.:/-]{1,150}$")
     digest: str = Field(pattern=r"^[a-f0-9]{64}$")
+    quantization_level: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_+-]{1,40}$")
+    size_bytes: int | None = Field(default=None, gt=0)
     device: Literal["cpu", "gpu"] = "cpu"
     max_output_tokens: int = Field(gt=0, le=8192)
     instructions: str = Field(default="", max_length=8000)
@@ -98,8 +100,13 @@ def _models(opener, profile, path):
 
 
 def _identity(opener, profile):
-    return any(row.get("name") == profile["model"] and row.get("digest") == profile["digest"]
-               for row in _models(opener, profile, "/api/tags"))
+    return any(
+        row.get("name") == profile["model"] and row.get("digest") == profile["digest"]
+        and ("quantization_level" not in profile
+             or (row.get("details") or {}).get("quantization_level") == profile["quantization_level"])
+        and ("size_bytes" not in profile or row.get("size") == profile["size_bytes"])
+        for row in _models(opener, profile, "/api/tags")
+    )
 
 
 def _running(opener, profile):

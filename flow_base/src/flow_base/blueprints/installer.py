@@ -430,6 +430,12 @@ def verify(ws, key, resolution, cases, *, build_id=None, coverage=None, offline=
                 deadline=deadline,
                 collect_cases=collect_cases,
             )
+        if src.get("blueprint_schema_version") == 2:
+            from ..graph.runtime_environment import basic_verification, binding_environment
+
+            evidence["basic_verification"] = basic_verification(
+                ws.root, src["graph"], {"bindings": capability_evidence}, binding_environment(ws.root)
+            )
         record = {
             "status": "verified",
             "validation": validation,
@@ -590,7 +596,9 @@ def checked_candidate(ws, dest, expected, *, check_live=True, repair_evidence=Fa
                 "Pattern 回歸候選僅供試做，正式更新須另建工作流版本。")
         verify_pattern_admission(ir, ws.root)
         check_degradation(ws, record["draft_id"], ir["provenance"].get("degraded_delivery"))
-        live = resolve_graph(ir, ws.root, require_model_measurement=True)
+        live = resolve_graph(
+            ir, ws.root, require_model_measurement=not record["evidence"].get("deferred_acceptance")
+        )
         require(
             live["status"] == "ready" and live["bindings"] == bindings,
             "Graph 能力綁定已變更",
@@ -739,6 +747,16 @@ def install(ws, key, build, expected, *, approval=None):
                                 **({"work_id": intent["work_id"]} if "work_id" in intent else {})},
         }
         if pending := record["evidence"].get("deferred_acceptance"):
+            from ..graph.execution_evidence import node_keys, required_nodes
+
             receipt["case_acceptance"] = {"status": "pending_real_runs", "cases": pending["cases"]}
+            with zipfile.ZipFile(io.BytesIO(files[manifest.package])) as wheel:
+                plan = json.loads(wheel.read(manifest.python_module + "/plan.json"))
+            receipt["capability_acceptance"] = {
+                "plan_sha256": record["plan_hash"], "required_nodes": required_nodes(plan),
+                "equivalent_nodes": node_keys(plan, bindings),
+            }
+        if basic := record["evidence"].get("basic_verification"):
+            receipt["basic_verification"] = basic
         atomic_json(receipt_path, receipt)
         return {**receipt, "status": "already_installed" if current else "installed"}

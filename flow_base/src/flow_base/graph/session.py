@@ -482,6 +482,13 @@ class GraphSession(Session):
                 if kind == "authorize_external"
                 else "等待宿主工具回執。",
             )
+            if kind == "authorize_external" and scope.get("pricing"):
+                from .pricing import require_current_price
+
+                try:
+                    require_current_price(scope)
+                except FlowError as error:
+                    task["authorization_hold"] = {"code": error.code, "reason": str(error)}
             if node.get("capability") in MODEL_STEPS:
                 task["instructions"] = {
                     JUDGE: "依 rubric 評估候選成果，回傳 verdict 的 passed、rationale、findings。",
@@ -494,6 +501,12 @@ class GraphSession(Session):
 
     def execute(self, state, node):
         key = node["id"]
+        from .runtime_environment import check_execution_capacity
+
+        check_execution_capacity(
+            self.runtime.workspace_root, state["plan"]["graph"], key,
+            {name for name, record in state["nodes"].items() if record["status"] in {"waiting", "running"}},
+        )
         record = state["nodes"][key]
         bindings = node["inputs"]
         fallback_used = []
@@ -651,6 +664,7 @@ class GraphSession(Session):
             elevated = (
                 binding["side_effect"] == "external"
                 or bool(binding.get("permissions"))
+                or bool(binding.get("pricing"))
                 or (binding.get("resources") or {}).get("cost_micro_usd", 0) > 0
                 or "model_call_batch" in (binding.get("resources") or {})
                 or (binding.get("model_profile") or {}).get("device") == "gpu"
@@ -835,6 +849,13 @@ class GraphSession(Session):
                 "status": "pending_real_runs", "run_id": state.get("run_id"),
                 "cases": acceptance["cases"],
             }
+            if status == "complete" and state.get("run_id"):
+                from .execution_evidence import node_keys, progress, required_nodes
+
+                result["capability_acceptance"] = progress(
+                    self.runtime, state["plan_hash"], required_nodes(state["plan"]),
+                    node_keys(state["plan"], state["bindings"]),
+                )
         if state.get("lineage"):
             lineage = state["lineage"]
             result.update(root_run_id=lineage["root_run_id"], active_run_id=state["run_id"],
@@ -1093,6 +1114,10 @@ class GraphSession(Session):
                 )
             if operation == "authorize":
                 require_production_binding(graph, state["bindings"], node_id=key)
+                if not simulation:
+                    from .pricing import require_current_price
+
+                    require_current_price(task["scope"])
             record["decision"] = {
                 "origin": "desktop_conversation",
                 "task_id": task["id"],
@@ -1119,6 +1144,15 @@ class GraphSession(Session):
             if task.get("claimed"):
                 return self.view(state)
             require_production_binding(graph, state["bindings"], node_id=key)
+            if not simulation:
+                from .pricing import require_current_price
+                from .runtime_environment import check_execution_capacity
+
+                require_current_price(task["scope"])
+                check_execution_capacity(
+                    self.runtime.workspace_root, graph, key,
+                    {name for name, record in state["nodes"].items() if record["status"] in {"waiting", "running"}},
+                )
             from .model_budget import require_verified_budget
 
             try:
@@ -1289,6 +1323,15 @@ class GraphSession(Session):
                     }, budget_conflict=conflict)
                 return self.view(state)
         if receipt["outcome"] == "succeeded":
+            if task["scope"].get("pricing") and not simulation:
+                from .pricing import quote_settled
+
+                if not quote_settled(task["scope"], receipt.get("usage") or {}):
+                    record.update(status="failed", error="RESOURCE_LIMIT", receipt=receipt["provider_receipt"])
+                    del state["pending_tasks"][task["id"]]
+                    state["requests"][request_id] = stamp
+                    self.checkpoint(state, key, "resource_overrun", usage=receipt["usage"])
+                    return self.view(state)
             outputs = receipt["outputs"]
             if resource.get("model_calls", 0) > 0 and (not batched or task.get("delta_count") or receipt.get("stream")):
                 require(
