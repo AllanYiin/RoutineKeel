@@ -377,9 +377,10 @@ def _confirm_draft(service, state):
                    shown_sections=_shown(proposal), user_text="確認這一版流程")
 
 
-def _draft(service, workflow_design_review, intent, *, graph=None, failing_case=False):
+def _draft(service, workflow_design_review, intent=None, *, graph=None, failing_case=False, combined=False):
     state = service.workflow_design("start", payload={
-        "name": "本機流程", "task": "保留原文與大寫", "intent": intent, "request_id": "new-work",
+        "name": "本機流程", "task": "保留原文與大寫", "request_id": "new-work",
+        **({"intent": intent} if intent is not None else {}),
     })
     graph = graph or data_graph()
     graph["quality_contract"]["success_criteria"] = ["保留原文及產生大寫"]
@@ -398,10 +399,17 @@ def _draft(service, workflow_design_review, intent, *, graph=None, failing_case=
         "expected_revision": state["revision"], "request_id": "prepare",
     })
     assert "初稿可進入定稿" not in state["proposal"]["display_text"]
-    state = _confirm_draft(service, state)
+    if combined:
+        preview = service.workflow_design("plan_tools", state["work_id"], {
+            "revision": state["revision"], "preview_only": True,
+        })
+        assert preview["revision"] == state["revision"] and "build_preflight" in preview
+    else:
+        state = _confirm_draft(service, state)
     return service.workflow_design("review", state["work_id"], {
         "review": workflow_design_review(state["proposal"]),
         "expected_revision": state["revision"], "request_id": "review",
+        **({"combined_confirmation": True} if combined else {}),
     })
 
 
@@ -697,6 +705,8 @@ def test_design_submission_delivers_runnable_version(tmp_path, workflow_design_r
     state = _draft(service, workflow_design_review, intent)
     work_id = state["work_id"]
     assert "送交工作流定稿" in state["proposal"]["display_text"]
+    expected_delivery = "安裝於目前工作區" if intent == "install" else "交付已驗證的候選版本"
+    assert expected_delivery in state["proposal"]["review_sections"]["scope"]["display_text"]
     assert state["proposal"]["build_preflight_guidance"]["completion_tool"] == "workflow_design"
     with pytest.raises(FlowError, match="缺少"):
         service.workflow_design("submit_for_finalization", work_id, {**_approval(state), "shown_sections": {}})
@@ -712,6 +722,7 @@ def test_design_submission_delivers_runnable_version(tmp_path, workflow_design_r
         assert finished["finalization"]["case_strategy"]["mode"] == "synthetic_trial"
     assert not (tmp_path / "blueprints").exists()
     assert bool(service.list_workflows()) is (intent == "install")
+    assert finished["design_stage"] == ("ready_to_run" if intent == "install" else "candidate_verified")
     source = tmp_path / "input.json"
     source.write_text(json.dumps({"inputs": {"text": "reply"}}), encoding="utf-8")
     argv = ("workflow-design", "status", "--work-id", work_id)
@@ -931,7 +942,7 @@ def test_host_contract_example_and_paginated_review_use_the_same_scope(tmp_path)
 
     submission = contract["submit_for_finalization_example"]
     submission["work_id"] = start["work_id"]
-    question = reviewed["questions"][0]
+    question = next(row for row in reviewed["questions"] if row["key"] == "submit_for_finalization")
     payload = submission["payload"]
     payload.update(
         expected_revision=reviewed["revision"], proposal_id=reviewed["proposal"]["proposal_id"],
@@ -982,7 +993,11 @@ def test_plain_text_cli_design_runs_and_exports_the_finalized_workflow(tmp_path,
         return cli(tmp_path, *args)["result"]
 
     assert design("host_contract")["fallback"] == "chat_text"
-    state = _draft(SimpleNamespace(workflow_design=design), workflow_design_review, "install")
+    state = _draft(SimpleNamespace(workflow_design=design), workflow_design_review, combined=True)
+    assert state["intent"] == "install"
+    assert state["design_stage"] == "final_review_required" and not state.get("draft_confirmation")
+    assert state["proposal"]["combined_confirmation"] is True
+    assert "安裝於目前工作區" in state["proposal"]["review_sections"]["scope"]["display_text"]
     selected = _approval(state)
     yes = next(question for question in state["questions"] if question["kind"] == "yes_no")
     selected["answers"].append({"question_id": yes["question_id"], "scope_hash": yes["scope_hash"],
@@ -996,15 +1011,17 @@ def test_plain_text_cli_design_runs_and_exports_the_finalized_workflow(tmp_path,
             break
         sleep(0.2)
     assert state["status"] == "finalized", state
+    assert state["design_stage"] == "ready_to_run"
     assert state["finalization"]["status"] == "installed"
+    assert state["finalization"]["installation"]["version"] == state["finalized"]["version"]
     assert state["answers"]["submit_for_finalization"]["user_text"] == "是，送交工作流定稿"
 
     source = tmp_path / "text.json"
     source.write_text(json.dumps({"inputs": {"text": "plain text"}}), encoding="utf-8")
-    version = state["finalized"]["reference"]
-    assert not cli(tmp_path, "plan", "--task", version, "--input", source)["result"]["blocked"]
+    workflow_id = state["finalized"]["workflow_id"]
+    assert not cli(tmp_path, "plan", "--task", workflow_id, "--input", source)["result"]["blocked"]
     # A cold Windows invocation includes the supervised worker and publication.
-    run = cli(tmp_path, "run", "--task", version, "--input", source, timeout=120)["result"]
+    run = cli(tmp_path, "run", "--task", workflow_id, "--input", source, timeout=120)["result"]
     assert run["blueprint"]["outputs"] == {"original": "plain text", "upper": "PLAIN TEXT"}
     assert not (tmp_path / "blueprints").exists()
 
@@ -1308,6 +1325,7 @@ def test_installed_version_revision_compares_adopts_and_rolls_back(tmp_path, wor
     submitted = service.workflow_design("submit_for_finalization", review["work_id"], _approval(review))
     candidate = _wait(service, submitted["work_id"])
     assert candidate["finalized"]["reference"] == "graph_copy@1.1.0"
+    assert candidate["design_stage"] == "update_pending"
     assert service.describe_workflow("graph_copy")["version"] == "1.0.0"
 
     def case(text):
@@ -1328,10 +1346,13 @@ def test_installed_version_revision_compares_adopts_and_rolls_back(tmp_path, wor
                       finalization_revision=compared["finalization"]["revision"],
                       user_text="採用已比較的正式版本")
     assert updated["finalization"]["installation"]["status"] == "updated"
+    assert updated["design_stage"] == "ready_to_run"
+    assert service.workflow_design("status", original["work_id"])["design_stage"] == "installation_inactive"
     assert service.describe_workflow("graph_copy")["version"] == "1.1.0"
     rolled_back = _change(service, updated, "rollback_update",
                          scope_hash=updated["finalization"]["update"]["scope_hash"], user_text="回退此版本")
     assert rolled_back["finalization"]["status"] == "rolled_back"
+    assert rolled_back["design_stage"] == "installation_inactive"
     assert service.describe_workflow("graph_copy")["version"] == "1.0.0"
 
 
@@ -1418,6 +1439,7 @@ def test_blocked_install_keeps_the_verified_version_runnable(tmp_path, workflow_
     service.workflow_design("submit_for_finalization", state["work_id"], _approval(state))
     blocked = _wait(service, state["work_id"])
     assert blocked["status"] == "finalized"
+    assert blocked["design_stage"] == "installation_blocked"
     assert blocked["finalization"]["installation"]["status"] == "blocked"
     assert blocked["next_action"] == "advance"
     assert not service.list_workflows()
@@ -1443,6 +1465,7 @@ def test_blocked_install_keeps_the_verified_version_runnable(tmp_path, workflow_
     assert installed["finalized"] == version
     assert installed["finalization"]["installation"]["build_id"] == version["build_id"]
     assert installed["finalization"]["status"] == "installed"
+    assert installed["design_stage"] == "ready_to_run"
     assert len(service.list_workflows()) == 1
 
 
@@ -1455,6 +1478,7 @@ def test_finalized_workflow_can_install_later_with_current_scope(tmp_path, workf
     service.workflow_design("submit_for_finalization", work_id, _approval(state))
     finalized = _wait(service, work_id)
     assert finalized["finalization"]["installation"]["status"] == "not_requested"
+    assert finalized["design_stage"] == "candidate_verified"
     preview = cli(tmp_path, "workflow-design", "preview_install", "--work-id", work_id)["result"]
     assert preview["reference"] == finalized["finalized"]["reference"]
     with pytest.raises(FlowError, match="明確同意"):
@@ -1475,6 +1499,7 @@ def test_finalized_workflow_can_install_later_with_current_scope(tmp_path, workf
     reopened = WorkflowService(tmp_path)
     pending = _change(reopened, finalized, "install", **approval)
     assert pending["next_action"] == "advance"
+    assert pending["design_stage"] == "installation_pending"
     assert pending["finalization"]["installation"]["status"] == "pending"
     installed = _change(reopened, pending, "advance")
     assert installed["finalized"] == finalized["finalized"]

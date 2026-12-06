@@ -88,7 +88,10 @@ def _host_contract(workspace):
                 "Use diagram_skill.section, document_skill.section or skill_loader.section to load each entry, "
                 "and optional payload.member for a relative reference."
             ),
-            "start": "name, task, intent (build or install), presentation, request_id",
+            "start": (
+                "name, task, presentation, request_id. intent defaults to install in the current workspace. "
+                "Use intent=build when the user asks to stop at a verified candidate."
+            ),
             "versions": "workflow_id for the current installed version and verified local candidates",
             "start_update": "workflow_id of the currently installed workflow, optional name/task, and request_id",
             "questions": "work_id, optional domains",
@@ -100,13 +103,19 @@ def _host_contract(workspace):
                 "Use product and file-format names as written. Name base tasks when their business action belongs "
                 "in the draft. Check the displayed node labels, data links, branch conditions and failure exits "
                 "against the graph before showing it. "
-                "Prepare the workflow before discovering tools. For user revisions, continue the saved Mermaid "
+                "Prepare the workflow before tool planning. For user revisions, continue the saved Mermaid "
                 "in the same work, keep unchanged steps and connections, and set reopen_draft=true. Show the "
                 "full current flowchart and all draft sections, highlighting the changes."
             ),
-            "confirm_draft": "Record approval of the displayed Mermaid and draft sections before tool discovery or tests.",
-            "plan_tools": "Preview tool bindings and configured sources after draft approval.",
-            "review": "Prepare final Mermaid with bindings, glossary, base steps, error handling and acceptance.",
+            "confirm_draft": "Record a separate process decision when one is needed before final review.",
+            "plan_tools": (
+                "Use preview_only=true to read existing local bindings and tool catalog evidence before approval."
+            ),
+            "review": (
+                "Prepare final Mermaid with bindings, glossary, base steps, error handling, acceptance "
+                "and the delivery scope in review_sections.scope. Use combined_confirmation=true to present "
+                "the process, choices and delivery scope for one actual approval."
+            ),
             "review_section": "read by work_id, section, offset and optional pinned revision before showing its hash",
             "review_diagram": "Read a pinned semantic diagram page or request format=mermaid for its full source.",
             "answer": "question_id, scope_hash, value, and actual user_text",
@@ -135,9 +144,25 @@ def _host_contract(workspace):
             "purge": "same selector and extra_files, scope_hash and the exact confirmation from preview_purge",
         },
         "host_only_tools": "The connected host provides its authorized tools and returns evidence.",
+        "design_delivery": (
+            "For a workflow intended for routine use, keep following the original work_id through installation "
+            "or update activation. Report design delivery complete and offer routine execution when status "
+            "returns design_stage=ready_to_run. status=finalized records the verified version. "
+            "If installation is pending or blocked, report that stage and follow next_action or finalization.update. "
+            "For intent=build, design_stage=candidate_verified is the requested candidate delivery."
+        ),
+        "trial_evidence": (
+            "Before requesting new trial material or reporting a design blocker, check the original work's status, "
+            "timeline, and any production receipts and outputs already available for this work. Verify the source, "
+            "inputs and output integrity. Reuse matching evidence and propose fixtures for isolated replay of "
+            "previously generated results. Continue the eligible steps and identify only the unresolved checks "
+            "needed to finish the requested installation."
+        ),
         "formal_execution": (
             "Use the managed case and bound workflow for formal work. When blocked, follow next_action "
-            "on the original work. Never run a substitute directly from the host or present its output as formal."
+            "on the original work. Report setup while installation is pending, queued only after a submission "
+            "receipt, and running only with runtime execution evidence. Never run a substitute directly from "
+            "the host or present its output as formal."
         ),
         "prepare_example": {
             "expected_revision": 1, "request_id": "prepare-text-example",
@@ -205,7 +230,7 @@ def _host_contract(workspace):
         },
         "submission_instructions": (
             "Display final_diagram in a Mermaid block and show all current sections before submitting their SHA-256 values. "
-            "Collect a separate actual reply after showing this final review. "
+            "Collect the actual reply after showing this final review, including the local delivery scope. "
             "Use decision=approve with a true yes_no answer or decision=decline with a false yes_no answer. "
             "Put question_id and scope_hash only inside answers entries. Include actual replies to pending choice questions "
             "using their selected option IDs, or record those replies first with answer. Never treat example text as a reply."
@@ -288,7 +313,8 @@ def _studio_handoff(service, store, work_id, request_id, request_hash, operation
 
 def _public(state):
     public = {key: value for key, value in state.items()
-              if key not in {"source_id", "completion_request", "completion_id", "handoff_receipt_id", "approval_receipts"}}
+              if key not in {"source_id", "completion_request", "completion_id", "handoff_receipt_id",
+                             "approval_receipts", "delivery_review"}}
     if "finalized" in public:
         public["finalized"] = {key: value for key, value in public["finalized"].items() if key != "draft_id"}
     proposal = state.get("proposal")
@@ -307,8 +333,8 @@ def _public(state):
         if paged:
             diagram_fields.pop("mermaid_markdown")
         public["design_stage"] = (
-            ("final_review_required" if is_final_review else "tool_selection")
-            if state.get("draft_confirmation") else "draft_review_required"
+            "final_review_required" if is_final_review else
+            "tool_selection" if state.get("draft_confirmation") else "draft_review_required"
         )
         public["proposal"] = {**proposal, **diagram_fields}
     if state.get("presentation") == "conversation":
@@ -330,7 +356,7 @@ def _public(state):
             public["proposal"] = {
                 key: proposal[key] for key in (
                     "proposal_id", "review_hash", "revision", "skill_sources", "open_design_domains",
-                    "build_preflight", "build_preflight_guidance",
+                    "build_preflight", "build_preflight_guidance", "combined_confirmation",
                 ) if key in proposal
             }
             public["proposal"].update(diagram_fields)
@@ -457,6 +483,26 @@ def _view(service, store, state, completion=None, *, observing=False):
         evidence["installation"] = {"status": "pending" if state.get("installation_approval") else "not_requested"}
     if state["status"] == "finalizing" and evidence.get("trial_progress", {}).get("worker_alive") is False:
         view["next_action"] = "advance"
+    if state["status"] in {"finalizing", "finalized"}:
+        if evidence["status"] == "installed" and state["status"] == "finalized":
+            version = state["finalized"]
+            active = service.workspace.discover(read_only=True).get(version["workflow_id"])
+            view["design_stage"] = (
+                "ready_to_run" if active and active.manifest.version == version["version"]
+                else "installation_inactive"
+            )
+        elif evidence["status"] == "rolled_back":
+            view["design_stage"] = "installation_inactive"
+        elif install_blocked:
+            view["design_stage"] = "installation_blocked"
+        elif completion["status"] == "needs_update":
+            view["design_stage"] = "update_pending"
+        elif completion["status"] == "installing" or state.get("installation_approval"):
+            view["design_stage"] = "installation_pending"
+        elif completion["status"] == "verified":
+            view["design_stage"] = "candidate_verified"
+        else:
+            view["design_stage"] = "finalizing"
     return {**view, "finalization": evidence}
 
 
@@ -621,6 +667,9 @@ def _studio_write(service, store, state, operation, body, request_id, request_ha
         require(type(reopen_draft) is bool, "reopen_draft 須為布林值。")
     if operation == "review":
         params["draft_id"] = state["proposal"]["proposal_id"]
+        # Keep the Studio request identical when replaying a review started by an older release.
+        if state.get("delivery_review") or params.get("combined_confirmation"):
+            params["delivery_intent"] = state["intent"]
     if operation == "prepare" and state.get("base_version") and not state.get("revision_changes"):
         base = state["base_version"]
         prepared = body.get("graph")
@@ -792,15 +841,22 @@ def _confirm_import_bindings(service, store, state, body, request_id, request_ha
 
 
 def _plan_draft_tools(service, state, body):
-    require(set(body) <= {"revision"}, "工具規劃只接受目前設計版次。")
+    preview_only = body.get("preview_only", False)
+    require(set(body) <= {"revision", "preview_only"} and type(preview_only) is bool,
+            "工具規劃只接受目前設計版次及唯讀預覽選項。")
     if "revision" in body and (type(body["revision"]) is not int or body["revision"] != state["revision"]):
         raise FlowError("REVISION_CONFLICT", "設計已更新，請使用目前版次。")
     require(state["status"] in {"drafting", "needs_review"}, "定稿後請沿原工作補強工具。")
-    require_draft_confirmation(state)
+    if preview_only:
+        require(state.get("proposal") is not None, "請先準備工作流草稿。")
+    else:
+        require_draft_confirmation(state)
     from ..graph.capabilities import capability_observation
 
     proposal = dict(state["proposal"])
-    snapshot = capability_observation(service.workspace.root)
+    snapshot = capability_observation(service.workspace.root, refresh=False) if preview_only else (
+        capability_observation(service.workspace.root)
+    )
     design_preflight(proposal, service.workspace.root, tool_snapshot=snapshot)
     return {
         "work_id": state["work_id"], "revision": state["revision"],
@@ -977,7 +1033,7 @@ def workflow_design(service, operation, work_id=None, payload=None):
                 body.update(intent="install", from_version=f"{workflow_id}@{task.manifest.version}")
             require(set(body) <= {"name", "task", "intent", "from_version", "presentation"},
                     "請提供工作流名稱與需求。")
-            intent = body.pop("intent", "build")
+            intent = body.pop("intent", "install")
             require(intent in ("build", "install"), "定稿意圖無效。")
             presentation = body.pop("presentation", "technical")
             require(presentation in ("technical", "conversation"), "設計回覆格式無效。")
@@ -994,6 +1050,7 @@ def workflow_design(service, operation, work_id=None, payload=None):
             )
             return _public(_save(store, {"work_id": work_id}, {
                 "intent": intent, "presentation": presentation, "status": "drafting", "project_id": project["project_id"],
+                "delivery_review": True,
                 "studio_revision": studio_revision,
                 **({"base_version": base, "workflow_id": base["graph"]["workflow"]["id"]} if base else {}),
             }, request_id, request_hash, handoff=handoff))
@@ -1031,19 +1088,24 @@ def workflow_design(service, operation, work_id=None, payload=None):
                 require(not isinstance(provenance, dict) or "source_import" not in provenance,
                         "請使用原匯入工作建立具來源對映的草案。")
             if operation == "review":
-                require(set(body) == {"review"} and state.get("proposal"), "請先準備工作流草稿。")
-                require_draft_confirmation(state)
+                combined = body.get("combined_confirmation", False)
+                require("review" in body and set(body) <= {"review", "combined_confirmation"}
+                        and type(combined) is bool and state.get("proposal"), "請先準備工作流草稿。")
+                if not combined:
+                    require_draft_confirmation(state)
             return _studio_write(service, store, state, operation, body, request_id, request_hash)
         if operation == "answer":
             require(state["status"] == "needs_review" and set(body) == {"answers"},
                     "請先呈現待確認題目，再提交實際回覆。")
-            require_draft_confirmation(state)
+            if not (state.get("proposal") or {}).get("combined_confirmation"):
+                require_draft_confirmation(state)
             answers = collect_answers(state, state.get("answers", {}), body["answers"])
             return _public(_save(store, state, {"answers": answers}, request_id, request_hash))
         if operation == "submit_for_finalization":
             answers = body.pop("answers", None)
             require(state["status"] == "needs_review", "請先展示目前的完整流程並保存實際回覆。")
-            require_draft_confirmation(state)
+            if not (state.get("proposal") or {}).get("combined_confirmation"):
+                require_draft_confirmation(state)
             if set(body) != {
                 "decision", "proposal_id", "review_hash", "shown_diagram_sha256", "shown_sections", "user_text",
             }:

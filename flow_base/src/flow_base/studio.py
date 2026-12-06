@@ -161,6 +161,10 @@ class StudioBridge:
 def design_preflight(proposal, workspace, *, tool_snapshot=None):
     from .graph.builder import preflight_graph
 
+    if tool_snapshot is None and proposal.get("combined_confirmation"):
+        from .graph.capabilities import capability_observation
+
+        tool_snapshot = capability_observation(workspace, refresh=False)
     graph = proposal["graph"]
     if "design_review" in proposal:
         graph = {
