@@ -5,6 +5,7 @@ import os
 import shutil
 import sys
 from datetime import UTC, datetime
+from functools import cache
 from pathlib import Path
 
 from jsonschema import Draft202012Validator
@@ -176,8 +177,29 @@ def plan_probe_catalog(workspace, task_id, destination):
     return {"ROUTINEKEEL_HOST_CATALOG": str(destination)}
 
 
+def _operation_catalog(workspace, *, offline):
+    @cache
+    def observe():
+        try:
+            return host_catalog(workspace, refresh=not offline)
+        except FlowError as error:
+            return error
+
+    def get():
+        result = observe()
+        if isinstance(result, FlowError):
+            raise FlowError(result.code, str(result), **result.details) from result
+        return result
+
+    return get
+
+
 def live_tool(workspace, tool, version, offline=False, *, catalog=None):
-    record = (host_catalog(workspace, refresh=not offline) if catalog is None else catalog).get(tool)
+    if catalog is None:
+        catalog = host_catalog(workspace, refresh=not offline)
+    elif callable(catalog):
+        catalog = catalog()
+    record = catalog.get(tool)
     if (
         not isinstance(record, dict)
         or record.get("version") != version
@@ -192,20 +214,21 @@ def live_tool(workspace, tool, version, offline=False, *, catalog=None):
 
 
 def validate_bindings(workspace, bindings, *, offline=False):
+    catalog = _operation_catalog(workspace, offline=offline)
+
+    @cache
+    def executable_fingerprint(executable):
+        location = shutil.which(executable) if executable and Path(executable).name == executable else None
+        if not location:
+            unavailable("缺少宣告的本機工具：" + executable)
+        path = Path(location).resolve()
+        stat = path.stat()
+        return digest([str(path), stat.st_size, stat.st_mtime_ns])
+
     observed = {}
     for key, b in bindings.items():
         if b.get("kind") == "local_probe":
-            found = {}
-            for executable in b.get("executables", []):
-                if (
-                    not executable
-                    or Path(executable).name != executable
-                    or not shutil.which(executable)
-                ):
-                    unavailable("缺少宣告的本機工具：" + executable)
-                path = Path(shutil.which(executable)).resolve()
-                stat = path.stat()
-                found[executable] = digest([str(path), stat.st_size, stat.st_mtime_ns])
+            found = {name: executable_fingerprint(name) for name in b.get("executables", [])}
             if not found:
                 unavailable("本機探測需要可查核的工具名稱。")
             observed[key] = {
@@ -216,7 +239,7 @@ def validate_bindings(workspace, bindings, *, offline=False):
             continue
         if b.get("kind") != "host_probe":
             continue
-        record = live_tool(workspace, b["tool"], b["version"], offline)
+        record = live_tool(workspace, b["tool"], b["version"], offline, catalog=catalog)
         probe = b.get("probe") or {}
         if (
             record["receipt_id"] != probe.get("request_id")
@@ -306,6 +329,10 @@ def resolve_task(node, workspace, *, offline=False, catalog=None):
         description.update(provider="desktop_host", tool=node.capability)
         resources = description.get("resources") or {}
         from .model_budget import batch_rule
+        from .pricing import pricing_observation
+
+        if pricing := pricing_observation(record):
+            description["pricing"] = pricing
 
         if batch_rule(resources, description["inputs"]) and (
             record.get("kind") == "native" or record.get("network") or "model_budget" in description["inputs"]
@@ -373,6 +400,7 @@ def resolve_graph(payload, workspace, *, offline=False, admission=None, allow_wa
     reviewed_tools = graph.provenance.get("design_review", {}).get("details", {}).get("tools", {})
     requirements = graph_requirements(graph)
     provider_rules = production_provider_rules({"quality_contract": graph.quality_contract})
+    operation_catalog = _operation_catalog(workspace, offline=offline)
     observation = None if callable(tool_snapshot) else tool_snapshot
     if observation is None and requirements:
         observation = tool_snapshot() if callable(tool_snapshot) else capability_observation(workspace, refresh=not offline)
@@ -413,7 +441,7 @@ def resolve_graph(payload, workspace, *, offline=False, admission=None, allow_wa
                         if (observation is None and callable(tool_snapshot)
                                 and node.capability not in LOCAL_STEPS and node.capability not in BUILTINS):
                             observation = tool_snapshot()
-                        catalog = observation[0] if observation is not None else None
+                        catalog = observation[0] if observation is not None else operation_catalog
                         binding = resolve_task(node, workspace, offline=offline, catalog=catalog)
                         locus = "host_mediated" if binding["provider"] == "desktop_host" else "local_runtime"
                         check_locus(key, locus)

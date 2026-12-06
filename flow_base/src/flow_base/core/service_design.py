@@ -36,7 +36,8 @@ def resolve_blueprint_capabilities(service, draft_id, *, offline=False, planning
     return report
 
 
-def _blueprint_readiness(service, draft_id, *, offline=False, planning_search=None, tool_snapshot=None):
+def _blueprint_readiness(service, draft_id, *, offline=False, planning_search=None, tool_snapshot=None,
+                         defer_case_acceptance=False):
     from ..blueprints.installer import draft_dir, read_archive
     from ..blueprints.source import inspect_blueprint, require
     from ..graph.capabilities import resolve_graph
@@ -50,7 +51,7 @@ def _blueprint_readiness(service, draft_id, *, offline=False, planning_search=No
 
         report = preflight_graph(
             src["graph"], service.workspace.root, offline=offline, planning_search=planning_search,
-            tool_snapshot=tool_snapshot,
+            tool_snapshot=tool_snapshot, defer_case_acceptance=defer_case_acceptance,
         )
         findings = [finding for finding in src["findings"] if finding["kind"] == "skill"]
         return {**report, **({"skill_source_findings": findings} if findings else {})}, src["graph"]
@@ -286,7 +287,8 @@ def blueprint_task(service, session_id, operation='next', payload=None):
                         report = service._run_workflow_sync(request)
             require(report['blueprint']['status'] == 'complete', '正式成果未交付')
             result.update(output=str(report["output"]), run_id=report['run_id'])
-            if report.get("delivery_status"): result["delivery_status"]=report["delivery_status"]
+            if report.get("delivery_status"):
+                result["delivery_status"] = report["delivery_status"]
             if "result_delivery" in report:
                 result["result_delivery"] = report["result_delivery"]
     return result

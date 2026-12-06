@@ -119,7 +119,7 @@ def _package_file(name):
     )
 
 
-def _read_archive(path, *, raw=None):
+def _read_archive(path, *, raw=None, verify_wheel_crc=True):
     try:
         if raw is None:
             if not path.is_file() or path.stat().st_size > MAX_ZIP:
@@ -168,7 +168,8 @@ def _read_archive(path, *, raw=None):
                         parts[0].startswith(manifest.python_module + '-') and parts[0].endswith('.dist-info')):
                     raise FlowError('WORKFLOW_UPDATE_INVALID', 'wheel 只能包含本流程的 Python namespace')
                 if not info.is_dir():
-                    wheel.read(info)  # CRC validation, without importing or running code.
+                    if verify_wheel_crc:
+                        wheel.read(info)  # CRC validation, without importing or running code.
                     names.add(info.filename)
             if manifest.python_module + '/adapter.py' not in names:
                 raise FlowError('WORKFLOW_UPDATE_INVALID', 'wheel 缺少流程 Adapter')

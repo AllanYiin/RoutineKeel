@@ -88,7 +88,11 @@ Studio 將完整技能 ZIP 隨工作流來源的 `skills/<id>/` 保存。新建�
 先用 `case_review` 在對話逐項顯示文字案例、預期與狀態，新流程預選 `case_review.default_strategy` 的 `observe_runtime`。把使用者實際選擇經 `submit` 的 `choose_case_strategy` 送回，帶入 `case_review.scope_hash`、`user_text`、`expected_revision`、`request_id` 及下列 `mode`。
 
 - `synthetic_trial`。宿主先產生合成素材、具名輸入及獨立預期值。以 `propose_cases` 提交 `proposals`，每筆附 `gap_id`、`scope_hash` 與 `case`。展示實際案例後，用 `confirm_cases` 提交實際回覆及當版案例範圍，再由底座試做。原驗收覆蓋與實測結果須通過才安裝。
-- `observe_runtime`。適用首次安裝。底座先完成工具資格、IR 與 wheel RECORD 檢查、隔離載入和安裝前重驗。安裝收據與執行回覆顯示 `case_acceptance.status="pending_real_runs"` 和待觀察案例。實際執行沿用工作流的資料、權限、品質與人工校閱要求。已發現失敗的必要案例須處理後才能安裝。
+- `observe_runtime`。一般 Studio 首次安裝的預設。底座在安裝流程內完成最小綁定、IR、wheel RECORD、隔離載入與安裝前重驗，收據保留 `basic_verification`。既有 `case_acceptance.status="pending_real_runs"` 表示案例待觀察。另查 `capability_acceptance` 的已驗證節點及待補件。正式執行通過品質驗收且已交付的成果才逐項補證。已發現失敗的必要案例須處理後才能安裝。
+
+Graph 可在 `provenance.resource_requirements` 宣告容量需求。每筆含 `node`、`resource`（`memory` 或 `disk`）和 `minimum_bytes`。磁碟另附工作區相對 `path`。同時使用資源的條件可指定 `parallel_group`。只對需要的容量做共用盤點，個別門檻及合計門檻各保留判定，實際啟動前重查相關條件。
+
+受信宿主工具可宣告 `payment_required` 與 `pricing`。費率觀測含 `currency`、`unit`、`plan`、`unit_amount_microunits`、`source`、`observed_at` 及 `expires_at`。用 `maximum_charge_microunits` 宣告同一幣別或點數的費用上限。USD 可沿用 `resources.cost_micro_usd`。核准範圍綁定費率證據與實際輸入，派送前重驗有效性，成果回執以 `billing_microunits` 或既有 USD 用量對帳。費率未知或過期時，先在本次工作顯示補查需求。
 
 開發回滾與版本證據見原始碼儲存庫的 `docs/specs/blueprint-completion.md`。遷移到 v7 前底座會建立有指紋的舊資料備份。需要回到只支援 v6 的底座時，先保留現有 v7 資料，再於獨立位置還原並驗證備份。既有工作流升級後的回復走原更新收據。
 

@@ -16,6 +16,14 @@ python tools/run_sampled_regression.py --output dist/sampled-regression
 
 抽樣報告 `sample.json` 記錄亂數種子與實際選取的 pytest node ID。重跑時在相同的來源與鎖定環境加上 `--seed`，並指定新的輸出目錄。整庫或其他平台的回歸依 [專案授權規則](../AGENTS.md#開發宿主與測試) 另行確認。
 
+可沿既有回歸收集結果試行語義抽樣，預覽只產生清單。若要驗證局部收集，指定 `--verify-collection` 及新的 `<目錄>/sample.json`。若有索引過期，`--refresh-stale` 只重收受影響的已登錄模組，並另存新版索引。未對映變更會留在報告中供補收。現行回歸仍使用均勻抽樣及既有上限。
+
+```powershell
+python tools/semantic_regression.py index --collections dist/sampled-regression --output dist/regression-index.json
+New-Item -ItemType Directory -Path dist/regression-preview
+python tools/semantic_regression.py preview --index dist/regression-index.json --changed flow_base/src/flow_base/blueprints/workflow_design.py --seed 1 --verify-collection --output dist/regression-preview/sample.json
+```
+
 
 `--manifest-only` 核對該提交的套件版本、實際 ZIP、產品 README、發行通道與雜湊，無需啟動產品。各平台的安裝與回復結果由下方的整合產品驗收確認。
 

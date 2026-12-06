@@ -311,6 +311,10 @@ def run_workflow(runtime, task, workflow, source, output=None, *, offline=False,
                 raise FlowError('SUPERVISOR_HEARTBEAT', '執行期間無法更新監督程序 lease') from supervisor.heartbeat_error
             if store.get(run_id)['execution_status'] != 'succeeded':
                 raise FlowError('DELIVERY_INCOMPLETE', '交付與 Run 終態尚未一致', run_id=run_id)
+            if store.get(run_id)['delivery_status'] == 'published' and report.get('blueprint', {}).get('case_acceptance'):
+                from .graph.execution_evidence import record_published_run
+
+                record_published_run(runtime, report, run_id)
             reporter.event_recorder.record('delivery.preview_saved' if report.get('graph_delivery_status')=='withheld' else 'delivery.published',
                                            attributes={'result_status':str(report.get('graph_result_status',report.get('status','unknown'))).lower()})
             reporter.event_recorder.record('run.finished', attributes={'result_status': str(report.get('graph_result_status',report.get('status', 'unknown'))).lower()})

@@ -97,7 +97,7 @@ class Fixture:
             call = {"operation": "start", "payload": {
                 "name": "宿主連線測試", "task": self.graph["workflow"]["goal"], "request_id": "host-smoke",
                 "presentation": "conversation",
-                **({"intent": "install"} if self.complete_journey else {}),
+                **({} if self.complete_journey else {"intent": "build"}),
             }}
         elif self.phase == 2:
             self.work_id = self.result["work_id"]
@@ -165,7 +165,7 @@ class Fixture:
                 raise ValueError("Finalization completed under a different work ID.")
             self.workflow_ref = self.result["finalized"]["reference"]
             self.finalized_revision = self.result["revision"]
-            if self.complete_journey and self.result["finalization"]["status"] != "installed":
+            if self.complete_journey and self.result["design_stage"] != "ready_to_run":
                 raise ValueError("The requested installation did not complete.")
             source = self.workspace / "input.json"
             source.write_text('{"inputs":{"text":"host smoke"}}', encoding="utf-8")

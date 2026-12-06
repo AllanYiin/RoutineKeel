@@ -2,7 +2,7 @@
 
 ## 工作流設計與定稿入口
 
-完整產品提供 `workflow_design` MCP 工具及 `workflow-design` CLI。使用者在同一則宿主對話描述需求、確認流程並送交定稿。底座沿同一 `work_id` 完成工具與資料接線、資格及隔離驗證，交付可執行的 `workflow_id@version`。使用者原本要求安裝時，底座再接續同一版本的安裝。
+完整產品提供 `workflow_design` MCP 工具及 `workflow-design` CLI。使用者在同一則宿主對話描述需求、確認流程並送交定稿。新設計預設包含目前工作區的安裝。底座沿同一 `work_id` 完成工具與資料接線、資格、隔離驗證及安裝後，交付可供日常執行的工作流。明確要求只交付候選時，用 `intent=build` 建立工作。
 
 ### 宿主如何連線
 
@@ -12,7 +12,7 @@
 | Claude Code | 使用 stdio MCP。可用 `claude mcp add-json --scope local` 設定所選專案的本機入口 |
 | Claude Desktop 上的本機 Cowork | 在 Claude Desktop 設定本機 MCP，從裝置上的工作會話啟用。工作流資料與路徑限定在該 MCP 的工作區 |
 
-在 RoutineKeel 根目錄用整包啟動器準備底座、Studio 與 MCP 的共用環境。以就緒收據的 `result.python` 連線，並指定該工作區根目錄。`workflow-design host_contract` 提供本機伺服器命令、初稿確認與定稿送交範例。工具來源在流程確認後由 `plan_tools` 取得。[Claude Code MCP](https://code.claude.com/docs/en/mcp) · [Cowork 本機與遠端 MCP](https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp)
+在 RoutineKeel 根目錄用整包啟動器準備底座、Studio 與 MCP 的共用環境。以就緒收據的 `result.python` 連線，並指定該工作區根目錄。`workflow-design host_contract` 提供本機伺服器命令、校閱與定稿送交範例。[Claude Code MCP](https://code.claude.com/docs/en/mcp) · [Cowork 本機與遠端 MCP](https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp)
 
 ### 內建交付指引
 
@@ -26,13 +26,15 @@
 
 1. 呼叫 `host_contract`，讀 `host_skill.entry` 與當前階段後，用 `start` 建立工作，採 `presentation=conversation`。保存底座回傳的工作 ID 與版次。
 2. 用 `questions` 取得需要釐清的題目，從宿主選擇題、是非題或文字方塊收下實際答覆。宿主缺少對應元件時，接受同一則對話中的選項名稱、是非答覆或文字。
-3. 首次 `prepare` 前，主動逐步擬好前置條件、具名輸入輸出、分支、失敗復原與驗收細節。依交付品質先排除已知不達標的執行方式，缺少可達標方法就列出能力缺口。首稿和每次收到工作流修改建議時，宿主都載入內建 `mermaid` 技能以繪製當版完整流程圖。收到修改建議後在原 `work_id` 呼叫 `prepare`，帶入 `reopen_draft: true`，即使圖的結構相同也撤銷先前確認。展示當版 `proposal.mermaid_markdown`、`scope`、`process` 與 `acceptance`。收到「確認流程」或同等的明確回覆後，用 `confirm_draft` 保存當版提案、Mermaid、章節指紋和實際回覆。
-4. 確認初稿後才以 `plan_tools` 盤點本機候選、技能、模型及待研究參數。此時再查找、比較與試測工具。必要能力優先，`optional_review` 在安裝前決定納入本版或回到設計。補充技能可沿原 `work_id` 使用 `attach` 後重跑 `prepare`，流程內容相同時沿用初稿確認。
-5. 用 `review` 整理定稿。展示定稿 `proposal.mermaid_markdown` 和所有 `review_sections`，包括工具與能力綁定、詞彙表、底座負責的步驟、失敗去向、重試或恢復和驗收。較長章節用 `review_section` 讀取，分頁沿用當版 `revision`、章節及 `next_offset`。收到本次獨立的送交確認後，依 `submit_for_finalization_example` 轉交本版圖、章節指紋和實際回覆。工具或案例選擇置於 `answers`，肯定用 `decision=approve`，拒絕用 `decision=decline`。
-6. 用 `status` 取回實際進度。需要補件時以 `resolve` 沿原工作提交具名證據。補齊 Adapter 或工具環境後，可用 `refresh_environment` 續作。試做程序停止且顯示 `next_action=advance` 時，使用目前版次和新請求 ID 繼續原工作。顯示「工作流已定稿」後，以 `plan_workflow` 和 `submit_workflow` 執行指定版本。佇列 Worker 沿用底座的 `queue-worker`。
+3. 首次 `prepare` 前，主動逐步擬好前置條件、具名輸入輸出、分支、失敗復原與驗收細節。首稿和每次收到工作流修改建議時，載入內建 `mermaid` 技能，在原 `work_id` 上保存當版完整圖。使用者要求重新校閱流程時，用 `reopen_draft: true` 更新受影響的部分。
+4. 用 `plan_tools` 搭配 `preview_only=true` 唯讀盤點本機工具、技能及已保存的清冊。只有需要提早決定流程取捨，才先展示當版圖和章節並用 `confirm_draft` 保存實際答覆。補充技能可沿原 `work_id` 使用 `attach`。需要工具派送、安裝相依、付費或資料外送時，依實際授權接續。
+5. 一般設計用 `review` 搭配 `combined_confirmation=true`。同一輪展示當版 `proposal.mermaid_markdown` 和所有 `review_sections`，包括交付及安裝範圍、能力綁定、例外處理及驗收。較長章節用 `review_section` 按當版 `revision` 續讀。集中取得需要的工具選擇、驗收方式及送交答覆，依 `submit_for_finalization_example` 轉交同版圖、章節指紋及實際回覆。已有對應答覆時沿用，後續只補問變更的決定。工具或案例選擇置於 `answers`，肯定用 `decision=approve`，拒絕用 `decision=decline`。
+6. 用 `status` 取回實際進度。需要補件時以 `resolve` 沿原工作提交具名證據。補齊 Adapter 或工具環境後，可用 `refresh_environment` 續作。顯示 `next_action=advance` 時，使用目前版次和新請求 ID 繼續原工作。安裝或新版採用完成，且 `design_stage=ready_to_run` 時，回報設計交付完成。使用者交付執行主題與輸入後，用 `plan_workflow` 和 `submit_workflow` 啟動執行。佇列 Worker 沿用底座的 `queue-worker`。
 7. 分享時用 `preview_share` 讀取內容、目的位置和範圍指紋，再由 `export_share` 送交實際確認及技能清單。接收端用 `import_share` 匯入可攜工作流版本，沿同一工作完成本機工具校閱與重新驗證。
 
-續編時先用 `status` 取回目前階段。既有待審工作若缺初稿確認，沿原 `work_id` 重新 `prepare` 並展示當版 Mermaid。查歷史時，以 `history` 的 `revision` 讀取指定版次，或以 `limit`、`after_revision` 和 `through_revision` 分頁。
+續編時先用 `status` 取回目前階段。既有待審工作沿原 `work_id` 讀回版次及已確認的決定，視需要更新提案並在同一輪校閱。查歷史時，以 `history` 的 `revision` 讀取指定版次，或以 `limit`、`after_revision` 和 `through_revision` 分頁。
+
+首次安裝的預設是安裝內驗證基礎能力，正式執行再補驗。可在校閱中明確選擇先試做。安裝後查 `finalization.installation.basic_verification` 及 `finalization.capability_acceptance`。費率可在設計時呈現，付費派送依當次執行正式核准。
 
 草擬優先使用目前專案的訪談及使用者指定來源。需要填補具體缺口或比對時才讀其他案例。案例和交接紀錄供規劃，實際採用仍需現版答覆。補 Adapter、封裝宣告或素材時，先檢查是否仍在已確認範圍。流程、交付、驗收意圖或授權出現實質變動時，展示差異並取得新的確認。
 
@@ -50,9 +52,13 @@
 
 條件節點以菱形顯示比較欄位、條件及各分支。逐項迴圈畫出還有項目、全部處理完畢及超限出口。依條件重複的迴圈畫出每輪檢查、達標出口、未達標回頭線及次數、逾時或資源上限。選用無新進展判定時也顯示設定輪數。下游連線由迴圈的成功出口接出。
 
-使用者說「把每次輸入存成原文與大寫兩份結果」。宿主先展示從輸入到兩份交付的 Mermaid，列出 `Gear` 應得到原文 `Gear` 和大寫 `GEAR`，並寫明空白輸入的處理。若使用者只改空白輸入的驗收條件，沿用 Mermaid 原文並展示更新後的驗收章節。仍須取得當版流程確認後才查找文字處理能力，最後展示擴充後的定稿並收取送交決定。
+使用者說「把每次輸入存成原文與大寫兩份結果」。宿主先唯讀盤點可用的文字處理能力，再展示從輸入到兩份交付的 Mermaid，列出 `Gear` 應得到原文 `Gear` 和大寫 `GEAR`，並寫明空白輸入的處理。若使用者只改空白輸入的驗收條件，沿用 Mermaid 原文，展示更新後的條件並確認變更範圍。
 
-定稿成功後，使用者可以說「用這版執行 `Gear`」、「安裝這一版」或「把這版匯出分享」。原請求已有安裝授權時，查看同一工作的安裝收據。後續才決定安裝時，先用 `preview_install` 展示目標工作區、版本及目前安裝狀態，取得明確同意後用 `install` 送交當版範圍指紋和實際答覆。
+收到安裝回執後，使用者可以說「用這版執行 `Gear`」。`status=finalized` 記錄候選定稿，宿主依 `design_stage` 判斷交付進度。安裝受阻時在原設計工作回報原因及續作入口。先前只交付候選的工作會顯示 `candidate_verified`，後續決定安裝時，先用 `preview_install` 展示目標工作區、版本及目前安裝狀態，取得明確同意後用 `install` 送交當版範圍指紋和實際答覆。已驗證的版本也可依使用者要求另外匯出分享。
+
+使用者在安裝完成前提出執行需求時，顯示「正在準備工作流」，沿原設計處理可接續的工作。取得提交回執時顯示「已排入執行」，取得開始執行的事件時顯示「執行中」。
+
+遇到試做缺件時，宿主先查原工作的時間軸、製作回執與已交付的產物。核對內容及來源相符後，沿用其已驗證的結果，或將已生成素材作為隔離試做的夾具。續作回報應說清楚已沿用的證據、仍要驗證的步驟，以及目前是否取得安裝回執。
 
 ### 新版更新與回退
 
@@ -82,7 +88,7 @@
 
 1. 用 `preview_import_source` 傳入 `format="n8n"`、工作區相對 `path` 與 `request_id`。例如 CLI 執行 `flow_base --workspace . workflow-design preview_import_source --payload import-preview.json`，該參數檔可填 `{"format":"n8n","path":"imports/manual.json","request_id":"preview-manual"}`。展示遮蔽圖、分支出口及問題位置。
 2. 用 `apply_import_source` 傳入原 `import_id`、`expected_revision`、`report_sha256` 及新 `request_id`，取得原 `work_id` 與 `design_revision`。`import_source_status` 可查原校閱及其設計工作。來源已更換時以新請求重新預覽，可填 `previous_import_id` 保存關聯。
-3. 可對映的來源用 `prepare_imported_source` 傳入原 `work_id`，附當版 `expected_revision`、原 `report_sha256`、新 `request_id`。把使用者給的成功條件及試做預期分別帶入 `success_criteria` 和 `golden_cases`。展示當版初稿並取得實際確認，再走正常工具規劃、定稿送交及獨立安裝核准。
+3. 可對映的來源用 `prepare_imported_source` 傳入原 `work_id`，附當版 `expected_revision`、原 `report_sha256`、新 `request_id`。把使用者給的成功條件及試做預期分別帶入 `success_criteria` 和 `golden_cases`。依原工作的交付意圖接續工具預檢、當版校閱與安裝。
 4. `blocked` 可以沿原工作索引問題並手動修訂。`cancel_import_source` 接受同一 `import_id`、`expected_revision`、`report_sha256` 與新 `request_id`，用於取消尚未開啟的校閱。
 
 | 可轉換範圍 | 首版行為 |

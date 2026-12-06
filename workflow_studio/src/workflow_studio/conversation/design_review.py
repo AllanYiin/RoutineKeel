@@ -320,6 +320,10 @@ def review_sections(proposal):
     final = proposal.get("design_review")
     display_nodes = [redact_source_node(node, graph["provenance"]) for node in graph["nodes"]]
     display_graph = {**graph, "nodes": display_nodes}
+    delivery = {
+        "install": "驗證通過後安裝於目前工作區。若要取代現有版本，需完成比較及新版採用確認。",
+        "build": "交付已驗證的候選版本。日後如需安裝，再確認安裝範圍。",
+    }.get(proposal.get("delivery_intent"))
     groups = {
         "scope": (
             "目標、輸入與交付",
@@ -328,6 +332,7 @@ def review_sections(proposal):
                 "參與者": decisions["actors"],
                 "每次輸入": graph["inputs"],
                 "具名交付": graph["outputs"],
+                **({"本次設計交付": delivery} if delivery else {}),
                 "使用偏好與設定": decisions["preferences"],
             },
         ),
@@ -429,7 +434,9 @@ def review_text(proposal):
     for section in proposal["review_sections"].values():
         lines += ["### " + section["title"], section["display_text"]]
     if proposal.get("workflow_submission") and final is None:
-        lines.append("有需要調整的流程可直接回覆。確認這版流程後，宿主才查找、選擇及試測工具。")
+        lines.append(
+            "有需要調整的流程可直接回覆。宿主會先查可用的本機工具資訊，再整理需要確認的選擇。"
+        )
     else:
         lines.append(
             "請逐組校閱以上所有預填內容。想調整時，直接說明要刪減、修改或稍後決定的項目。"
@@ -671,9 +678,19 @@ def finalize(
     shown_sections=None,
     *,
     workflow_submission=False,
+    delivery_intent=None,
+    combined_confirmation=False,
 ):
     if workflow_submission and (draft_reply is not None or shown_sections is not None):
         fail("工作流校閱請先準備完整流程，再轉交這一版的實際確認。")
+    if delivery_intent is not None and (
+        not workflow_submission or delivery_intent not in ("install", "build")
+    ):
+        fail("工作流交付意圖無效。")
+    if type(combined_confirmation) is not bool or (
+        combined_confirmation and not workflow_submission
+    ):
+        fail("合併確認適用於工作流定稿校閱。")
 
     def edit(_db, state):
         current = state.get("blueprint_proposal", {})
@@ -721,6 +738,10 @@ def finalize(
             "review_hash": proof,
             "revision": expected_revision + 1,
         }
+        if delivery_intent is not None:
+            final["delivery_intent"] = delivery_intent
+        if combined_confirmation:
+            final["combined_confirmation"] = True
         final.pop("proposal_id")
         final["review_sections"] = review_sections(final)
         final["display_text"] = review_text(final)
@@ -741,6 +762,8 @@ def finalize(
             review,
             draft_reply,
             shown_sections,
+            *([delivery_intent] if delivery_intent is not None else []),
+            *([{"combined_confirmation": True}] if combined_confirmation else []),
         ],
         edit,
     )

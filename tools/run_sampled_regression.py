@@ -39,7 +39,16 @@ def worker(action, suite, output):
     sys.path.insert(0, str(ROOT))
     if action == "_collect":
         paths = SUITES[suite][1]
-        if suite == "flow_base" and (output / WORKFLOW_REQUIREMENTS).is_file():
+        partial = output / "collection-paths.json"
+        if partial.is_file():
+            paths = json.loads(partial.read_text(encoding="utf-8"))[suite]
+            if not paths or any(
+                not path.startswith("tests/") or not path.endswith(".py")
+                or not (ROOT / path).resolve().is_relative_to(ROOT / "tests")
+                for path in paths
+            ):
+                raise ValueError("Partial collection requires existing test modules in the repository.")
+        elif suite == "flow_base" and (output / WORKFLOW_REQUIREMENTS).is_file():
             paths = [*paths, "workflows"]
 
         class Collection:
@@ -69,6 +78,12 @@ def worker(action, suite, output):
                 pytest.exit(
                     "Collected tests do not match the recorded sample.", returncode=4
                 )
+
+    if action == "_collect_selected":
+        return pytest.main(
+            ["--collect-only", "-q", "-o", "addopts=", "--", *node_ids],
+            plugins=[MatchSample()],
+        )
 
     return pytest.main(
         [
@@ -209,6 +224,6 @@ def main():
 
 
 if __name__ == "__main__":
-    if len(sys.argv) == 4 and sys.argv[1] in {"_collect", "_run"}:
+    if len(sys.argv) == 4 and sys.argv[1] in {"_collect", "_collect_selected", "_run"}:
         raise SystemExit(worker(sys.argv[1], sys.argv[2], Path(sys.argv[3])))
     raise SystemExit(main())

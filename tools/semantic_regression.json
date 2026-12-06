@@ -1,0 +1,23 @@
+{
+  "modules": {
+    "tests/test_workflow_design.py": {
+      "scopes": ["flow_base/src/flow_base/blueprints", "workflow_studio/src/workflow_studio/conversation"],
+      "critical": ["tests/test_workflow_design.py::test_plain_text_cli_design_runs_and_exports_the_finalized_workflow"]
+    },
+    "tests/test_blueprint_completion.py": {
+      "scopes": ["flow_base/src/flow_base/blueprints", "flow_base/src/flow_base/graph/runtime_environment.py"]
+    },
+    "tests/test_toolchain_preparation.py": {
+      "scopes": ["flow_base/src/flow_base/graph/preparation.py", "flow_base/src/flow_base/graph/runtime_environment.py"]
+    },
+    "tests/test_mcp_stdio.py": {
+      "scopes": ["flow_base/src/flow_base/adapters", "flow_base/src/flow_base/graph/session.py"]
+    },
+    "tests/test_atomic_delivery.py": {
+      "scopes": ["flow_base/src/flow_base/engine.py", "flow_base/src/flow_base/storage"]
+    },
+    "tests/test_conversation_delivery.py": {
+      "scopes": ["flow_base/src/flow_base/engine.py", "flow_base/src/flow_base/graph"]
+    }
+  }
+}
