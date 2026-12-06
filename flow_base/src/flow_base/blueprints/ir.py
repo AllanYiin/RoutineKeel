@@ -2,45 +2,59 @@
 
 import hashlib
 import json
-import zipfile
 
 from ..runtime import digest
 
 POLICY_VERSION = "blueprint-ir-record/1"
 
 
-def check_with_studio(ir, registry, package):
-    """Report mandatory checks for both trial and promotion without importing the Studio UI."""
+def check_with_studio(ir, registry, package=None, *, package_bytes=None):
+    """Verify a package directory or its in-memory manifest, wheel and module."""
     try:
         from routinekeel_contracts.errors import StudioError
+        from routinekeel_contracts.execution_review import step_paths
+        from routinekeel_contracts.graph import Task
         from routinekeel_contracts.graph_validator import validate_blueprint
         from routinekeel_contracts.models import ToolSignature
-        from routinekeel_contracts.package import verify_package
+        from routinekeel_contracts.package import read_package_bytes, verify_package_bytes
         from routinekeel_contracts.validator import validate_ir
     except ImportError:
         return {"policy_version": POLICY_VERSION, "status": "NOT_RUN", "reason": "缺少必要的契約驗證器"}
-    try:
-        if ir.get("blueprint_schema_version") == 2:
-            graph,_ = validate_blueprint(ir)
-            def tasks(body,prefix=""):
-                for n in body.nodes:
-                    if n.kind=="task": yield prefix+n.id
-                    elif n.kind in {"foreach","repeat_until"}: yield from tasks(n.body,prefix+n.id+"/")
-            if set(registry["bindings"]) != set(tasks(graph)):
-                raise StudioError("CONTRACT_MISMATCH","Graph 與能力綁定不符")
+
+    def check_registry(value):
+        if is_graph:
+            graph, _ = validate_blueprint(ir)
+            if set(value["bindings"]) != {path for path, node in step_paths(graph) if isinstance(node, Task)}:
+                raise StudioError("CONTRACT_MISMATCH", "Graph 與能力綁定不符")
         else:
-            validate_ir(ir, {k: ToolSignature.model_validate(v) for k, v in registry["tools"].items()})
-        manifest = verify_package(package)
-        if ir.get("blueprint_schema_version")==2:
+            validate_ir(ir, {key: ToolSignature.model_validate(tool) for key, tool in value["tools"].items()})
+
+    try:
+        is_graph = ir.get("blueprint_schema_version") == 2
+        if registry is not None:
+            check_registry(registry)
+        if package_bytes is None:
+            manifest, wheel = read_package_bytes(package)
+            module = manifest.get("module")
+        else:
+            manifest, wheel, module = package_bytes
+        prefix = f"{module}/"
+        needed = ["plan.json", "source.blueprint", "adapter.py"] if is_graph else []
+        if registry is None:
+            needed.append("tool-signatures.json")
+        members = verify_package_bytes(manifest, wheel, members=[prefix + name for name in needed])
+        if registry is None:
+            registry = json.loads(members[prefix + "tool-signatures.json"])
+            check_registry(registry)
+        if is_graph:
             from .adapter import ADAPTER_SOURCE
-            prefix = manifest["module"] + "/"
-            with zipfile.ZipFile(package / manifest["package"]) as archive:
-                plan = json.loads(archive.read(prefix+"plan.json"))
-                if (plan.get("format")!=2 or plan.get("graph")!=ir or plan.get("graph_hash")!=digest(ir)
-                        or plan.get("bindings_hash")!=digest(registry["bindings"])
-                        or plan.get("source_hash")!=hashlib.sha256(archive.read(prefix+"source.blueprint")).hexdigest()
-                        or archive.read(prefix+"adapter.py")!=ADAPTER_SOURCE):
-                    raise StudioError("CONTRACT_MISMATCH","安裝包與已驗證藍圖、綁定或受控執行器不同")
+
+            plan = json.loads(members[prefix + "plan.json"])
+            if (plan.get("format") != 2 or plan.get("graph") != ir or plan.get("graph_hash") != digest(ir)
+                    or plan.get("bindings_hash") != digest(registry["bindings"])
+                    or plan.get("source_hash") != hashlib.sha256(members[prefix + "source.blueprint"]).hexdigest()
+                    or members[prefix + "adapter.py"] != ADAPTER_SOURCE):
+                raise StudioError("CONTRACT_MISMATCH", "安裝包與已驗證藍圖、綁定或受控執行器不同")
     except StudioError as exc:
         return {"policy_version": POLICY_VERSION, "status": "FAIL", "reason": exc.code}
     except Exception as exc:  # noqa: BLE001 -- any unexpected verifier failure blocks installation

@@ -548,7 +548,8 @@ def checked_candidate(ws, dest, expected, *, check_live=True, repair_evidence=Fa
         and digest({k: v for k, v in record.items() if k != "install_hash"}) == expected,
         "需要同一建置的驗證收據",
     )
-    manifest, files, modes, h = _read_archive(dest / "workflow.zip")
+    # The static verifier below reads each wheel member to check both CRC and RECORD.
+    manifest, files, modes, h = _read_archive(dest / "workflow.zip", verify_wheel_crc=False)
     require(
         record["archive_sha256"] == h and record["workflow_id"] == manifest.id,
         "候選包已變更",
@@ -567,31 +568,28 @@ def checked_candidate(ws, dest, expected, *, check_live=True, repair_evidence=Fa
             },
             "補強驗收案例或涵蓋證據已變更。",
         )
-    with _temporary_check(ws.root, "rk-install-check-") as temp:
-        package = Path(temp)
-        for name in ("flow.json", manifest.package):
-            (package / name).write_bytes(files[name])
-        with zipfile.ZipFile(io.BytesIO(files[manifest.package])) as wheel:
-            registry = json.loads(wheel.read(manifest.python_module + "/tool-signatures.json"))
-        validation = check_with_studio(json.loads(files["workflow.ir.json"]), registry, package)
-        require(
-            validation == record["validation"], validation.get("reason", "安裝前必要驗證未通過")
-        )
-        require(
-            admission(json.loads(files["workflow.ir.json"]), h, validation, record["evidence"])
-            == record.get("builder_receipt"),
-            "需要同一來源、試做與套件的 Builder 收據",
-        )
+    ir = json.loads(files["workflow.ir.json"])
+    validation = check_with_studio(
+        ir, None, package_bytes=(
+            json.loads(files["flow.json"].decode("utf-8")), files[manifest.package], manifest.python_module,
+        ),
+    )
+    require(
+        validation == record["validation"], validation.get("reason", "安裝前必要驗證未通過")
+    )
+    require(
+        admission(ir, h, validation, record["evidence"]) == record.get("builder_receipt"),
+        "需要同一來源、試做與套件的 Builder 收據",
+    )
     bindings = read_json(dest / "resolution.json")["bindings"]
     require(digest(bindings) == record["bindings_hash"], "候選綁定證據已變更。")
     if not check_live:
         return record, manifest, files, modes, h, bindings
-    if "blueprint_schema_version" in json.loads(files["workflow.ir.json"]):
+    if "blueprint_schema_version" in ir:
         from ..graph.builder import verify_pattern_admission
         from ..graph.capabilities import resolve_graph
         from ..graph.degradation import check_degradation
 
-        ir = json.loads(files["workflow.ir.json"])
         require("pattern_rehearsal" not in ir["provenance"],
                 "Pattern 回歸候選僅供試做，正式更新須另建工作流版本。")
         verify_pattern_admission(ir, ws.root)

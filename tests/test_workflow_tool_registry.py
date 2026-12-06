@@ -3,6 +3,7 @@
 import asyncio
 import hashlib
 import json
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -34,6 +35,24 @@ def _install_test_graph(workspace, workflow_id="graph_alpha", *, source=None):
     return manifest_path, json.loads(manifest_path.read_text(encoding="utf-8"))
 
 
+def _copy_test_graph(package, workspace):
+    target = WorkflowService(workspace).workspace.workflows_root / package.name
+    shutil.copytree(package, target)
+    path = target / "flow.json"
+    return path, json.loads(path.read_text(encoding="utf-8"))
+
+
+@pytest.fixture(scope="module")
+def graph_alpha_package(tmp_path_factory):
+    manifest, _ = _install_test_graph(tmp_path_factory.mktemp("graph-alpha-package"))
+    return manifest.parent
+
+
+@pytest.fixture
+def installed_graph_alpha(workspace, graph_alpha_package):
+    return _copy_test_graph(graph_alpha_package, workspace)
+
+
 def _write_manifest(path, manifest):
     path.write_text(json.dumps(manifest, ensure_ascii=False), encoding="utf-8")
 
@@ -48,9 +67,9 @@ def _enable(registry, reference):
     )
 
 
-def test_contract_reproducible_without_loading_adapter(workspace):
+def test_contract_reproducible_without_loading_adapter(workspace, installed_graph_alpha):
     registry = WorkflowService(workspace).workflow_tools
-    path, manifest = _install_test_graph(workspace)
+    path, manifest = installed_graph_alpha
     reference = f"graph_alpha@{manifest['version']}"
     expected = registry.preview(reference)
     for iteration in range(20):
@@ -70,10 +89,10 @@ def test_contract_reproducible_without_loading_adapter(workspace):
     assert updated["contract_sha256"] != expected["contract_sha256"]
 
 
-def test_exposure_is_version_bound_and_recovers_same_workspace(workspace, tmp_path):
+def test_exposure_is_version_bound_and_recovers_same_workspace(workspace, tmp_path, installed_graph_alpha):
     service = WorkflowService(workspace)
     registry = service.workflow_tools
-    path, original = _install_test_graph(workspace)
+    path, original = installed_graph_alpha
     reference = f"graph_alpha@{original['version']}"
     enabled = _enable(registry, reference)
     tool_ref = enabled["tool_ref"]
@@ -115,9 +134,9 @@ def test_exposure_is_version_bound_and_recovers_same_workspace(workspace, tmp_pa
         _enable(registry, reference)
 
 
-def test_preflight_detects_tampered_package_and_masks_catalog_details(workspace):
+def test_preflight_detects_tampered_package_and_masks_catalog_details(workspace, installed_graph_alpha):
     registry = WorkflowService(workspace).workflow_tools
-    path, manifest = _install_test_graph(workspace)
+    path, manifest = installed_graph_alpha
     manifest["description"] = "PRIVATE_DO_NOT_EXPOSE https://example.invalid/path"
     _write_manifest(path, manifest)
     reference = f"graph_alpha@{manifest['version']}"
@@ -133,9 +152,9 @@ def test_preflight_detects_tampered_package_and_masks_catalog_details(workspace)
     assert invalid.value.code == "TASK_INTEGRITY"
 
 
-def test_verified_graph_projection_and_catalog_cursor(workspace):
+def test_verified_graph_projection_and_catalog_cursor(workspace, installed_graph_alpha):
     registry = WorkflowService(workspace).workflow_tools
-    _, manifest = _install_test_graph(workspace)
+    _, manifest = installed_graph_alpha
     copier_ref = _enable(registry, f"graph_alpha@{manifest['version']}")["tool_ref"]
     _install_test_graph(workspace, "graph_copy")
     graph = registry.preview("graph_copy@1.0.0")
@@ -185,9 +204,9 @@ def test_v011_backups_restore_previous_workspace_version(tmp_path, monkeypatch):
         )
 
 
-def test_concurrent_operator_processes_cannot_apply_same_exposure_twice(workspace):
+def test_concurrent_operator_processes_cannot_apply_same_exposure_twice(workspace, installed_graph_alpha):
     registry = WorkflowService(workspace).workflow_tools
-    _, manifest = _install_test_graph(workspace)
+    _, manifest = installed_graph_alpha
     reference = f"graph_alpha@{manifest['version']}"
     preview = registry.preview(reference)
     command = [
@@ -227,8 +246,8 @@ def test_concurrent_operator_processes_cannot_apply_same_exposure_twice(workspac
     assert registry.preview(reference)["record_version"] == 1
 
 
-def test_stdio_and_cli_explore_current_registry_without_prefix_mutation(workspace):
-    _, manifest = _install_test_graph(workspace)
+def test_stdio_and_cli_explore_current_registry_without_prefix_mutation(workspace, installed_graph_alpha):
+    _, manifest = installed_graph_alpha
     reference = f"graph_alpha@{manifest['version']}"
     preview = cli(workspace, "workflow-tools", "preview", reference)["result"]
 
