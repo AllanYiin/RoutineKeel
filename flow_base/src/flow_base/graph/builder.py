@@ -1,8 +1,10 @@
 """Build a plan from validated graph symbols and independently resolved contracts."""
 
 from routinekeel_contracts.execution_review import child_execution_review
+from routinekeel_contracts.graph import COLLECTION_PREFIX_SUM
 from routinekeel_contracts.graph_trials import trial_case_gaps
 from routinekeel_contracts.graph_validator import validate_blueprint
+from routinekeel_contracts.references import parse_reference
 from routinekeel_contracts.skill_files import SKILL_BUNDLE
 
 from ..blueprints.bundled_skills import load_reviewed_skill_entries
@@ -51,6 +53,10 @@ def preflight_graph(graph, workspace, *, offline=False, planning_search=None, to
         build_gaps.append({"code": "PRODUCTION_DESIGN_REVIEW_REQUIRED",
                            "reason": "正式製作的來源與成片審查條件須隨本版工作流重新確認。"})
     build_gaps.extend(production_binding_gaps(graph, resolved["bindings"]))
+    from .collection_policy import collection_build_paused
+
+    if collection_build_paused(graph):
+        build_gaps.append({"code": "COLLECTION_PAUSED", "reason": "集合執行已停用新派送。"})
     admission_failed = False
     for stage, check in (("source_import", check_source_import),
                          ("pattern_admission", lambda candidate: verify_pattern_admission(candidate, workspace))):
@@ -81,7 +87,11 @@ def preflight_graph(graph, workspace, *, offline=False, planning_search=None, to
 
 def build_graph(source, requested, cases, workspace, *, attachments=None, coverage=None, offline=False,
                 deferred_acceptance=None):
+    from .collection_policy import collection_build_paused
+
     graph = source["graph"]
+    if collection_build_paused(graph):
+        raise FlowError("COLLECTION_PAUSED", "集合執行已停用新派送。")
     check_source_import(graph)
     if requires_design_review(graph):
         raise FlowError("PRODUCTION_DESIGN_REVIEW_REQUIRED", "正式製作的來源與成片審查條件尚未由本版設計核准。")
@@ -216,6 +226,43 @@ def compile_plan_tree(graph, source_hash, workspace, resolved, *, documents=None
             child, source_hash, workspace, child_bindings,
             documents={key[len(prefix):]: value for key, value in documents.items() if key.startswith(prefix)},
         )
+        if (execution := node.get("execution")) and execution["mode"] == "branch":
+            children[node["id"]]["branches"] = _compile_branches(child, execution, source_hash, workspace, pinned)
+        if execution and execution.get("accumulation") == "integer_sum":
+            children[node["id"]]["prefix_block"] = _compile_prefix_block(child, source_hash, workspace)
     if children:
         plan["children"] = children
     return plan
+
+
+def _compile_branches(child, execution, source_hash, workspace, bindings):
+    nodes = {step["id"]: step for step in child["nodes"]}
+    plans = {}
+    for alias in execution["branches"]:
+        output = child["outputs"][alias]
+        owner = parse_reference(output).owner
+        contract = child["quality_contract"]
+        if review := contract.get("execution_review"):
+            checks = review["critical_steps"]
+            contract = {**contract, "execution_review": {**review, "critical_steps":
+                         ({owner: checks[owner]} if owner in checks else {})}}
+        graph = {**child, "nodes": [nodes[owner]], "outputs": {"result": output}, "quality_contract": contract}
+        resolved = resolve_graph(graph, workspace)
+        require(resolved["status"] == "ready" and resolved["bindings"] == {owner: bindings[owner]},
+                "集合分支工具已變更")
+        plans[alias] = compile_plan_tree(graph, source_hash, workspace, resolved)
+    return plans
+
+
+def _compile_prefix_block(child, source_hash, workspace):
+    require(not child["quality_contract"].get("execution_review", {}).get("critical_steps"),
+            "逐步品質規則須用循序累計，前綴分段無法驗證原子步驟")
+    port = {"type": "array", "items": {"type": "integer"}}
+    graph = {**child, "inputs": {"item": port}, "quality_contract": {},
+             "nodes": [{"id": "prefix", "kind": "task", "capability": COLLECTION_PREFIX_SUM,
+                        "capability_version": "1", "permissions": [], "side_effect": "none",
+                        "inputs": {"item": {"source": "input://item", "port": port}},
+                        "outputs": {"result": port}}], "outputs": {"result": "artifact://prefix/result"}}
+    resolved = resolve_graph(graph, workspace)
+    require(resolved["status"] == "ready", "整數前綴分段的本機能力不可用")
+    return {"plan": compile_plan_tree(graph, source_hash, workspace, resolved), "bindings": resolved["bindings"]}

@@ -75,7 +75,7 @@ def graph_requirements(graph):
         rule = task.capability_requirement
         if rule is None:
             continue
-        require(graph.graph_contract_version == "2.3", "節點能力需求須使用 Graph 2.3：" + path)
+        require(graph.graph_contract_version in {"2.3", "2.4"}, "節點能力需求須使用 Graph 2.3 或以上：" + path)
         require(
             rule.capability == task.capability
             and rule.accepts_version(task.capability_version)

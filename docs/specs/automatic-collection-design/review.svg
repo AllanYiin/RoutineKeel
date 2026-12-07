@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 605" width="1024" height="605" role="img" aria-labelledby="reviewt reviewd">
+<title id="reviewt">字幕整理草稿校閱</title><desc id="reviewd">草稿顯示逐段處理及按原序交付，提醒等待試做。主要操作是決定錯項何時交付。</desc>
+
+<rect width="1024" height="605" rx="18" fill="#f5f8fc"/>
+<rect x="36" y="30" width="952" height="544" rx="12" fill="#ffffff" stroke="#d3deeb"/>
+<text x="66" y="80" font-family="Microsoft JhengHei" font-size="29" font-weight="700" fill="#102b46">字幕整理 · 校閱當版草稿</text>
+<text x="66" y="111" font-family="Microsoft JhengHei" font-size="17" font-weight="400" fill="#435a74">已按每段獨立處理，等待試做</text>
+<rect x="66" y="141" width="892" height="70" rx="12" fill="#e8f2ff" stroke="#c4d8ed"/>
+<text x="86" y="172" font-family="Microsoft JhengHei" font-size="18" font-weight="700" fill="#173b62">處理方式</text>
+<text x="226" y="172" font-family="Microsoft JhengHei" font-size="17" font-weight="400" fill="#223247">每段整理 → 按原順序匯合 → 核對成果</text>
+<text x="226" y="194" font-family="Microsoft JhengHei" font-size="15" font-weight="400" fill="#435a74">中斷後沿原段落查回進度</text>
+<rect x="66" y="240" width="892" height="151" rx="12" fill="#fff4df" stroke="#eed7a4"/>
+<text x="86" y="275" font-family="Microsoft JhengHei" font-size="22" font-weight="700" fill="#714810">有段落失敗時，這批字幕要怎麼交付？</text>
+<text x="86" y="306" font-family="Microsoft JhengHei" font-size="16" font-weight="400" fill="#223247">這個決定影響正式成果。試做仍會列出每個錯項。</text>
+<rect x="86" y="328" width="175" height="42" rx="7" fill="#175185" stroke="#175185"/>
+<text x="106" y="355" font-family="Microsoft JhengHei" font-size="17" font-weight="700" fill="#ffffff">補齊再交付</text>
+<rect x="277" y="328" width="185" height="42" rx="7" fill="#ffffff" stroke="#c69238"/>
+<text x="298" y="355" font-family="Microsoft JhengHei" font-size="17" font-weight="700" fill="#67420e">先交可用段落</text>
+<text x="66" y="439" font-family="Microsoft JhengHei" font-size="19" font-weight="700" fill="#173b62">本次校閱</text>
+<text x="66" y="470" font-family="Microsoft JhengHei" font-size="16" font-weight="400" fill="#223247">順序　保留原輸入位置</text>
+<text x="66" y="500" font-family="Microsoft JhengHei" font-size="16" font-weight="400" fill="#223247">試做　確認錯項、重複段落與中斷續做</text>
+<text x="760" y="520" font-family="Microsoft JhengHei" font-size="16" font-weight="700" fill="#175185">查看改寫與驗收明細</text>
+</svg>

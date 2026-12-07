@@ -654,6 +654,29 @@ def test_documa_indexes_pdf_and_docx_and_searches_in_runtime_and_studio(
     assert any("fixture" in row.get("snippet", "") for row in found["candidates"])
 
 
+def test_reusable_document_evidence_collapses_identical_sources_and_preserves_no_hit(tmp_path, documa_executable, monkeypatch):
+    example = Path(__file__).parents[1] / "docs/specs/paradoxism-integration/document-evidence-blueprint.json"
+    graph = json.loads(example.read_text(encoding="utf-8"))
+    graph["quality_contract"][DESIGN_KEY] = 1
+    primary = tmp_path / "original.docx"
+    duplicate = tmp_path / "duplicate.docx"
+    _docx(primary, "reconciliation verifies invoice records")
+    duplicate.write_bytes(primary.read_bytes())
+    inputs = {"document": {"$file": primary.name}, "corroboration": {"$file": duplicate.name},
+              "query": "reconciliation"}
+    graph["quality_contract"]["golden_cases"] = [{"inputs": inputs, "expected": {"evidence": []}}]
+    monkeypatch.setenv("ROUTINEKEEL_DOCUMA", str(documa_executable))
+    runtime, plan, bindings = setup(tmp_path, graph)
+    view = GraphSession.begin(runtime, plan, {"inputs": inputs}, tmp_path, bindings, offline=True)
+    assert len(view["document_indexes"]) == 1
+    result, = view["outputs"]["evidence"]
+    assert result["source"] and result["document_id"] and result["candidates"][0]["blockId"]
+    assert "reconciliation" in result["candidates"][0]["snippet"]
+    missing = GraphSession.begin(runtime, plan, {"inputs": {**inputs, "query": "qzsunrelatedvpxxx"}},
+                                 tmp_path, bindings, offline=True)
+    assert not any(item["candidates"] for item in missing["outputs"]["evidence"])
+
+
 def test_documa_is_required_for_document_inputs_only(tmp_path, monkeypatch):
     monkeypatch.setenv("ROUTINEKEEL_DOCUMA", str(tmp_path / "missing-documa.exe"))
     _pdf(tmp_path / "example.pdf")

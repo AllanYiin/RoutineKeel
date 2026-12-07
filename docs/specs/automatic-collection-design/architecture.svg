@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 615" width="1080" height="615" role="img" aria-labelledby="architecturet architectured">
+<title id="architecturet">集合工作流自動改寫架構</title><desc id="architectured">Studio 在首稿展示前自動辨識與改寫。底座使用實際綁定隔離試做，既有流程以版本比較進入採用和回退。</desc>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L10 5 L0 10Z" fill="#3b6187"/></marker></defs>
+<rect width="1080" height="615" rx="18" fill="#f5f8fc"/>
+<text x="36" y="51" font-family="Microsoft JhengHei" font-size="31" font-weight="700" fill="#102b46">集合工作流自動改寫</text>
+<text x="36" y="82" font-family="Microsoft JhengHei" font-size="17" font-weight="400" fill="#435a74">首稿自動選型，執行採用依實際證據</text>
+<rect x="36" y="119" width="290" height="120" rx="12" fill="#ffffff" stroke="#d3deeb"/>
+<text x="55" y="152" font-family="Microsoft JhengHei" font-size="21" font-weight="700" fill="#173b62">具名需求與原圖</text>
+<text x="55" y="181" font-family="Microsoft JhengHei" font-size="16" font-weight="400" fill="#223247">資料、順序、錯項與交付</text>
+<text x="55" y="209" font-family="Microsoft JhengHei" font-size="15" font-weight="400" fill="#223247">保存原草稿及來源版本</text>
+<rect x="395" y="119" width="290" height="120" rx="12" fill="#e8f2ff" stroke="#acc8e3"/>
+<text x="414" y="152" font-family="Microsoft JhengHei" font-size="21" font-weight="700" fill="#173b62">Studio 首稿改寫</text>
+<text x="414" y="181" font-family="Microsoft JhengHei" font-size="16" font-weight="400" fill="#223247">規則匹配，核對埠與依賴</text>
+<text x="414" y="209" font-family="Microsoft JhengHei" font-size="15" font-weight="400" fill="#223247">輸出候選圖和逐項來源</text>
+<rect x="754" y="119" width="290" height="120" rx="12" fill="#ffffff" stroke="#d3deeb"/>
+<text x="773" y="152" font-family="Microsoft JhengHei" font-size="21" font-weight="700" fill="#173b62">當版校閱</text>
+<text x="773" y="181" font-family="Microsoft JhengHei" font-size="16" font-weight="400" fill="#223247">顯示交付行為與待決規則</text>
+<text x="773" y="209" font-family="Microsoft JhengHei" font-size="15" font-weight="400" fill="#223247">按原工作保存實際答覆</text>
+<path d="M326 180 H386" fill="none" stroke="#3b6187" stroke-width="2" marker-end="url(#arrow)"/>
+<path d="M685 180 H745" fill="none" stroke="#3b6187" stroke-width="2" marker-end="url(#arrow)"/>
+<path d="M900 239 V290" fill="none" stroke="#3b6187" stroke-width="2" marker-end="url(#arrow)"/>
+<rect x="36" y="304" width="290" height="130" rx="12" fill="#edf6f0" stroke="#c4dece"/>
+<text x="55" y="338" font-family="Microsoft JhengHei" font-size="21" font-weight="700" fill="#24583c">定稿、安裝及回退</text>
+<text x="55" y="367" font-family="Microsoft JhengHei" font-size="16" font-weight="400" fill="#223247">以當版確認採用候選</text>
+<text x="55" y="395" font-family="Microsoft JhengHei" font-size="15" font-weight="400" fill="#223247">沿原版本收據恢復</text>
+<rect x="395" y="304" width="290" height="130" rx="12" fill="#fff4df" stroke="#eed7a4"/>
+<text x="414" y="338" font-family="Microsoft JhengHei" font-size="21" font-weight="700" fill="#714810">並行採用驗證</text>
+<text x="414" y="367" font-family="Microsoft JhengHei" font-size="16" font-weight="400" fill="#223247">先比對行為，再比較用時</text>
+<text x="414" y="395" font-family="Microsoft JhengHei" font-size="15" font-weight="400" fill="#223247">證據不足時保留循序</text>
+<rect x="754" y="304" width="290" height="130" rx="12" fill="#e8f2ff" stroke="#acc8e3"/>
+<text x="773" y="338" font-family="Microsoft JhengHei" font-size="21" font-weight="700" fill="#173b62">底座隔離試做</text>
+<text x="773" y="367" font-family="Microsoft JhengHei" font-size="16" font-weight="400" fill="#223247">重查實際綁定與權限</text>
+<text x="773" y="395" font-family="Microsoft JhengHei" font-size="15" font-weight="400" fill="#223247">核對結果、錯項及回執</text>
+<path d="M754 365 H694" fill="none" stroke="#3b6187" stroke-width="2" marker-end="url(#arrow)"/>
+<path d="M395 365 H335" fill="none" stroke="#3b6187" stroke-width="2" marker-end="url(#arrow)"/>
+<rect x="36" y="500" width="1008" height="77" rx="12" fill="#ffffff" stroke="#d3deeb"/>
+<text x="55" y="532" font-family="Microsoft JhengHei" font-size="19" font-weight="700" fill="#173b62">既有流程沿同一版本比較接續</text>
+<text x="55" y="557" font-family="Microsoft JhengHei" font-size="15" font-weight="400" fill="#223247">以實際重工和等待證據產生建議，保存原包、現有執行與回退範圍</text>
+<path d="M900 500 V444" fill="none" stroke="#3b6187" stroke-width="2" marker-end="url(#arrow)"/>
+</svg>

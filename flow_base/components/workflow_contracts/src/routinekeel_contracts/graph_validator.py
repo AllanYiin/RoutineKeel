@@ -4,7 +4,16 @@ from pydantic import ValidationError
 
 from .builder import layers
 from .errors import StudioError
-from .graph import Blueprint, ForEach, GraphPort, Join, Repeat, Switch
+from .graph import (
+    COLLECTION_COMBINE,
+    Blueprint,
+    ForEach,
+    GraphPort,
+    Join,
+    Repeat,
+    Switch,
+    Task,
+)
 from .references import parse_reference
 
 
@@ -66,7 +75,8 @@ def check_predicate(predicate, port):
 
 
 def validate_structure(
-    graph, depth=0, *, max_nodes=200, dependencies=None, route_guards=None, extended=False
+    graph, depth=0, *, max_nodes=200, dependencies=None, route_guards=None, extended=False,
+    collection=False,
 ):
     require(depth <= 8, "子圖巢狀層數超過限制")
     require(len(graph.nodes) <= max_nodes, "此版本的 Graph 節點數超過上限")
@@ -146,6 +156,14 @@ def validate_structure(
             validate_structure(body, depth + 1, max_nodes=max_nodes, extended=extended)
             body_nodes = {n.id: n for n in body.nodes}
             if isinstance(node, ForEach):
+                mode = node.execution.mode if node.execution is not None else "foreach"
+                if node.execution is not None:
+                    require(collection and depth == 0, "集合執行需要頂層 Graph 2.4 節點")
+                    require(
+                        all(n.kind in {"task", "switch", "join"} for n in body.nodes)
+                        and all(getattr(n, "on_error", None) != "review_required" for n in body.nodes),
+                        "集合執行子圖限獨立本機步驟或無人工等待的控制節點",
+                    )
                 refs.append(node.items)
                 items = port_for(graph, nodes, node.items)
                 require(
@@ -153,25 +171,54 @@ def validate_structure(
                     "逐項來源須為有元素型別的陣列",
                 )
                 require(
-                    set(body.inputs) == {"item"} and set(body.outputs) == {"result"},
-                    "逐項子圖須宣告 item 與 result",
+                    set(body.inputs) == ({"item", "accumulator"} if mode == "accumulate" else {"item"}),
+                    "集合子圖輸入埠與執行模式不符",
                 )
-                require(compatible(items.items, body.inputs["item"]), "逐項輸入元素型別不符")
+                branches = node.execution.branches if node.execution is not None else None
+                if branches is None:
+                    require(set(body.outputs) == {"result"}, "逐項子圖須宣告 item 與 result")
+                else:
+                    require(set(body.outputs) == set(branches), "分支別名須對應所有具名子圖輸出")
+                    branch_refs = [reference(body.outputs[alias]) for alias in branches]
+                    require(
+                        {ref.owner for ref in branch_refs} == body_nodes.keys()
+                        and len(branch_refs) == len(body_nodes)
+                        and all(ref.scheme == "artifact" for ref in branch_refs)
+                        and all(n.kind == "task" and not n.depends_on and
+                                all(b.source == "input://item" for b in n.inputs.values()) for n in body.nodes),
+                        "每個集合分支須對應一個獨立且使用原項目的具名步驟",
+                    )
+                element = items.items
+                if mode == "combinations":
+                    element = GraphPort(type="array", items=element)
+                require(compatible(element, body.inputs["item"]), "逐項輸入元素型別不符")
                 results = node.outputs.get("results")
+                keyed = node.execution is not None and node.execution.output_key is not None
                 require(
-                    set(node.outputs) == {"results"}
+                    set(node.outputs) == ({"results", "results_by_key"} if keyed else {"results"})
                     and results.type == "array"
                     and results.items is not None,
                     "逐項輸出須為有元素型別的 results 陣列",
                 )
-                require(
-                    results.items.type == "object"
-                    if node.on_item_failure == "collect_errors"
-                    else compatible(
-                        port_for(body, body_nodes, body.outputs["result"]), results.items
-                    ),
-                    "逐項交付型別不符",
-                )
+                child_result = GraphPort(type="object") if branches is not None else port_for(
+                    body, body_nodes, body.outputs["result"])
+                if mode == "filter":
+                    require(child_result.required and child_result.type == "boolean"
+                            and compatible(items.items, results.items) and not keyed,
+                            "篩選須回傳布林判斷，並以原元素型別交付結果")
+                elif mode == "accumulate":
+                    require(node.on_item_failure != "collect_errors" and compatible(element, body.inputs["accumulator"])
+                            and compatible(child_result, body.inputs["accumulator"])
+                            and compatible(element, results.items) and compatible(child_result, results.items),
+                            "累計的種子、前綴與輸出型別不相容，或失敗政策允許跳過前綴")
+                    if node.execution.accumulation == "integer_sum":
+                        _validate_integer_sum(body, element)
+                else:
+                    require(results.items.type == "object" if node.on_item_failure == "collect_errors"
+                            else compatible(child_result, results.items), "逐項交付型別不符")
+                if keyed:
+                    require(items.items.type == "object" and node.outputs["results_by_key"].type == "object",
+                            "具名集合成果需要物件輸入與 results_by_key 物件埠")
             else:
                 refs.append(node.initial.source)
                 require(
@@ -262,6 +309,16 @@ def validate_structure(
     return order
 
 
+def _validate_integer_sum(body, element):
+    require(element.type == "integer" and len(body.nodes) == 1,
+            "並行前綴只支援可驗證的單一步驟整數加總")
+    step = body.nodes[0]
+    require(isinstance(step, Task) and step.capability == COLLECTION_COMBINE and step.parameters == {"operation": "add"}
+            and set(step.inputs) == {"left", "right"}
+            and step.inputs["left"].source == "input://accumulator" and step.inputs["right"].source == "input://item"
+            and body.outputs["result"] == f"artifact://{step.id}/result", "並行前綴的子圖必須保留原整數加總語意")
+
+
 def validate_blueprint(payload, *, dependencies=None, route_guards=None):
     try:
         graph = Blueprint.model_validate(payload)
@@ -269,7 +326,8 @@ def validate_blueprint(payload, *, dependencies=None, route_guards=None):
         code = (
             "GRAPH_UNSUPPORTED"
             if any(
-                e["type"] == "union_tag_invalid" or (e["loc"] and e["loc"][-1] == "policy")
+                e["type"] == "union_tag_invalid"
+                or e["loc"] and e["loc"][-1] in {"policy", "graph_contract_version"}
                 for e in exc.errors()
             )
             else "GRAPH_INVALID"
@@ -279,7 +337,8 @@ def validate_blueprint(payload, *, dependencies=None, route_guards=None):
     order = validate_structure(
         graph,
         max_nodes=200 if graph.graph_contract_version == "2.0" else 401,
-        extended=graph.graph_contract_version in {"2.2", "2.3"},
+        extended=graph.graph_contract_version in {"2.2", "2.3", "2.4"},
+        collection=graph.graph_contract_version == "2.4",
         dependencies=tracked,
         route_guards=route_guards,
     )

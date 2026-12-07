@@ -1,4 +1,23 @@
+from routinekeel_contracts.errors import StudioError
+from routinekeel_contracts.graph import Predicate
+from routinekeel_contracts.graph_validator import check_predicate
 from routinekeel_contracts.references import parse_reference
+
+from ..runtime import FlowError
+
+PREDICATE_CAPABILITY = "data.predicate"
+
+
+def validate_predicate_task(node):
+    try:
+        if set(node.inputs) != {"value"} or set(node.outputs) != {"result"} or set(node.parameters) != {"predicate"}:
+            raise ValueError
+        predicate = Predicate.model_validate(node.parameters["predicate"])
+        if predicate.source != "input://value" or node.outputs["result"].type != "boolean":
+            raise ValueError
+        check_predicate(predicate, node.inputs["value"].port)
+    except (StudioError, ValueError) as error:
+        raise FlowError("GRAPH_INVALID", "布林判斷步驟需要具名 value、有效條件及布林 result。") from error
 
 
 def predicate_value(predicate, value):

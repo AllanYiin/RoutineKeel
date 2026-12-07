@@ -13,15 +13,27 @@ from jsonschema.exceptions import SchemaError
 from referencing import Registry
 from referencing.exceptions import Unresolvable
 from routinekeel_contracts.base_steps import MODEL_STEPS
-from routinekeel_contracts.graph import ForEach, GraphPort, Repeat, Task
+from routinekeel_contracts.graph import (
+    COLLECTION_COMBINE,
+    COLLECTION_PREFIX_SUM,
+    ForEach,
+    GraphPort,
+    Repeat,
+    Task,
+)
 from routinekeel_contracts.graph_validator import compatible, validate_blueprint
 
 from ..runtime import FlowError, digest
 from .base_steps import LOCAL_STEPS
+from .collection_arithmetic import validate_arithmetic_task
+from .collection_bridge import BRIDGES, PACK_ITEMS, PROJECT_ITEMS, validate_bridge
+from .controls import PREDICATE_CAPABILITY, validate_predicate_task
 from .records import CAPABILITY as RECORD_CAPABILITY
 from .records import validate_mapping
 
-BUILTINS = {"text.copy": "string", "text.upper": "string", "json.identity": "json", RECORD_CAPABILITY: "object"}
+BUILTINS = {"text.copy": "string", "text.upper": "string", "json.identity": "json", RECORD_CAPABILITY: "object",
+            PREDICATE_CAPABILITY: "boolean", COLLECTION_COMBINE: "json", COLLECTION_PREFIX_SUM: "array",
+            PACK_ITEMS: "array", PROJECT_ITEMS: "json"}
 
 
 def unavailable(message, **details):
@@ -276,6 +288,12 @@ def resolve_task(node, workspace, *, offline=False, catalog=None):
             unavailable("內建工具版本、權限或副作用宣告不符。")
         if node.capability == RECORD_CAPABILITY:
             validate_mapping(node)
+        elif node.capability == PREDICATE_CAPABILITY:
+            validate_predicate_task(node)
+        elif node.capability in {COLLECTION_COMBINE, COLLECTION_PREFIX_SUM}:
+            validate_arithmetic_task(node)
+        elif node.capability in BRIDGES:
+            validate_bridge(node)
         else:
             if node.parameters:
                 raise FlowError("GRAPH_UNSUPPORTED", "此內建工具只接受已宣告的輸入埠。")
@@ -549,6 +567,9 @@ def resolve_graph(payload, workspace, *, offline=False, admission=None, allow_wa
                 visit(node.body, key + "/")
 
     visit(graph)
+    from .collection_policy import collection_binding_gaps
+
+    gaps.extend(collection_binding_gaps(graph, resolved))
     model_tools = {
         key: binding["model_profile"]["tool_mode"]
         for key, binding in resolved.items() if (binding.get("model_profile") or {}).get("tool_mode")

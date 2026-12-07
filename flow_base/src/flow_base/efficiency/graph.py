@@ -10,6 +10,7 @@ from ..graph.model_budget import batch_item_summary, usage_evidence
 from ..runtime import FlowError, digest, read_json
 from ..usage import number
 from .children import observed_children, tool_round_usage
+from .collection_repair import observed_fold
 from .deterministic import deterministic_options
 from .expansion import graph_expansion
 from .graph_routes import observed_consumers, route_audit, route_observation
@@ -33,6 +34,8 @@ def inspect_graph_usage(runtime, run_id):
     state, used_bytes = _read_state(root, session_id, _MAX_SNAPSHOT_BYTES)
     if state.get("run_id") != run_id or state.get("owner_session"):
         return result
+    if candidate := observed_fold(state):
+        result["collection_rewrite_candidate"] = candidate
     records = state.get("nodes")
     if (isinstance(records, dict) and all(isinstance(row, dict) and "status" in row for row in records.values())
             and (state.get("cancelled") or any(row["status"] == "failed" for row in records.values()))):

@@ -2,8 +2,8 @@
 
 ## SNAPSHOT — 當前狀態
 
-最後更新：2026-12-07T00:15+08:00
-交接狀態：refined
+最後更新：2026-12-07T15:32+08:00
+交接狀態：verified
 
 ### 目標與授權範圍
 
@@ -23,7 +23,15 @@
 
 依 devloop 完成工作流安裝內基礎驗證、執行期核准及實跑補驗。
 
+Paradoxism Windows 首批核准最多 63 案，整合候選最多 79 案。
+
+本次首稿集合自動改寫候選核准 Windows 最多 65 個不重複 pytest node ID。
+
 ### 目前進度
+
+首稿集合自動改寫已走通六模式、配對等價、獨立案例及既有流程建議、採用與回退。Windows 65 個不重複案例均通過。冷暖 A/A 均超出噪音門檻，維持循序。R2 候選整包 275a80e2… 通過 Windows 啟動、升級回退及包內首稿改寫。
+
+Paradoxism Stage 0–11 本機候選通過。封裝 3d9f4124…，六模式在包內 Runtime 發布與拒絕各有回執。
 
 PR #28 已合併，兩份 README 改用通用工作流說明。0.5.0 版本、三份鎖檔、整包驗證與發行流程已更新，候選 RC2 已通過包內校驗。PR #29 已合併到 main 471915f4，Windows 抽樣 49 通過、1 跳過。相同候選 ZIP 1c7507c3… 的 Windows、Linux、macOS 整包驗收通過。GitHub Latest 已發布 0.5.0，來源 3846aa24，公開 ZIP 2c80f67c8266… 的封裝、SHA-256 與建置證明已通過本機獨立查驗。
 
@@ -42,6 +50,8 @@ ToolAnything Windows 功能通過，713a3e44… Windows 三項正式效能全過
 工作流安裝與驗證 Stage 0–7 本機完成，R3 Windows 整包及以包內 Python 驗證首次安裝與實跑補驗通過。語義選取維持試行。
 
 ### 下一步
+
+首稿集合 R2 已完成本機交付。正式採用或發布依當次授權。
 
 ToolAnything 批次採用待同候選 WSL 正式量測獲准並通過。
 
@@ -86,6 +96,7 @@ PR #23 待完整 CI。macOS 來源回歸逾時仍待追查。
 - 完整產品發行拒絕內嵌流程或另附流程分包。
 - RoutineKeel 的 Windows 回歸合併底座與 Studio，隨機不放回抽取 50 個 node ID，保存種子及案例清單。
 - 首次安裝屬於可重複使用工作流的設計交付。宿主先唯讀預檢，再集中校閱並沿用相符的既有證據。準備、排入佇列和實際執行依各自回執回報。
+- 首稿改寫由設計入口完成，使用者只確認業務取捨。結構等價與並行採用各自使用同案證據。
 
 ### LANDMINES
 
@@ -101,6 +112,7 @@ PR #23 待完整 CI。macOS 來源回歸逾時仍待追查。
 - WSL 早期全測缺同版夾具，已終止重複程序並保留 v3 原生整庫。v3 早期套件 CLI 案例出現 40 秒逾時，探查時有 jbd2 日誌等待。
 - 本輪 Windows 整包自檢逾時，獨立 CLI 的工作流與工具註冊清冊均為空。現有 Mermaid 技能文件仍引用缺少的 SVG。
 - 舊 WSL 比較停在工具清冊過期。歷史整庫證據留存，現行抽樣沒有覆蓋的範圍以及正式效能仍須分開判定。
+- E 槽第一次既有流程比較達 300 秒上限。C 槽隔離試行同一測例及回退通過。
 
 ### 證據索引
 
@@ -114,15 +126,11 @@ PR #23 待完整 CI。macOS 來源回歸逾時仍待追查。
 - https://github.com/AllanYiin/RoutineKeel/actions/runs/46614395521
 - docs/specs/reliability-and-release/implementation-verification.md
 - docs/specs/formal-host-delivery/technical.md
-- dist/formal-host-delivery/ 下的 stage0-verification.json、stage0-replay.json、stage1-verification.json、stage3-candidate-progress.json、stage3-incident-replay.json、studio-revised-draft-receipt.json、studio-draft-r9-review.md、studio-r9-confirmation-receipt.json、studio-r11-finalization-receipt.json、studio-r11-media-qualification-receipt.json、stage3-provider-binding-gate.xml
 - dist/rknative/formal-r4/receipt.json
-- dist/formal-host-delivery/stage3-r4-incident-replay.json
 - docs/specs/formal-host-delivery/verification.md
-- dist/formal-host-delivery/ 下的 studio-provider-binding-readiness.json、stage3-r6-studio-local-bindings-restored.json
 - docs/specs/workflow-efficiency-and-import/verification.md
 - docs/specs/workflow-efficiency-and-import/implementation-plan.md
 - dist/candidate-workflow-interop-final/release/versions.json
-- dist/devloop-workflow-interop/stage7/ 下的 windows-installed-n8n.json、wsl-installed-n8n.json
 - https://github.com/AllanYiin/RoutineKeel/actions/runs/47032531237
 - https://github.com/AllanYiin/RoutineKeel/pull/23
 - docs/specs/cache-aware-dynamic-tools/verification.md
@@ -148,6 +156,11 @@ PR #23 待完整 CI。macOS 來源回歸逾時仍待追查。
 - dist/rk050-public-release-verification.json
 - docs/specs/workflow-installation-evidence/technical.md
 - dist/workflow-installation-devloop/source-verification.json
+- docs/specs/paradoxism-integration/verification.md
+- docs/specs/automatic-collection-design/verification.md
+- dist/automatic-collection-design/stage7/test-accounting.json
+- dist/formal-host-delivery/ 留存各階段與候選版本收據。
+- dist/rkacw/receipt.json
 
 ### VALIDATION
 
@@ -178,12 +191,14 @@ PR #23 待完整 CI。macOS 來源回歸逾時仍待追查。
 - ToolAnything Windows 正式效能 — PASS：713a3e44… 的 A/A、批次與同槽單次全過。見整合驗證。
 - ToolAnything 交接候選封裝 — PASS：e86d5141… 的 manifest、包內指引及四個 wheel 內容比對通過。
 - ToolAnything Windows 量測失敗收據 — PASS：正常配對、次臂失敗及安裝中斷通過。
-- ToolAnything Windows 正式效能補測 — FAIL：保留跨槽單次超標及較早 A/A 超標的歷史收據。
 - 0.5.0 Windows 候選封裝 — PASS：RC2 產品 ZIP cdc97e4a… 及封裝清單通過；Documa 目標 wheel 或 Studio 內建技能遺漏均被拒絕。三份鎖檔與 Ruff 檢查通過。
 - 0.5.0 三平台候選整包 — PASS：GitHub run 47228810046 三個平台同一 SHA-256，Documa 在 Windows、Linux 為 ready，macOS 為 unsupported_platform。
-- 0.5.0 RC1 本機 Windows 冷啟動 — FAIL：E 槽隔離環境 start.ps1 --prepare-only 在 600 秒逾時；相同版本的 GitHub Windows 整包及 Documa 啟動通過，兩份 ZIP 指紋各自留存。
 - 0.5.0 正式 GitHub 發行 — PASS：GitHub run 47232203574。實際公開 ZIP、版本清單與 SHA256SUMS 的建置簽章均通過獨立信任根查驗。
 - 工作流安裝與驗證 R3 — PASS：Windows 50 案全過。同 ZIP 整包啟動、CLI／MCP、升級回退及首次安裝與實跑補驗均通過。
+- Paradoxism 原生 Windows 整合候選 — PASS：79 案中 77 通過、2 依條件跳過。整包升級回復及六模式通過。並行維持選用。
+- 首稿集合自動改寫候選 Windows — PASS：16 個定向及 50 個抽樣，各自全數通過，重疊 1 案。
+- 首稿集合並行校準 — FAIL：冷 140 ms 與暖 157 ms 都超過噪音門檻，未進入 A/B。
+- 首稿集合 R2 Windows 整包 — PASS：275a80e2…，包內首稿取得具名埠、圖與循序候選收據。
 
 # HISTORY
 
@@ -1949,3 +1964,45 @@ PR #29 已合併，Windows 50 案抽樣與同 ZIP 三平台整包驗收通過。
 <!-- devnote-review:3a5d61bc3243cdff0e3863ae -->
 
 底座在安裝內批次驗證，實際派送前確認費用，正式交付逐項補驗。Windows 同一批 50 案全過，含本機模型。R3 候選 SHA-256 28fc56848ce68289862ef9733193a73e21977aefbb9b1a60d46d3dda461d5995，整包及正式入口驗收通過。語義抽樣保持試行。
+
+
+## [2026-12-07T04:04+08:00] Paradoxism 六模式候選與 Windows 回歸
+
+<!-- devnote-review:f0e5e092d813ab10eb74d9ed -->
+
+Graph 2.4 完成逐項、轉換、篩選、組合、具名分支及累計。隔離候選已實跑六模式並比對正式成果檔。固定抽樣種子 13097133378269093319。首批定向、抽樣與效能證據分開保存；並行維持選用。
+
+
+## [2026-12-07T04:14+08:00] Paradoxism 首批品質門檻與效能決策
+
+<!-- devnote-review:2cbd0f99f9ed07ca792f0099 -->
+
+六模式合格時正式交付，失敗時保留預覽。原固定 50 案重播一致。Windows 冷暖各 40 對效能結果等價，兩組 A/A 噪音超標，並行維持選用。Stage 5 已開始進行。
+
+
+## [2026-12-07T05:02+08:00] Paradoxism 整合候選 Windows 首發驗收
+
+<!-- devnote-review:45c56c42dbc1d36cf1442c0e -->
+
+固定 50 案加 29 個其餘定向案。修復限速內重試提前合流，並在最終 ZIP 3d9f4124… 重驗。短路徑離線準備、重啟及回退通過。六模式在包內 Python 安裝後以品質規則驗證正式交付及拒絕。語意步驟、填參、偽碼匯入、回修範本、文件取證與用量回執各有定向證據。
+
+
+## [2026-12-07T12:01+08:00] 首稿集合結構自動改寫規格
+
+<!-- devnote-review:854b153e4a56b6b29a71e7bc -->
+
+完成 docs/specs/automatic-collection-design 的技術、白話及 Codex 計畫。優先首稿自動辨識及改寫，接隔離試做、並行採用與既有流程版本建議。已核對文件結構、連結、白話禁語和兩張 SVG；規格待開發。
+
+
+## [2026-12-07T13:00+08:00] 首稿集合改寫與同版試做
+
+<!-- devnote-review:93e72dd464c6d08b05e08693 -->
+
+接通設計前辨識、六種有界集合模式、配對與獨立試做收據。以已安裝純綁定 Run 提議折疊，原版與候選逐案比對具名成果，採用及回退沿原版收據。Windows 65 個不重複測例均通過。冷暖校準保留未達門檻的數據。
+
+
+## [2026-12-07T15:32+08:00] 首稿集合候選 R2 原生 Windows 整包驗收
+
+<!-- devnote-review:3f312f37c6160ee76bd5e2c6 -->
+
+原生 Windows 整包通過啟動、Documa、CLI／MCP、升級和回退。由包內 Python 實測正常首稿改寫。候選與所有收據見 docs/specs/automatic-collection-design/verification.md。

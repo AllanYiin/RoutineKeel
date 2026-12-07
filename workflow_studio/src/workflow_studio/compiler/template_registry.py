@@ -28,7 +28,7 @@ def verify_template(name, content):
 def package_namespace(workflow_id, ir_hash, *, has_llm=False, has_program=False):
     names = ["runtime_adapter.py"]
     if has_llm:
-        names.append("runtime_llm.py")
+        names.extend(("runtime_llm.py", "model_output_runtime.py"))
     if has_program:
         names.append("runtime_program.py")
     digest = hashlib.sha256(ir_hash.encode())

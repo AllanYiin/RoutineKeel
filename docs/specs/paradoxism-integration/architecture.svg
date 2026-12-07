@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 710" width="1024" height="710" role="img" aria-labelledby="archtitle archdesc">
+<title id="archtitle">RoutineKeel 集合執行架構</title>
+<desc id="archdesc">Studio 校閱後經共用 Graph 契約與預檢，由既有本機 Worker 領取有界的項目。子工作回執對帳後依序合流，再經品質判定產出正式成果。</desc>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#456687"/></marker></defs>
+<rect width="1024" height="710" rx="18" fill="#f5f8fc"/>
+<text x="38" y="49" font-family="Microsoft JhengHei" font-size="31" font-weight="700" fill="#102740">RoutineKeel 集合執行</text>
+<text x="38" y="78" font-family="Microsoft JhengHei" font-size="16" font-weight="400" fill="#3f5570">作者校閱、執行、續跑與正式交付共用同一工作版本</text>
+<rect x="38" y="115" width="270" height="96" rx="12" fill="#ffffff" stroke="#d6e1ec"/>
+<text x="56" y="149" font-family="Microsoft JhengHei" font-size="20" font-weight="700" fill="#173b62">Studio 與宿主校閱</text>
+<text x="56" y="178" font-family="Microsoft JhengHei" font-size="15" font-weight="400" fill="#1b2a3b">選擇模式、上限及錯項處置</text>
+<rect x="377" y="115" width="270" height="96" rx="12" fill="#eaf3ff" stroke="#aec8e5"/>
+<text x="395" y="149" font-family="Microsoft JhengHei" font-size="20" font-weight="700" fill="#173b62">共用 Graph 契約</text>
+<text x="395" y="178" font-family="Microsoft JhengHei" font-size="15" font-weight="400" fill="#1b2a3b">型別、資格與資源預檢</text>
+<rect x="716" y="115" width="270" height="96" rx="12" fill="#ffffff" stroke="#d6e1ec"/>
+<text x="734" y="149" font-family="Microsoft JhengHei" font-size="20" font-weight="700" fill="#173b62">隔離試做與安裝</text>
+<text x="734" y="178" font-family="Microsoft JhengHei" font-size="15" font-weight="400" fill="#1b2a3b">釘住同版 Graph 與能力</text>
+<path d="M308 162 H368" fill="none" stroke="#456687" stroke-width="2" marker-end="url(#arrow)"/>
+<path d="M647 162 H707" fill="none" stroke="#456687" stroke-width="2" marker-end="url(#arrow)"/>
+<path d="M852 211 V253" fill="none" stroke="#456687" stroke-width="2" marker-end="url(#arrow)"/>
+<rect x="38" y="263" width="948" height="266" rx="14" fill="#ffffff" stroke="#c6d7e8"/>
+<text x="61" y="302" font-family="Microsoft JhengHei" font-size="21" font-weight="700" fill="#173b62">既有本機 Worker</text>
+<text x="61" y="330" font-family="Microsoft JhengHei" font-size="16" font-weight="400" fill="#3f5570">沿原 Run 領取項目，預留資源，再用穩定 ID 派送子工作</text>
+<rect x="61" y="358" width="270" height="117" rx="12" fill="#eaf3ff" stroke="#aec8e5"/>
+<text x="80" y="394" font-family="Microsoft JhengHei" font-size="18" font-weight="700" fill="#173b62">保持並行與限速上限</text>
+<text x="80" y="420" font-family="Microsoft JhengHei" font-size="15" font-weight="400" fill="#1b2a3b">有界領取、限速、取消</text>
+<text x="80" y="445" font-family="Microsoft JhengHei" font-size="15" font-weight="400" fill="#1b2a3b">父工作短鎖保存預留</text>
+<rect x="377" y="358" width="270" height="117" rx="12" fill="#f4f7fa" stroke="#d6e1ec"/>
+<text x="396" y="394" font-family="Microsoft JhengHei" font-size="18" font-weight="700" fill="#173b62">子工作獨立完成</text>
+<text x="396" y="420" font-family="Microsoft JhengHei" font-size="15" font-weight="400" fill="#1b2a3b">同一項目保留識別與回執</text>
+<text x="396" y="445" font-family="Microsoft JhengHei" font-size="15" font-weight="400" fill="#1b2a3b">用既有的工作執行與回復</text>
+<rect x="693" y="358" width="270" height="117" rx="12" fill="#fff4dc" stroke="#ead3a5"/>
+<text x="712" y="394" font-family="Microsoft JhengHei" font-size="18" font-weight="700" fill="#694312">核對後按原順序合流</text>
+<text x="712" y="420" font-family="Microsoft JhengHei" font-size="15" font-weight="400" fill="#1b2a3b">續跑先核對原回執</text>
+<text x="712" y="445" font-family="Microsoft JhengHei" font-size="15" font-weight="400" fill="#1b2a3b">保存錯項、狀態與用量</text>
+<path d="M331 414 H368" fill="none" stroke="#456687" stroke-width="2" marker-end="url(#arrow)"/>
+<path d="M647 414 H684" fill="none" stroke="#456687" stroke-width="2" marker-end="url(#arrow)"/>
+<text x="61" y="506" font-family="Microsoft JhengHei" font-size="15" font-weight="400" fill="#45617c">進度、項目與結果頁沿現有 CLI、宿主和桌面查詢</text>
+<path d="M828 529 V569" fill="none" stroke="#456687" stroke-width="2" marker-end="url(#arrow)"/>
+<rect x="518" y="576" width="468" height="95" rx="12" fill="#edf7f0" stroke="#c3d9c8"/>
+<text x="539" y="612" font-family="Microsoft JhengHei" font-size="21" font-weight="700" fill="#24553a">品質判定與正式交付</text>
+<text x="539" y="640" font-family="Microsoft JhengHei" font-size="16" font-weight="400" fill="#1b2a3b">完整通過才提交正式成果及交付回執</text>
+<rect x="38" y="576" width="409" height="95" rx="12" fill="#f4f7fa" stroke="#d6e1ec"/>
+<text x="58" y="611" font-family="Microsoft JhengHei" font-size="20" font-weight="700" fill="#173b62">原 Run 與事件紀錄</text>
+<text x="58" y="639" font-family="Microsoft JhengHei" font-size="15" font-weight="400" fill="#1b2a3b">輸入版本、項目進度、成果與恢復證據</text>
+<path d="M254 529 V568" fill="none" stroke="#456687" stroke-width="2" marker-end="url(#arrow)"/>
+</svg>
+

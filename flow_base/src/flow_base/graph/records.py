@@ -20,7 +20,16 @@ def require_n8n_mapping_enabled():
 
 def check_source_import(graph):
     origin = graph.get("provenance", {}).get("source_import")
-    if not isinstance(origin, dict) or origin.get("format") != "n8n":
+    if not isinstance(origin, dict):
+        return
+    if origin.get("format") == "paradoxism":
+        if os.environ.get("ROUTINEKEEL_PARADOXISM_IMPORT_DISABLED") == "1":
+            raise FlowError("IMPORT_DISABLED", "Paradoxism 偽代碼匯入已停用。")
+        if (origin.get("profile") != "paradoxism-python@1" or type(origin.get("mapping_version")) is not int
+                or origin["mapping_version"] != 1):
+            raise FlowError("IMPORT_UNSUPPORTED_SEMANTIC", "此偽代碼對映版本缺少資格驗證。")
+        return
+    if origin.get("format") != "n8n":
         return
     require_n8n_mapping_enabled()
     if (origin.get("profile") != N8N_PROFILE or type(origin.get("mapping_version")) is not int

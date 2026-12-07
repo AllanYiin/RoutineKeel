@@ -418,14 +418,15 @@ def preview_n8n(data):
     }
 
 
-def read_source(workspace, relative):
+def read_source(workspace, relative, *, suffix=".json", max_bytes=MAX_BYTES):
     from ..ingestion.security import reject_links, safe_relative
 
     name = safe_relative(relative)
     root = Path(workspace).resolve()
     path = root / name
-    if path.suffix.lower() != ".json":
-        raise StudioError("IMPORT_SOURCE_INVALID", "請選取工作區內的 n8n JSON 檔。")
+    if path.suffix.lower() != suffix:
+        message = "請選取工作區內的 n8n JSON 檔。" if suffix == ".json" else f"請選取工作區內的 {suffix} 來源檔。"
+        raise StudioError("IMPORT_SOURCE_INVALID", message)
     try:
         chain = tuple(
             reversed(
@@ -444,8 +445,9 @@ def read_source(workspace, relative):
         initial = path.lstat()
         if not stat.S_ISREG(initial.st_mode) or not path.resolve().is_relative_to(root):
             raise StudioError("IMPORT_SOURCE_INVALID", "匯入來源須為工作區內的一般檔案。")
-        if initial.st_size > MAX_BYTES:
-            raise StudioError("IMPORT_SOURCE_LIMIT", "來源超過 8 MiB。")
+        if initial.st_size > max_bytes:
+            limit = "8 MiB" if max_bytes == MAX_BYTES else f"{max_bytes:,} 位元組"
+            raise StudioError("IMPORT_SOURCE_LIMIT", f"來源超過 {limit}。")
         flags = (
             os.O_RDONLY
             | getattr(os, "O_BINARY", 0)
@@ -455,7 +457,7 @@ def read_source(workspace, relative):
         with os.fdopen(os.open(path, flags), "rb") as stream:
             if not os.path.samestat(initial, os.fstat(stream.fileno())):
                 raise StudioError("IMPORT_SOURCE_UNAVAILABLE", "選取的來源在開啟時已更換。")
-            data = stream.read(MAX_BYTES + 1)
+            data = stream.read(max_bytes + 1)
             for part in chain:
                 reject_links(part)
             current = path.lstat()
@@ -467,7 +469,8 @@ def read_source(workspace, relative):
             ):
                 raise StudioError("IMPORT_SOURCE_UNAVAILABLE", "選取的來源在讀取時已更換。")
     except OSError as error:
-        raise StudioError("IMPORT_SOURCE_UNAVAILABLE", "讀不到選取的工作區 n8n 來源。") from error
+        message = "讀不到選取的工作區 n8n 來源。" if suffix == ".json" else "讀不到選取的工作區來源。"
+        raise StudioError("IMPORT_SOURCE_UNAVAILABLE", message) from error
     return data
 
 

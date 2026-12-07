@@ -151,6 +151,7 @@ def prepare(
     lineage=None,
     *,
     diagram_labels=None,
+    collection_requirements=None,
     _pattern_compositions=None,
     _pattern_rehearsal=None,
     _source_import=None,
@@ -189,6 +190,14 @@ def prepare(
     model, order = validate_blueprint(graph)
     canonical = model.model_dump(mode="json", exclude_none=True)
     provided_labels = normalize_diagram_labels(model, diagram_labels)
+    rewrite = None
+    if workflow_submission and not lineage and not (set(design) & {"steps", "controls", "capabilities"}):
+        from .collection_rewrite import rewrite_draft
+
+        canonical, rewrite = rewrite_draft(canonical, collection_requirements)
+        if rewrite is not None:
+            model, order = validate_blueprint(canonical)
+            provided_labels = normalize_diagram_labels(model, provided_labels, inherited=True)
     for entries in provided_labels.values():
         check_portable(list(entries.values()))
 
@@ -291,6 +300,10 @@ def prepare(
             "revision": expected_revision + 1,
             "open_design_domains": open_domains,
         }
+        if rewrite is not None:
+            proposed["collection_rewrite"] = rewrite
+        elif collection_requirements is not None:
+            proposed["collection_rewrite_declined"] = True
         check_skill_files({"provenance": {"skill_files": proposed["skill_files"]}}, files)
         case_gaps = trial_case_gaps(summary["cases"], canonical["outputs"])
         if case_gaps:
@@ -330,6 +343,7 @@ def prepare(
             "design": design,
             "skills": skills,
             **({"diagram_labels": provided_labels} if diagram_labels is not None else {}),
+            **({"collection_requirements": collection_requirements} if collection_requirements is not None else {}),
             **revision_source,
         },
         edit,

@@ -103,13 +103,21 @@ def _host_contract(workspace):
                 "Use product and file-format names as written. Name base tasks when their business action belongs "
                 "in the draft. Check the displayed node labels, data links, branch conditions and failure exits "
                 "against the graph before showing it. "
+                "Declare typed collection inputs and outputs. Translate already stated business facts into "
+                "collection_requirements (preview_in_input_order, group_size, named_checks, "
+                "total_starts_at_first, item_failure) where applicable. Use the returned draft when a "
+                "collection_rewrite is present. Ask only about business rules such as partial delivery. "
                 "Prepare the workflow before tool planning. For user revisions, continue the saved Mermaid "
                 "in the same work, keep unchanged steps and connections, and set reopen_draft=true. Show the "
                 "full current flowchart and all draft sections, highlighting the changes."
             ),
             "confirm_draft": "Record a separate process decision when one is needed before final review.",
             "plan_tools": (
-                "Use preview_only=true to read existing local bindings and tool catalog evidence before approval."
+                "Use preview_only=true to read existing local bindings and tool catalog evidence before approval. "
+                "Pass argument_mapping={step: path} to see typed sources for one selected tool. "
+                "Use the returned scope_hash and choices to propose mappings; the same object in prepare "
+                "updates the current draft for review. Never complete a missing field with invented data. "
+                "Use collection_advice=true to preview candidate parallelism and its binding evidence."
             ),
             "review": (
                 "Prepare final Mermaid with bindings, glossary, base steps, error handling, acceptance "
@@ -133,7 +141,7 @@ def _host_contract(workspace):
             "export_share": "work_id, work revision, preview scope_hash, approved_skills, and actual user_text",
             "import_share": "archive inside the receiving workspace, intent, and request_id",
             "import_workflow": "older workflow design ZIP inside the workspace, intent, and request_id",
-            "preview_import_source": "Read a redacted n8n JSON from a workspace-relative path with a request_id.",
+            "preview_import_source": "Read n8n JSON or Paradoxism pseudocode from a workspace-relative path with format and request_id.",
             "apply_import_source": "Open an editable design with import_id, expected_revision, report_sha256 and request_id.",
             "prepare_imported_source": "Prepare the qualified single-item n8n mapping in its linked work. Use work_id, expected_revision, report_sha256 and request_id, then present the draft for ordinary approval.",
             "import_source_status": "Read the saved redacted review and linked work by import_id.",
@@ -402,10 +410,13 @@ def _read_history(store, state, body):
 
 def _start_completion(service, state):
     from ..evolution.proposals import from_design
+    from .collection_trial import seal_rewrite
     from .completion import completion
 
     reserve(service.workspace, state["version_reference"], state["work_id"])
     origin = {"workflow_design_id": state["work_id"], "confirmed_choices": state["confirmed_choices"]}
+    if scope := seal_rewrite(service, state):
+        origin["collection_rewrite_scope"] = scope
     if finalization_receipt := state.get("approval_receipts", {}).get("finalization"):
         origin["finalization_receipt_id"] = finalization_receipt
     previous = CompletionStore(service.workspace.runtime).observe(state["completion_id"])
@@ -466,6 +477,12 @@ def _view(service, store, state, completion=None, *, observing=False):
             "basic_verification",
         ) if key in completion
     }
+    candidate = completion.get("candidate") or {}
+    if rewrite := (candidate.get("evidence") or {}).get("collection_rewrite"):
+        from ..efficiency.collection_parallel import trial_recommendation
+
+        evidence["collection_rewrite"] = rewrite
+        evidence["collection_parallel"] = trial_recommendation(service.workspace, candidate, rewrite)
     if state.get("rollback"):
         evidence.update(status="rolled_back", rollback=state["rollback"])
     elif evidence.get("installation", {}).get("status") == "updated":
@@ -672,6 +689,19 @@ def _studio_write(service, store, state, operation, body, request_id, request_ha
     if operation == "prepare":
         reopen_draft = params.pop("reopen_draft", False)
         require(type(reopen_draft) is bool, "reopen_draft 須為布林值。")
+        if "argument_mapping" in params:
+            from .argument_mapping import apply_proposed_arguments
+
+            require("graph" not in params, "採用具名欄位對映時沿用原草稿，請勿同時傳另一份流程圖。")
+            preview = _plan_draft_tools(service, state, {"preview_only": True,
+                                                        "argument_mapping": params.pop("argument_mapping")})
+            saved = state["proposal"]
+            params["graph"] = apply_proposed_arguments(saved["graph"], preview["argument_mapping"])
+            params.setdefault("skills", saved.get("selections", []))
+            params.setdefault("design", {key: saved["decisions"][key] for key in
+                                         ("actors", "preferences", "recovery", "budget", "rules")
+                                         if key in saved["decisions"]})
+            reopen_draft = True
     if operation == "review":
         params["draft_id"] = state["proposal"]["proposal_id"]
         # Keep the Studio request identical when replaying a review started by an older release.
@@ -679,7 +709,7 @@ def _studio_write(service, store, state, operation, body, request_id, request_ha
             params["delivery_intent"] = state["intent"]
     if operation == "prepare" and state.get("base_version") and not state.get("revision_changes"):
         base = state["base_version"]
-        prepared = body.get("graph")
+        prepared = params.get("graph")
         require(isinstance(prepared, dict) and isinstance(prepared.get("workflow"), dict),
                 "改版須提供可校閱的工作流。")
         workflow = prepared["workflow"]
@@ -702,9 +732,10 @@ def _studio_write(service, store, state, operation, body, request_id, request_ha
     if operation == "prepare":
         updates["workflow_id"] = outcome["graph"]["workflow"]["id"]
         if source := state.get("source_import"):
-            if studio_operation == "prepare_n8n_draft":
+            if studio_operation in {"prepare_n8n_draft", "prepare_paradoxism_draft"}:
                 updates["source_import"] = {
-                    **source, "mapping_status": "exact", "mapped_graph_sha256": digest(outcome["graph"]),
+                    **source, "mapping_status": "exact" if studio_operation == "prepare_n8n_draft" else "review_required",
+                    "mapped_graph_sha256": digest(outcome["graph"]),
                 }
             else:
                 updates["source_import"] = {key: value for key, value in source.items() if key != "mapped_graph_sha256"}
@@ -849,7 +880,8 @@ def _confirm_import_bindings(service, store, state, body, request_id, request_ha
 
 def _plan_draft_tools(service, state, body):
     preview_only = body.get("preview_only", False)
-    require(set(body) <= {"revision", "preview_only"} and type(preview_only) is bool,
+    require(set(body) <= {"revision", "preview_only", "argument_mapping", "collection_advice"}
+            and type(preview_only) is bool and type(body.get("collection_advice", False)) is bool,
             "工具規劃只接受目前設計版次及唯讀預覽選項。")
     if "revision" in body and (type(body["revision"]) is not int or body["revision"] != state["revision"]):
         raise FlowError("REVISION_CONFLICT", "設計已更新，請使用目前版次。")
@@ -864,12 +896,25 @@ def _plan_draft_tools(service, state, body):
     snapshot = capability_observation(service.workspace.root, refresh=False) if preview_only else (
         capability_observation(service.workspace.root)
     )
-    design_preflight(proposal, service.workspace.root, tool_snapshot=snapshot)
+    readiness = design_preflight(proposal, service.workspace.root, tool_snapshot=snapshot)
+    mapping = {}
+    if "argument_mapping" in body:
+        from .argument_mapping import plan_arguments
+
+        mapping["argument_mapping"] = plan_arguments(proposal["graph"], body["argument_mapping"],
+                                                       work=state["work_id"], revision=state["revision"],
+                                                       bindings=readiness["bindings"], workspace=service.workspace.root,
+                                                       snapshot=snapshot)
+    if body.get("collection_advice"):
+        from ..graph.collection_policy import collection_advice
+
+        mapping["collection_advice"] = list(collection_advice(proposal["graph"], readiness["bindings"]))
     return {
         "work_id": state["work_id"], "revision": state["revision"],
         "build_preflight": proposal["build_preflight"],
         "variables": proposal["draft_design"]["variables"],
         "research_requests": proposal["draft_design"]["research_requests"],
+        **mapping,
         **_tool_inventory(snapshot),
     }
 

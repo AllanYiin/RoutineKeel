@@ -50,6 +50,12 @@
 
 同一工作從初稿到定稿延續原 Mermaid。修訂以已存投影保留仍適用的節點、連線識別碼和相對順序，依當版流程更新受影響的內容。定稿從核准的初稿接出底座檢核、文件索引、失敗處理及交付。若定稿展開初稿收合的實作步驟，該段連線會改走展開後的節點。Mermaid 依當版連線自動排版。
 
+#### 集合流程
+
+在 `prepare` 的 Graph 宣告集合及元素型別。宿主可把已確認的業務條件帶入 `collection_requirements`。支援輸入順序預覽 `preview_in_input_order`、組合大小 `group_size`、具名檢查 `named_checks`、從第一筆開始累計 `total_starts_at_first` 及錯項處理 `item_failure`。每個具名檢查含 `name` 及 `text_operation`（`uppercase` 或 `copy`）。錯項值可為 `failed`、`review_required` 或 `collect_errors`，依當版可交付條件映射。
+
+首稿使用系統回傳的圖及 `collection_rewrite` 狀態。隔離試做後從 `finalization.collection_rewrite` 查具名成果的等價或獨立案例收據。並行建議使用 `finalization.collection_parallel`，證據不足時依循序案交付。宿主只收集會改變業務結果的確認。已安裝的合格循序文字流程可從原 Run 的效率檢核讀取具名改寫建議，沿既有版本比較、採用及回退操作辦理。
+
 條件節點以菱形顯示比較欄位、條件及各分支。逐項迴圈畫出還有項目、全部處理完畢及超限出口。依條件重複的迴圈畫出每輪檢查、達標出口、未達標回頭線及次數、逾時或資源上限。選用無新進展判定時也顯示設定輪數。下游連線由迴圈的成功出口接出。
 
 使用者說「把每次輸入存成原文與大寫兩份結果」。宿主先唯讀盤點可用的文字處理能力，再展示從輸入到兩份交付的 Mermaid，列出 `Gear` 應得到原文 `Gear` 和大寫 `GEAR`，並寫明空白輸入的處理。若使用者只改空白輸入的驗收條件，沿用 Mermaid 原文，展示更新後的條件並確認變更範圍。

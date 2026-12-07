@@ -319,7 +319,7 @@ def pack(directory, src, plan, raw, resolution, ir, registry, *, attachments):
 
 def verify(ws, key, resolution, cases, *, build_id=None, coverage=None, offline=False,
            deferred_acceptance=None, plan_in_trial=False, deadline=None, collect_cases=False,
-           expected_cases_sha256=None):
+           expected_cases_sha256=None, collection_rewrite_scope=None):
     from time import monotonic
 
     require(deadline is None or monotonic() < deadline, "隔離試做已達時間上限。")
@@ -429,6 +429,12 @@ def verify(ws, key, resolution, cases, *, build_id=None, coverage=None, offline=
                 plan_in_trial=plan_in_trial and src.get("blueprint_schema_version") == 2,
                 deadline=deadline,
                 collect_cases=collect_cases,
+            )
+        if collection_rewrite_scope is not None:
+            from .collection_trial import verify_rewrite
+
+            evidence["collection_rewrite"] = verify_rewrite(
+                ws, dest, collection_rewrite_scope, key, ir, resolution["bindings"], cases, evidence, plan_hash=digest(plan),
             )
         if src.get("blueprint_schema_version") == 2:
             from ..graph.runtime_environment import (

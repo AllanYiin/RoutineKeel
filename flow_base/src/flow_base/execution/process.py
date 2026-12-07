@@ -32,12 +32,17 @@ COMPUTE_ENV = frozenset({'CUDA_VISIBLE_DEVICES', 'NVIDIA_VISIBLE_DEVICES',
                          'OMP_NUM_THREADS', 'OPENBLAS_NUM_THREADS', 'MKL_NUM_THREADS',
                          'PYTORCH_CUDA_ALLOC_CONF', 'TORCH_HOME', 'HF_HOME',
                          'HF_HUB_CACHE', 'TRANSFORMERS_CACHE', 'SSL_CERT_FILE'})
+COLLECTION_DESIGN_ENV = frozenset({
+    'ROUTINEKEEL_COLLECTION_REWRITE_DISABLED',
+    'ROUTINEKEEL_COLLECTION_SUGGESTIONS_DISABLED',
+    'ROUTINEKEEL_COLLECTION_PARALLEL_ADVICE_DISABLED',
+})
 
 
 def worker_environment(source=None):
-    """Pass only operating-system and compute controls; never inherit credentials."""
+    """Pass only supported operating-system, compute, and local product controls."""
     source = os.environ if source is None else source
-    allowed = (WINDOWS_ENV if os.name == 'nt' else POSIX_ENV) | COMPUTE_ENV | DOCUMA_CONFIG
+    allowed = (WINDOWS_ENV if os.name == 'nt' else POSIX_ENV) | COMPUTE_ENV | DOCUMA_CONFIG | COLLECTION_DESIGN_ENV
     result = {key: value for key, value in source.items()
               if key.upper() in allowed and isinstance(value, str)}
     result.update({'HF_HUB_OFFLINE': '1', 'TOKENIZERS_PARALLELISM': 'false',
