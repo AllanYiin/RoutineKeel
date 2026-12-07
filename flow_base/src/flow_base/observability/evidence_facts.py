@@ -12,6 +12,7 @@ from .timeline_sources import Snapshot
 
 SHA256 = re.compile(r"[0-9a-f]{64}")
 ID = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}")
+SEMANTIC_VERSION = re.compile(r"[0-9]{1,12}\.[0-9]{1,12}\.[0-9]{1,12}")
 RECEIPT = re.compile(r"receipt_[0-9a-f]{32}")
 REPORT_LIMIT = 2 * 1024**2
 FILES_LIMIT = 2048
@@ -44,6 +45,38 @@ def local_member(root, relative):
     return selected
 
 
+def semantic_model_usage(view, run_id):
+    prefix = run_id + ":"
+    rows = view.rows("requests", "id,job,response,charged",
+                     "id IN (SELECT id FROM requests WHERE substr(job,1,?)=? AND length(response)<=? "
+                     "ORDER BY created,id LIMIT 200)", (len(prefix), prefix, 65536))
+    result = []
+    for row in rows:
+        try:
+            receipt = json.loads(row["response"])
+        except (ValueError, TypeError, RecursionError):
+            continue
+        step = receipt.get("semantic_step") if isinstance(receipt, dict) else None
+        if not isinstance(step, dict):
+            continue
+        step_id = checked_text(row["job"][len(prefix):], ID)
+        request_id = checked_text(row["id"], ID)
+        name = checked_text(step.get("id"), ID)
+        version = checked_text(step.get("version"), SEMANTIC_VERSION)
+        schema = checked_text(step.get("schema_sha256"), SHA256)
+        if not all((step_id, request_id, name, version, schema)):
+            continue
+        units = receipt.get("usage")
+        units = units if isinstance(units, dict) else {}
+        fields = {key: units[key] for key in ("prompt_tokens", "completion_tokens")
+                  if type(units.get(key)) is int and units[key] >= 0}
+        charge = row["charged"]
+        result.append({"request_id": request_id, "step_id": step_id, "semantic_step": name, "version": version,
+                       "schema_sha256": schema, "usage": fields,
+                       "charged_micro_usd": charge if type(charge) is int and charge >= 0 else None})
+    return result
+
+
 def run_records(db, run_id):
     view = Snapshot(db, None)
     selected = {run_id}
@@ -64,7 +97,7 @@ def run_records(db, run_id):
     receipts = view.rows("handoff_receipts", "receipt_id,issuer,stage,status,parent_receipt_ids_json",
                          "status='committed' AND json_extract(evidence_json, '$.run_id')=?", (run_id,))
     quality_accepted = bool(view.matching("graph_published", "run_id", selected, "run_id"))
-    return legacy, run, revision, task, delivery, artifact, receipts, quality_accepted
+    return legacy, run, revision, task, delivery, artifact, receipts, quality_accepted, semantic_model_usage(view, run_id)
 
 
 def delivery_facts(root, run_id, artifact):
@@ -153,7 +186,7 @@ def run_evidence(workspace, run_id):
         raise FlowError(observed.code, "暫時無法唯讀取得 Run 的資料。")
     if observed.value is None:
         raise FlowError("RUN_UNKNOWN", "找不到指定 Run。")
-    legacy, run, revision, task, delivery, artifact, rows, quality_accepted = observed.value
+    legacy, run, revision, task, delivery, artifact, rows, quality_accepted, semantic_usage = observed.value
     digests, report, missing_delivery = delivery_facts(workspace.root, run_id, artifact)
     snapshot = report.get("snapshot")
     snapshot = snapshot if isinstance(snapshot, dict) and snapshot.get("run_id") == run_id else {}
@@ -178,6 +211,8 @@ def run_evidence(workspace, run_id):
                                                          for row in receipts) else "unknown",
                           "publication_decision": "accepted" if quality_accepted else "unknown"},
              "receipts": receipts}
+    if semantic_usage:
+        facts["semantic_model_usage"] = semantic_usage
     missing = [key for key, value in fingerprints.items() if value is None]
     if not input_sha:
         missing.append("input_fingerprint_missing")

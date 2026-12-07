@@ -85,6 +85,9 @@ class Compiler:
             files[f"{module}/llm_runtime.py"] = (
                 Path(__file__).with_name("runtime_llm.py").read_bytes()
             )
+            files[f"{module}/model_output_runtime.py"] = (
+                Path(__file__).with_name("model_output_runtime.py").read_bytes()
+            )
         if generated:
             files[f"{module}/program_runtime.py"] = (
                 Path(__file__).with_name("runtime_program.py").read_bytes()
