@@ -137,7 +137,7 @@ def _host_contract(workspace):
             "export_share": "work_id, work revision, preview scope_hash, approved_skills, and actual user_text",
             "import_share": "archive inside the receiving workspace, intent, and request_id",
             "import_workflow": "older workflow design ZIP inside the workspace, intent, and request_id",
-            "preview_import_source": "Read a redacted n8n JSON from a workspace-relative path with a request_id.",
+            "preview_import_source": "Read n8n JSON or Paradoxism pseudocode from a workspace-relative path with format and request_id.",
             "apply_import_source": "Open an editable design with import_id, expected_revision, report_sha256 and request_id.",
             "prepare_imported_source": "Prepare the qualified single-item n8n mapping in its linked work. Use work_id, expected_revision, report_sha256 and request_id, then present the draft for ordinary approval.",
             "import_source_status": "Read the saved redacted review and linked work by import_id.",
@@ -719,9 +719,10 @@ def _studio_write(service, store, state, operation, body, request_id, request_ha
     if operation == "prepare":
         updates["workflow_id"] = outcome["graph"]["workflow"]["id"]
         if source := state.get("source_import"):
-            if studio_operation == "prepare_n8n_draft":
+            if studio_operation in {"prepare_n8n_draft", "prepare_paradoxism_draft"}:
                 updates["source_import"] = {
-                    **source, "mapping_status": "exact", "mapped_graph_sha256": digest(outcome["graph"]),
+                    **source, "mapping_status": "exact" if studio_operation == "prepare_n8n_draft" else "review_required",
+                    "mapped_graph_sha256": digest(outcome["graph"]),
                 }
             else:
                 updates["source_import"] = {key: value for key, value in source.items() if key != "mapped_graph_sha256"}

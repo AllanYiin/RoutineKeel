@@ -346,8 +346,15 @@ def _dispatch(studio, workspace, action, p, *, runtime_python=None):
         from ..imports.n8n import preview_source
 
         return preview_source(workspace, **p)
-    if action == "prepare_n8n_draft":
-        from ..imports.n8n_graph import compile_source
+    if action == "preview_paradoxism_source":
+        from ..imports.paradoxism import preview_source
+
+        return preview_source(workspace, **p)
+    if action in {"prepare_n8n_draft", "prepare_paradoxism_draft"}:
+        if action == "prepare_n8n_draft":
+            from ..imports.n8n_graph import compile_source
+        else:
+            from ..imports.paradoxism import compile_source
         from . import blueprints
 
         project, revision, request = (
