@@ -1,0 +1,35 @@
+{
+  "blueprint_schema_version": 2,
+  "graph_contract_version": "2.2",
+  "workflow": {
+    "id": "document_evidence",
+    "goal": "從受選取的本機文件取得可追溯證據",
+    "revision": 1,
+    "version": "1.0.0"
+  },
+  "inputs": {
+    "document": {"type": "file"},
+    "corroboration": {"type": "file", "required": false},
+    "query": {"type": "string"},
+    "document_indexes": {"type": "object"}
+  },
+  "nodes": [
+    {
+      "id": "search",
+      "kind": "task",
+      "capability": "base.document.search",
+      "capability_version": "1",
+      "permissions": [],
+      "side_effect": "none",
+      "inputs": {
+        "indexes": {"source": "input://document_indexes", "port": {"type": "object"}},
+        "query": {"source": "input://query", "port": {"type": "string"}}
+      },
+      "outputs": {"matches": {"type": "array"}},
+      "parameters": {"route": "lexical-first", "max_evidence_blocks": 8, "max_evidence_bytes": 8192, "reuse_query": true}
+    }
+  ],
+  "outputs": {"evidence": "artifact://search/matches"},
+  "quality_contract": {"success_criteria": ["回傳來源文件、證據區塊與可查閱摘錄，無命中時保留空結果"]},
+  "provenance": {}
+}
