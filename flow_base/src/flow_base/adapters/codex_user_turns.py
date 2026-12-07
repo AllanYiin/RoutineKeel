@@ -21,6 +21,11 @@ class CodexUserTurns:
         with self._lock:
             return self._user_turn
 
+    def owns_active_turn(self, thread_id, turn_id):
+        with self._lock:
+            return (thread_id == self.thread_id and turn_id == self._turn_id
+                    and self._user_turn is not None)
+
     def observe(self, notification):
         method = notification.get("method")
         params = notification.get("params")

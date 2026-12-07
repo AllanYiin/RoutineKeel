@@ -151,6 +151,10 @@ def session_status(service, sid):
     for task in pending:
         if task["step"] in affected and not task.get("claimed"):
             continue
+        if task["kind"] in {"host", "external"} and task.get("scope", {}).get("host_transport") == "codex":
+            next_actions.append(action("dispatch_codex_task", session_id=sid, task_id=task["id"],
+                                       scope_hash=task["scope_hash"]))
+            continue
         op = (
             "reconcile"
             if task.get("claimed")
