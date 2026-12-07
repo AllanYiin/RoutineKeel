@@ -425,7 +425,11 @@ def read_source(workspace, relative, *, suffix=".json", max_bytes=MAX_BYTES):
     root = Path(workspace).resolve()
     path = root / name
     if path.suffix.lower() != suffix:
-        message = "請選取工作區內的 n8n JSON 檔。" if suffix == ".json" else f"請選取工作區內的 {suffix} 來源檔。"
+        message = (
+            "請選取工作區內的 n8n JSON 檔。"
+            if suffix == ".json"
+            else f"請選取工作區內的 {suffix} 來源檔。"
+        )
         raise StudioError("IMPORT_SOURCE_INVALID", message)
     try:
         chain = tuple(
@@ -469,7 +473,9 @@ def read_source(workspace, relative, *, suffix=".json", max_bytes=MAX_BYTES):
             ):
                 raise StudioError("IMPORT_SOURCE_UNAVAILABLE", "選取的來源在讀取時已更換。")
     except OSError as error:
-        message = "讀不到選取的工作區 n8n 來源。" if suffix == ".json" else "讀不到選取的工作區來源。"
+        message = (
+            "讀不到選取的工作區 n8n 來源。" if suffix == ".json" else "讀不到選取的工作區來源。"
+        )
         raise StudioError("IMPORT_SOURCE_UNAVAILABLE", message) from error
     return data
 

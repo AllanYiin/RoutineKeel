@@ -191,7 +191,11 @@ def prepare(
     canonical = model.model_dump(mode="json", exclude_none=True)
     provided_labels = normalize_diagram_labels(model, diagram_labels)
     rewrite = None
-    if workflow_submission and not lineage and not (set(design) & {"steps", "controls", "capabilities"}):
+    if (
+        workflow_submission
+        and not lineage
+        and not (set(design) & {"steps", "controls", "capabilities"})
+    ):
         from .collection_rewrite import rewrite_draft
 
         canonical, rewrite = rewrite_draft(canonical, collection_requirements)
@@ -343,7 +347,11 @@ def prepare(
             "design": design,
             "skills": skills,
             **({"diagram_labels": provided_labels} if diagram_labels is not None else {}),
-            **({"collection_requirements": collection_requirements} if collection_requirements is not None else {}),
+            **(
+                {"collection_requirements": collection_requirements}
+                if collection_requirements is not None
+                else {}
+            ),
             **revision_source,
         },
         edit,

@@ -165,7 +165,10 @@ def run_llm(ctx, step, node, content, ir_hash):
         receipt = {"usage": usage}
         if semantic := params.get("semantic_step"):
             receipt["semantic_step"] = {
-                "id": semantic["id"], "version": semantic["version"],
-                "schema_sha256": hashlib.sha256(json.dumps(schema, sort_keys=True, separators=(",", ":")).encode()).hexdigest(),
+                "id": semantic["id"],
+                "version": semantic["version"],
+                "schema_sha256": hashlib.sha256(
+                    json.dumps(schema, sort_keys=True, separators=(",", ":")).encode()
+                ).hexdigest(),
             }
         ledger.settle(request_id, receipt)
