@@ -553,6 +553,11 @@ def test_pending_build_continues_first_install_with_original_work_and_deferred_c
     assert finished["finalization"]["case_strategy"]["mode"] == "observe_runtime"
     assert finished["finalization"]["installation"]["case_acceptance"]["status"] == "pending_real_runs"
     assert service.workspace.discover(read_only=True)["graph_copy"].manifest.version == "1.0.0"
+    timing = service.workflow_timeline(work_id=work_id, limit=1)["summary"]["installation_timing"]
+    assert len(timing) == 1
+    measured = {period["stage"]: period for period in timing[0]["periods"]}
+    assert set(measured) == {"build_and_verification", "installation", "recorded_install_request_to_receipt"}
+    assert measured["recorded_install_request_to_receipt"]["seconds"] >= measured["installation"]["seconds"] >= 0
     after = store.observe(work_id)
     assert before["completion_id"] == after["completion_id"]
     assert before["approval_receipts"]["finalization"] == after["approval_receipts"]["finalization"]
@@ -850,6 +855,12 @@ def test_design_submission_delivers_runnable_version(tmp_path, workflow_design_r
         {event["source"] for event in work_timeline["events"]}
     )
     assert any(event["kind"] == "blueprint.build" and event["parent_refs"] for event in work_timeline["events"])
+    timing = work_timeline["summary"]["installation_timing"]
+    if intent == "install":
+        assert len(timing) == 1 and timing[0]["build_id"] == finished["finalized"]["build_id"]
+        assert {period["stage"] for period in timing[0]["periods"]} == {"build_and_verification", "installation"}
+    else:
+        assert timing == []
     by_run = service.workflow_timeline(run_id=run["run_id"], limit=200)
     assert work_id in by_run["scope"]["work_ids"]
     assert by_run["summary"]["runs"][0]["execution_status"] == "succeeded"
