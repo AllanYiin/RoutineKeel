@@ -9,9 +9,9 @@ on:
       seed:
         type: string
         default: ''
-
-permissions:
-  contents: read
+      replay_run:
+        type: string
+        default: ''
 
 jobs:
   sample:
@@ -52,12 +52,22 @@ jobs:
       - name: Build the package fixtures
         if: ${{ !inputs.use_release_artifact }}
         run: python tools/release.py
+      - name: Download the recorded sample for replay
+        if: ${{ inputs.replay_run != '' }}
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: sampled-regression-windows
+          path: dist/sampled-replay
+          run-id: ${{ inputs.replay_run }}
+          github-token: ${{ github.token }}
       - name: Run 50 randomly selected regression cases
         env:
           REGRESSION_SEED: ${{ inputs.seed }}
+          REGRESSION_REPLAY_RUN: ${{ inputs.replay_run }}
         run: |
           $options = @()
-          if ($env:REGRESSION_SEED) { $options += @('--seed', $env:REGRESSION_SEED) }
+          if ($env:REGRESSION_REPLAY_RUN) { $options += @('--replay-file', 'dist/sampled-replay/sample.json') }
+          elseif ($env:REGRESSION_SEED) { $options += @('--seed', $env:REGRESSION_SEED) }
           python tools/run_sampled_regression.py --output dist/sampled-regression @options
       - name: Preserve sample, seed and results
         if: always()

@@ -141,8 +141,16 @@ def test_desktop_design_export_and_builder_use_same_graph_and_receipt(
         assert preflight["capability_gaps"][0]["node"] == "upper"
         assert preflight["build_gaps"][0]["code"] == "TRIAL_CASE_NOT_EXECUTABLE"
     else:
-        assert {key: value for key, value in preflight.items() if key != "binding_environment"} == {
+        assert {
+            key: value for key, value in preflight.items()
+            if key not in {"binding_environment", "basic_verification"}
+        } == {
             "status": "ready", "blocks_blueprint_export": False, "capability_gaps": [], "build_gaps": []
+        }
+        basic = preflight["basic_verification"]
+        assert basic["environment"]["status"] == "ready"
+        assert {row["node"]: row["status"] for row in basic["tools"]} == {
+            "copy": "contract_observed", "upper": "contract_observed"
         }
     proposal = studio_request(tmp_path, "finalize_workflow_design", {
         "project_id": pid, "expected_revision": proposal["revision"], "request_id": "finalize",
