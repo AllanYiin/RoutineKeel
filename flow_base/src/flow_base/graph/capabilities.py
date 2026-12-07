@@ -13,7 +13,14 @@ from jsonschema.exceptions import SchemaError
 from referencing import Registry
 from referencing.exceptions import Unresolvable
 from routinekeel_contracts.base_steps import MODEL_STEPS
-from routinekeel_contracts.graph import COLLECTION_COMBINE, COLLECTION_PREFIX_SUM, ForEach, GraphPort, Repeat, Task
+from routinekeel_contracts.graph import (
+    COLLECTION_COMBINE,
+    COLLECTION_PREFIX_SUM,
+    ForEach,
+    GraphPort,
+    Repeat,
+    Task,
+)
 from routinekeel_contracts.graph_validator import compatible, validate_blueprint
 
 from ..runtime import FlowError, digest

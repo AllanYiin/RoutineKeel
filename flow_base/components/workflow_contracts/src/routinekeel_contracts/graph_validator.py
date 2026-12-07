@@ -4,7 +4,16 @@ from pydantic import ValidationError
 
 from .builder import layers
 from .errors import StudioError
-from .graph import COLLECTION_COMBINE, Blueprint, ForEach, GraphPort, Join, Repeat, Switch, Task
+from .graph import (
+    COLLECTION_COMBINE,
+    Blueprint,
+    ForEach,
+    GraphPort,
+    Join,
+    Repeat,
+    Switch,
+    Task,
+)
 from .references import parse_reference
 
 

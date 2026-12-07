@@ -13,8 +13,10 @@ from ..graph.installed import installed_graph
 from ..graph.qualification import complete_bindings, describe_qualification
 from ..graph.session import GraphSession
 from ..runtime import FlowError, canonical, digest, read_json
+from .collection_repair import ACTION as COLLECTION_ACTION
+from .collection_repair import RULE as COLLECTION_RULE
+from .collection_repair import eligible_fold
 from .deterministic import BUILTIN_REPAIRS, deterministic_options, without_model_replies
-from .collection_repair import ACTION as COLLECTION_ACTION, RULE as COLLECTION_RULE, eligible_fold
 from .repair_recipe import batch_uppercase, requalify_device
 
 _ALLOWED_FINDINGS = {
