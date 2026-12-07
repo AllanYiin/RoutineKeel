@@ -27,8 +27,12 @@ STEP_LABELS = {
     "repeat_until": "重複檢查",
 }
 COLLECTION_LABELS = {
-    "foreach": "逐項處理", "map": "逐項轉換", "filter": "逐項篩選",
-    "combinations": "逐組處理", "branch": "具名分支", "accumulate": "前綴累計",
+    "foreach": "逐項處理",
+    "map": "逐項轉換",
+    "filter": "逐項篩選",
+    "combinations": "逐組處理",
+    "branch": "具名分支",
+    "accumulate": "前綴累計",
 }
 
 
@@ -228,8 +232,11 @@ def project_diagram(model, *, final, diagram_labels=None, previous=None):
         base = TASKS.get(getattr(node, "capability", None))
         label = step_labels.get(path) or (base[0] if base else None)
         if not label:
-            prefix = (COLLECTION_LABELS[node.execution.mode] if node.kind == "foreach" and node.execution is not None
-                      else STEP_LABELS[node.kind]) + " "
+            prefix = (
+                COLLECTION_LABELS[node.execution.mode]
+                if node.kind == "foreach" and node.execution is not None
+                else STEP_LABELS[node.kind]
+            ) + " "
             prior = prior_labels.get(path, "")
             if prior.startswith(prefix) and default_name.fullmatch(prior):
                 label = prior
@@ -315,8 +322,13 @@ def project_diagram(model, *, final, diagram_labels=None, previous=None):
 
     def render(graph, prefix="", *, enter="", iteration_end=None):
         dependencies = {}
-        validate_structure(graph, max_nodes=401, dependencies=dependencies, extended=True,
-                           collection=not prefix and model.graph_contract_version == "2.4")
+        validate_structure(
+            graph,
+            max_nodes=401,
+            dependencies=dependencies,
+            extended=True,
+            collection=not prefix and model.graph_contract_version == "2.4",
+        )
         completed = {
             node.id: view.endpoint(
                 prefix + node.id, "exit" if node.kind in ITERATION_KINDS else "step"

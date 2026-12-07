@@ -8,9 +8,7 @@ from compiler_helpers import ROOT, build_ir, runtime_python
 from ir_cases import valid_ir
 from workflow_studio.registry.policy import ToolPolicy
 
-pytest.importorskip(
-    "PIL", reason="LLM Runtime fixtures require Studio source dependencies"
-)
+pytest.importorskip("PIL", reason="LLM Runtime fixtures require Studio source dependencies")
 
 
 def llm_ir(budget=100_000):
@@ -48,9 +46,7 @@ def llm_ir(budget=100_000):
     return payload
 
 
-def run_fixture(
-    tmp_path, *, scenario="success", authorized=True, budget=100_000, structured=False
-):
+def run_fixture(tmp_path, *, scenario="success", authorized=True, budget=100_000, structured=False):
     policy = ToolPolicy(
         "windows" if os.name == "nt" else "linux",
         frozenset({"workspace.write", "model.call", "secret.read"}),
@@ -129,8 +125,7 @@ print('FIXTURE_RESULT='+json.dumps(answer))
     env = {
         k: v
         for k, v in os.environ.items()
-        if k.upper()
-        in {"SYSTEMROOT", "WINDIR", "PATH", "TEMP", "TMP", "USERPROFILE", "HOME"}
+        if k.upper() in {"SYSTEMROOT", "WINDIR", "PATH", "TEMP", "TMP", "USERPROFILE", "HOME"}
     }
     env.update(
         PYTHONPATH=str(ROOT / "flow_base/src"),
@@ -168,9 +163,9 @@ def test_runtime_llm_streams_validates_and_tracks_usage(tmp_path):
     assert result["usage"]["input_total"] == 10
     assert result["usage"]["input_cached"] == 2
     assert "streamed result" in console
-    assert json.loads(
-        (workspace / "output/artifacts/result/answer.json").read_text()
-    ) == {"summary": "streamed result"}
+    assert json.loads((workspace / "output/artifacts/result/answer.json").read_text()) == {
+        "summary": "streamed result"
+    }
 
 
 @pytest.mark.parametrize("scenario", ["bad_type", "interrupted"])
@@ -185,9 +180,7 @@ def test_runtime_llm_invalid_or_partial_output_is_not_published(tmp_path, scenar
     "authorized,budget,code",
     [(False, 100_000, "PREFLIGHT_BLOCKED"), (True, 1, "BUDGET_EXHAUSTED")],
 )
-def test_runtime_authorization_and_budget_prevent_network_call(
-    tmp_path, authorized, budget, code
-):
+def test_runtime_authorization_and_budget_prevent_network_call(tmp_path, authorized, budget, code):
     result, _, _ = run_fixture(tmp_path, authorized=authorized, budget=budget)
     assert result == {"ok": False, "code": code, "calls": 0}
 
@@ -201,17 +194,13 @@ def test_runtime_authorization_and_budget_prevent_network_call(
         ("nested_missing_usage", "LLM_STREAM_INTERRUPTED"),
     ],
 )
-def test_runtime_semantic_step_streams_and_validates_nested_output(
-    tmp_path, scenario, code
-):
-    result, console, workspace = run_fixture(
-        tmp_path, scenario=scenario, structured=True
-    )
+def test_runtime_semantic_step_streams_and_validates_nested_output(tmp_path, scenario, code):
+    result, console, workspace = run_fixture(tmp_path, scenario=scenario, structured=True)
     output = workspace / "output/artifacts/result/answer.json"
     assert result["calls"] == 1
     if code is None:
         assert result["ok"] is True and result["usage"]["input_total"] == 10
-        usage, = result["semantic_usage"]
+        (usage,) = result["semantic_usage"]
         assert usage["semantic_step"] == "review_source" and usage["version"] == "1.0.0"
         assert usage["usage"] == {"prompt_tokens": 10, "completion_tokens": 20}
         assert len(usage["schema_sha256"]) == 64 and "Review the source" not in json.dumps(usage)
