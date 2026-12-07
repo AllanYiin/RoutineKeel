@@ -2,7 +2,7 @@
 
 ## SNAPSHOT — 當前狀態
 
-最後更新：2026-12-07T15:32+08:00
+最後更新：2026-12-08T04:22+08:00
 交接狀態：verified
 
 ### 目標與授權範圍
@@ -29,13 +29,13 @@ Paradoxism Windows 首批核准最多 63 案，整合候選最多 79 案。
 
 ### 目前進度
 
-首稿集合自動改寫已走通六模式、配對等價、獨立案例及既有流程建議、採用與回退。Windows 65 個不重複案例均通過。冷暖 A/A 均超出噪音門檻，維持循序。R2 候選整包 275a80e2… 通過 Windows 啟動、升級回退及包內首稿改寫。
+首稿集合自動改寫已走通六模式、配對等價、獨立案例及既有流程建議、採用與回退。Windows 65 個不重複案例均通過。A/A 超門檻，採循序。R2 候選整包 275a80e2… 通過 Windows 啟動、升級回退及包內首稿改寫。
 
 Paradoxism Stage 0–11 本機候選通過。封裝 3d9f4124…，六模式在包內 Runtime 發布與拒絕各有回執。
 
-PR #28 已合併，兩份 README 改用通用工作流說明。0.5.0 版本、三份鎖檔、整包驗證與發行流程已更新，候選 RC2 已通過包內校驗。PR #29 已合併到 main 471915f4，Windows 抽樣 49 通過、1 跳過。相同候選 ZIP 1c7507c3… 的 Windows、Linux、macOS 整包驗收通過。GitHub Latest 已發布 0.5.0，來源 3846aa24，公開 ZIP 2c80f67c8266… 的封裝、SHA-256 與建置證明已通過本機獨立查驗。
+PR #28、#29 已合併。0.5.0 Windows 抽樣 49 通過、1 跳過，三平台候選驗收通過。已發布來源 3846aa24 的 ZIP 2c80f67c8266…，封裝、SHA-256 和證明均已校驗。
 
-純對話正式交付 Stage 0–3 本機通過。原短影音工作已確認 Studio 第 9 版、送交第 11 版；設計第 12 版、補強第 29 版，六項本機 Adapter 通過，五項供應商宿主綁定待補。R4 隔離重播及技能來源已驗。R5 升級回退保留原案與 11 檔。R6 重驗原案 6 個本機 Adapter、13 案通過。原環境仍使用既有安裝。0.4.6 交付候選 bc2fdf3b… 已過 Windows／WSL 整包、各 55 個中斷及 0.4.5 遷移回退。同候選歷史整庫與隔離 CPU Ollama 補驗已對帳，底座 1,305、Studio 597 案均有通過證據。 R6 隔離 Studio 補強第 39 版恢復四項綁定，六項本機資格通過。bc2fdf3b… 正式效能重測維持 adopt_default=false，最新候選公開草稿已在本機備妥。
+純對話正式交付 Stage 0–3 已驗。既有短影音原環境沿用原安裝，待補五項宿主綁定。R4–R6 隔離重播、升級回退、六項本機資格、13 案與四項綁定恢復均有證據。0.4.6 bc2fdf3b… Windows／WSL 整包及遷移回退已驗，效能重測維持 adopt_default=false。詳驗收與 HISTORY。
 
 工作流效率與 n8n 匯入 Stage 0–7 的本機驗收已收件。定稿 TD 圖以藍色實框、琥珀虛框和前綴區分，底座事件供 CLI／桌面查進度。首版 n8n 單筆對映已走通同案校閱、試做、安裝及執行。
 
@@ -48,6 +48,8 @@ PR #22 已合併。後續草稿 PR #23（8f295418）修正 7 檔 Ruff 格式，G
 ToolAnything Windows 功能通過，713a3e44… Windows 三項正式效能全過。交接包 e86d5141… 已封裝。PR 抽樣 CI 已本機提交。
 
 工作流安裝與驗證 Stage 0–7 本機完成，R3 Windows 整包及以包內 Python 驗證首次安裝與實跑補驗通過。語義選取維持試行。
+
+R5 Windows 原生整包及原 50 案回歸通過。短影音原案第 13 版已安裝於 E:\RoutineKeel，清冊 1.0.0 及收據相符。Codex 執行入口已隔離直接供應商工具，重開可沿用仍相符的有效清冊。原案時序已對帳；A09 冷暖配對及 A10 原生唯讀派送已驗。四組成品案例留待正式執行。
 
 ### 下一步
 
@@ -64,6 +66,8 @@ ToolAnything 批次採用待同候選 WSL 正式量測獲准並通過。
 PR #23 待完整 CI。macOS 來源回歸逾時仍待追查。
 
 工作流安裝與驗證 R3 已通過本機候選驗收。發布或正式工作區採用另依當次授權。
+
+短影音正式安裝完成。正式製作時由原工作指南 run-short-video-codex.ps1 讀取本次執行設定，依當次使用者授權補驗四組成品。五家供應商的真實付費與回執核對依該次授權。
 
 ### DECISIONS
 
@@ -113,54 +117,37 @@ PR #23 待完整 CI。macOS 來源回歸逾時仍待追查。
 - 本輪 Windows 整包自檢逾時，獨立 CLI 的工作流與工具註冊清冊均為空。現有 Mermaid 技能文件仍引用缺少的 SVG。
 - 舊 WSL 比較停在工具清冊過期。歷史整庫證據留存，現行抽樣沒有覆蓋的範圍以及正式效能仍須分開判定。
 - E 槽第一次既有流程比較達 300 秒上限。C 槽隔離試行同一測例及回退通過。
+- R4 一般 MCP 啟動未注入 Codex 原生工具和原生使用者事件。隔離 App Server 的可用性不代表原桌面聊天已接上。
 
 ### 證據索引
 
-- https://github.com/AllanYiin/RoutineKeel/pull/28
-- https://github.com/AllanYiin/RoutineKeel/pull/29
-- https://github.com/AllanYiin/RoutineKeel/actions/runs/47228290830
-- dist/candidate-rk-0.5.0-rc2/release/versions.json
 - docs/specs/reliability-and-release/implementation-plan.md
-- https://github.com/AllanYiin/RoutineKeel/rules/28448960
-- https://github.com/AllanYiin/RoutineKeel/pull/21
-- https://github.com/AllanYiin/RoutineKeel/actions/runs/46614395521
 - docs/specs/reliability-and-release/implementation-verification.md
-- docs/specs/formal-host-delivery/technical.md
-- dist/rknative/formal-r4/receipt.json
 - docs/specs/formal-host-delivery/verification.md
 - docs/specs/workflow-efficiency-and-import/verification.md
-- docs/specs/workflow-efficiency-and-import/implementation-plan.md
-- dist/candidate-workflow-interop-final/release/versions.json
-- https://github.com/AllanYiin/RoutineKeel/actions/runs/47032531237
 - https://github.com/AllanYiin/RoutineKeel/pull/23
 - docs/specs/cache-aware-dynamic-tools/verification.md
-- dist/dynamic-workflow-tools/stage6/candidate-source-match.json
-- dist/dynamic-workflow-tools/stage6/windows-r1-claude/claude-loopback-receipt.json
-- dist/dynamic-workflow-tools/stage6/windows-r1-suite-summary.json
 - dist/dynamic-workflow-tools/stage7/r2-final-release-pin.json
 - docs/specs/toolanything-integration/verification.md
-- dist/toolanything-devloop/ 下的 windows-comparison-v3.status、native-comparison-v3.status
 - dist/workflow-free-final-audit.json
-- dist/workflow-free-source-20261204/dist/candidate-product-only-clean-20261204/release/versions.json
 - dist/sampled-regression-win-0f10724-r2/sample.json
-- .github/workflows/sampled-regression.yml
-- dist/toolanything-devloop/windows-formal-713a3e44-comparison.json
-- dist/candidate-toolanything-windows-handoff-0f10724/handoff-check.json
-- dist/toolanything-devloop/windows-benchmark-receipt-failure-check.json
-- 0.4.6 歷史回歸與 CI 細節見既有可靠性驗證索引及 Devnote 上一份快照備份。
-- https://github.com/AllanYiin/RoutineKeel/actions/runs/47228810046
-- dist/rk050-pr29-sample/sample.json
-- dist/rk050-native-ci/
 - https://github.com/AllanYiin/RoutineKeel/releases/tag/build-3846aa24398f925dc2cc4fd76a026632ed490ae5
-- https://github.com/AllanYiin/RoutineKeel/actions/runs/47232203574
 - dist/rk050-public-release-verification.json
-- docs/specs/workflow-installation-evidence/technical.md
-- dist/workflow-installation-devloop/source-verification.json
 - docs/specs/paradoxism-integration/verification.md
 - docs/specs/automatic-collection-design/verification.md
-- dist/automatic-collection-design/stage7/test-accounting.json
-- dist/formal-host-delivery/ 留存各階段與候選版本收據。
 - dist/rkacw/receipt.json
+- docs/specs/provider-install-recovery/verification.md
+- dist/provider-recovery-design-to-install-timing/result.json
+- dist/provider-recovery-host-direct-r2/result.json
+- dist/short-video-live-install/local-qualification-receipt.json
+- dist/short-video-live-install/owning-app-server-result.json
+- dist/short-video-live-install/current-short-video-finalization.json
+- dist/short-video-live-install/r5-short-video-install-progress.json
+- dist/short-video-live-install/r5-reopen-and-plan-receipt.json
+- dist/short-video-live-install/r5-run-entry-isolation-receipt.json
+- dist/provider-recovery-r5-windows-regression/sample.json
+- dist/short-video-live-install/r5-original-install-timing.json
+- 供應商驗收 verification.md 的 A09／A10。
 
 ### VALIDATION
 
@@ -199,6 +186,14 @@ PR #23 待完整 CI。macOS 來源回歸逾時仍待追查。
 - 首稿集合自動改寫候選 Windows — PASS：16 個定向及 50 個抽樣，各自全數通過，重疊 1 案。
 - 首稿集合並行校準 — FAIL：冷 140 ms 與暖 157 ms 都超過噪音門檻，未進入 A/B。
 - 首稿集合 R2 Windows 整包 — PASS：275a80e2…，包內首稿取得具名埠、圖與循序候選收據。
+- 供應商候選驗證 — PASS：R4 同批 Windows 50 案、整包啟動與升級回退通過。Codex 原生唯讀兩案及原案隔離 13 案有證據。
+- 短影音正式安裝 — PASS：E:/RoutineKeel 清冊 1.0.0，收據 receipt_b2944b63e27e46c89acd3a2d34d80d16。
+- R4 單次校閱安裝與 R2／R4 CLI 配對 — PASS：dist/provider-recovery-direct-review-probe/result.json 與 design-to-install-timing 結果。
+- R4 隔離 Codex App Server 唯讀派送及回填 — PASS：dist/provider-recovery-host-direct-r2/result.json。兩筆範圍配對。
+- R4 一般 MCP 原生 Codex 派送 — BLOCKED：dist/pr4w/mcp-tools.out 未含原生宿主派送。
+- 短影音正式 Codex 重開 — PASS：四項綁定均已續期，零執行預檢阻礙，無提交。
+- R5 原樣本與正式入口隔離 — PASS：Windows 48 底座＋2 Studio，0 跳過；正式操作對話無直接供應商工具。
+- 安裝時序、Codex 冷暖配對及原生唯讀派送 — PASS：原 3 案通過。A09 四筆安裝收據相符。A10 唯讀同案回填成功，重送零派送。
 
 # HISTORY
 
@@ -2006,3 +2001,80 @@ Graph 2.4 完成逐項、轉換、篩選、組合、具名分支及累計。隔�
 <!-- devnote-review:3f312f37c6160ee76bd5e2c6 -->
 
 原生 Windows 整包通過啟動、Documa、CLI／MCP、升級和回退。由包內 Python 實測正常首稿改寫。候選與所有收據見 docs/specs/automatic-collection-design/verification.md。
+
+
+## [2026-12-08T00:02+08:00] 供應商續裝 R2 候選及短影音分工
+
+<!-- devnote-review:61664562d988ae313d401002 -->
+
+完成同案安裝意圖、來源診斷、遠端 MCP、集中核准及可對帳的派送。短影音分工以 ChatGPT 出圖、Akool 對嘴、ElevenLabs 配音為準。Windows 50 案與隔離本機資格通過，正式原案尚未安裝。
+
+
+## [2026-12-08T00:28+08:00] Codex 原生派送驗證及 R3 候選預覽
+
+<!-- devnote-review:ac3a16280cfbd1f6719cf207 -->
+
+以原生 Codex 既有連線實際回填兩筆唯讀待辦。短影音分工確認為 ChatGPT 製圖、Akool 對嘴、ElevenLabs 配音。R2 整包通過，R3 正式升級預覽無相容性問題。R3 回歸與實際採用各依後續收據。
+
+
+## [2026-12-08T01:04+08:00] R4 首次安裝短路徑與候選預覽
+
+<!-- devnote-review:e777b3fbd1c921fb82a8c67d -->
+
+核准的首次安裝在首輪預檢採實跑補驗，省一次整輪預檢。同批 50 案通過。R4 候選 f2beaf4660a58cee… 清單與正式資料 53 項唯讀預覽已驗。原生整包和雙版本首次安裝量測已啟動，正式原案待授權採用。
+
+
+## [2026-12-08T01:11+08:00] R4 原生 Windows 整包與升級回退驗收
+
+<!-- devnote-review:02f2f53738b2b56433a9480c -->
+
+R4 候選 f2beaf4660a58cee… 通過 Windows x64 冷啟動、重啟、CLI／MCP、校閱續作、升級和回退。同批 50 案全過。量測核准到安裝回執的雙版本本機案例已啟動，正式原案仍未安裝。
+
+
+## [2026-12-08T01:54+08:00] 縮短日常設計校閱並驗證隔離的 Codex 原生接線
+
+<!-- devnote-review:c6806fde29e11fe0def4414c -->
+
+量測把起點移到需求明確時。R4 直接進入校閱，一次確認收到文字流程的安裝回執。量測樣本波動大。釐清一般 MCP 啟動目前缺少 Codex 回呼注入，並在使用者核准的 Windows 隔離環境確認短命 App Server 可沿用現有 Codex 插件做唯讀查詢。正式原案仍待接線與安裝。 整包隔離工作流用同一短命 App Server 呼叫 Akool／ElevenLabs，依原待辦回填 14／25 筆並完成。
+
+
+## [2026-12-08T02:37+08:00] 正式短影音原案續裝與 Codex 原生對話接線
+
+<!-- devnote-review:3cb2dde0defa0876bd79fa26 -->
+
+正式原案已備份，第 12 版確認後送交，原案第 13 版定稿中。七個本機 Adapter 在正式 Runtime 完成綁定，僅剩四個外部工具觀測。開發樹驗證 Codex 原生回合、PNG 匯入與首次安裝預檢。正式工作流仍待外部接線及安裝回執。
+
+
+## [2026-12-08T03:24+08:00] 短影音正式安裝與 Codex 重開驗證
+
+<!-- devnote-review:ad784af794ee33a41a707319 -->
+
+正式 E 槽沿原案例及已核准範圍切換相容 R5 Runtime、完成同版安裝及收據核對。以同一既有 Codex 登入重開，續期四項工具綁定。空素材預檢通過，沒有提交 Run。
+
+
+## [2026-12-08T03:55+08:00] 正式短影音執行入口與 R5 抽樣回歸
+
+<!-- devnote-review:2d262c754af5172278ad958a -->
+
+部署短影音的 Codex 執行入口與設定樣板。正式操作對話與供應商連線隔離，實機工具清冊確認無直接供應商工具。驗證過期費率只暫停該付費待辦。R5 原樣本 50 案全部通過。未提交影片工作。
+
+
+## [2026-12-08T04:01+08:00] 原案安裝階段計時與 Codex 清冊重用
+
+<!-- devnote-review:de3e3e33e3e2306433b558df -->
+
+以正式短影音 88 筆原時間軸事件核對安裝意圖、候選建置及安裝收據。增加 CLI／MCP 可查的分段計時欄位。重開入口在清冊有效且指紋相符時沿用觀測，本機驗證未啟動 Codex。沒有重新安裝或執行製作。
+
+
+## [2026-12-08T04:14+08:00] Codex 宿主安裝冷暖配對
+
+<!-- devnote-review:46f080a37aa8d7efa66e9a68 -->
+
+R4／R5 在同一 Windows 以相同需求、同一 Codex 具名唯讀能力，各取得冷暖安裝回執。R5 冷快 3.047 秒、暖慢 1.563 秒。冷組各花約 16 至 17 秒查供應商，暖組重用有效清冊。單一配對未證明整體加速。證據在 dist/provider-recovery-codex-install-timing-paired/paired-result.json。
+
+
+## [2026-12-08T04:22+08:00] R5 日常 Codex 原生唯讀派送
+
+<!-- devnote-review:7d1870b0925009b54fd999be -->
+
+Windows 整包的共用 Codex 對話入口沿同一隔離案件，核對安裝、使用者事件、佇列與 ElevenLabs 唯讀回執，25 筆計數落盤。回合外舊請求被拒，同案重送未新增供應商呼叫。測試 Token 顯示沿用外層 Codex 對話。原案正式媒體與實際用量留待執行。證據在 dist/a10-native/verified-readback.json。
