@@ -46,6 +46,20 @@ def pricing_observation(record):
         return {"status": "unknown"}
 
 
+def current_codex_price(workspace, binding):
+    """Read the owning tool's current quote independently of the installed binding."""
+    from .capabilities import live_tool
+
+    try:
+        record = live_tool(workspace, binding["tool"], binding["version"])
+    except FlowError:
+        return {"status": "unknown"}
+    for key in ("source_id", "provider_tool", "host_transport"):
+        if record.get(key) != binding.get(key):
+            return {"status": "unknown"}
+    return pricing_observation(record) or {"status": "unknown"}
+
+
 def require_current_price(scope):
     pricing = scope.get("pricing")
     if pricing is None:

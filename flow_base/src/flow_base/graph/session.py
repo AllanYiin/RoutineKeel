@@ -457,7 +457,7 @@ class GraphSession(Session):
             return state["plan"].get("skill_documents", {}).get(node_id)
         return None
 
-    def wait_for(self, state, node, kind, values):
+    def wait_for(self, state, node, kind, values, *, persist=True, codex_quote=None):
         record = state["nodes"][node["id"]]
         identity = digest(
             [
@@ -488,11 +488,20 @@ class GraphSession(Session):
             from .external import scope_for
 
             parameters = node.get("parameters")
+            binding = state["bindings"][node["id"]]
+            if binding.get("host_transport") == "codex" and binding.get("payment_required"):
+                from .pricing import current_codex_price
+
+                approved = record.get("decision", {}).get("scope") or {}
+                pricing = approved.get("pricing") if kind == "external" else (
+                    codex_quote if codex_quote is not None else current_codex_price(self.runtime.workspace_root, binding)
+                )
+                binding = {**binding, "pricing": pricing or {"status": "unknown"}}
             scope, scope_hash = scope_for(
                 self.id,
                 node["id"],
                 record["attempt"],
-                state["bindings"][node["id"]],
+                binding,
                 values,
                 state["config"],
                 parameters=parameters,
@@ -524,7 +533,10 @@ class GraphSession(Session):
                 }[node["capability"]]
         record["status"] = "waiting"
         state["pending_tasks"][identity] = task
-        self.checkpoint(state, node["id"], "waiting", task_id=identity)
+        if persist:
+            self.checkpoint(state, node["id"], "waiting", task_id=identity)
+        else:
+            self._append_audit(state, node["id"], "waiting", {"task_id": identity})
 
     def execute(self, state, node):
         key = node["id"]
@@ -694,6 +706,7 @@ class GraphSession(Session):
                 binding["side_effect"] == "external"
                 or bool(binding.get("permissions"))
                 or bool(binding.get("pricing"))
+                or binding.get("payment_required") is True
                 or (binding.get("resources") or {}).get("cost_micro_usd", 0) > 0
                 or "model_call_batch" in (binding.get("resources") or {})
                 or (binding.get("model_profile") or {}).get("device") == "gpu"
@@ -984,7 +997,7 @@ class GraphSession(Session):
 
     def interact(self, operation, payload, *, workflow=None, simulation=False):
         result = self._interact(operation, payload, workflow=workflow, simulation=simulation)
-        if operation in {"status", "cancel", "claim", "stream_delta"}:
+        if operation in {"status", "cancel", "claim", "stream_delta", "preview_authorizations"}:
             return result
         return drive_collections(self, result)
 
@@ -993,6 +1006,13 @@ class GraphSession(Session):
             return self.view(read_json(self.path))
         if operation == "cancel":
             return self.request_cancel(payload)
+        if operation == "preview_authorizations":
+            require(not payload, "授權預覽只接受工作識別碼。")
+            with self.runtime.lock("blueprint:" + self.id):
+                state = read_json(self.path)
+                if not simulation and not state.get("handoff") and not state.get("cancelled"):
+                    self._refresh_codex_quotes(state)
+                return self._authorization_preview(state)
         with self.runtime.lock("blueprint:" + self.id):
             state = read_json(self.path)
             require(not state.get("handoff"), "這個原工作已保存續做交接，請從已啟用的工作接續。")
@@ -1001,6 +1021,8 @@ class GraphSession(Session):
 
                 require_active_child(self.runtime, state)
             require(workflow is None or workflow == state["plan"]["workflow"], "工作流識別不符")
+            if operation in {"next", "authorize", "authorize_batch", "claim"} and not simulation:
+                self._refresh_codex_quotes(state)
             if operation == "next":
                 if any(w.get("claimed") for w in state.get("pending_tasks", {}).values()):
                     return self.view(state)
@@ -1032,6 +1054,8 @@ class GraphSession(Session):
                 return forward_reply(
                     self, state, pending, operation, payload, request_id, stamp, simulation
                 )
+            if operation == "authorize_batch":
+                return self._authorize_batch(state, payload, request_id, stamp, simulation)
             if operation in {"revise", "retry"}:
                 key = payload.get("step")
                 if operation == "retry":
@@ -1115,6 +1139,85 @@ class GraphSession(Session):
             state["requests"][request_id] = stamp
             self.checkpoint(state, payload.get("step"), operation, affected=changed)
             return self.advance(state)
+
+    def _refresh_codex_quotes(self, state):
+        from .pricing import current_codex_price, require_current_price
+
+        tasks = [task for task in state.get("pending_tasks", {}).values() if task["kind"] in {"authorize_external", "external"}
+                 and not task.get("claimed") and not task.get("child_id")
+                 and task["scope"].get("host_transport") == "codex" and task["scope"].get("payment_required")]
+        if not tasks:
+            return
+        nodes = {node["id"]: node for node in state["plan"]["graph"]["nodes"]}
+        for task in tasks:
+            key = task["step"]
+            price = current_codex_price(self.runtime.workspace_root, state["bindings"][key])
+            if price == task["scope"]["pricing"]:
+                try:
+                    require_current_price(task["scope"])
+                except FlowError:
+                    if task.get("authorization_hold"):
+                        continue
+                else:
+                    continue
+            del state["pending_tasks"][task["id"]]
+            self.wait_for(state, nodes[key], "authorize_external", task["inputs"], codex_quote=price)
+
+    def _authorization_preview(self, state):
+        tasks = [task for task in state["pending_tasks"].values()
+                 if task["kind"] == "authorize_external" and not task.get("child_id")
+                 and not task.get("authorization_hold")]
+        decisions = [{"task_id": task["id"], "scope_hash": task["scope_hash"], "payload_hash": task["payload_hash"]}
+                     for task in tasks]
+        revision = digest(state)
+        maxima = {}
+        for task in tasks:
+            scope = task["scope"]
+            pricing = scope.get("pricing")
+            if not pricing:
+                continue
+            limit = pricing.get("maximum_charge_microunits")
+            if limit is None and pricing["currency"] == "USD":
+                limit = scope["resources"].get("cost_micro_usd")
+            if type(limit) is int:
+                bucket = (scope.get("source_id") or scope["destination"], pricing["currency"])
+                maxima[bucket] = maxima.get(bucket, 0) + limit
+        return {
+            "session_id": self.id, "revision": revision, "status": graph_run_status(state),
+            "scope_hash": digest([self.id, revision, decisions]),
+            "tasks": [{**decision, "scope": task["scope"]} for decision, task in zip(decisions, tasks, strict=True)],
+            "maximums": [{"source": source, "currency": currency, "charge_microunits": amount}
+                         for (source, currency), amount in sorted(maxima.items())],
+        }
+
+    def _authorize_batch(self, state, payload, request_id, stamp, simulation):
+        preview = self._authorization_preview(state)
+        require(preview["tasks"] and payload.get("scope_hash") == preview["scope_hash"]
+                and isinstance(payload.get("user_text"), str) and payload["user_text"].strip(),
+                "請提供這一批資料、費用和目的地的實際對話核准。")
+        from .pricing import require_current_price
+
+        graph = state["plan"]["graph"]
+        tasks = [state["pending_tasks"][row["task_id"]] for row in preview["tasks"]]
+        for task in tasks:
+            require_production_binding(graph, state["bindings"], node_id=task["step"])
+            if not simulation:
+                require_current_price(task["scope"])
+        nodes = {node["id"]: node for node in graph["nodes"]}
+        for task in tasks:
+            key = task["step"]
+            state["nodes"][key]["decision"] = {
+                "origin": "desktop_conversation", "task_id": task["id"], "scope": task["scope"],
+                "scope_hash": task["scope_hash"], "payload_hash": task["payload_hash"],
+                "batch_scope_hash": preview["scope_hash"], "revision": payload["revision"],
+                "user_text": payload["user_text"], "decision": "authorize", "timestamp_utc": datetime.now(UTC).isoformat(),
+                **({"host_approval": payload["host_approval"]} if "host_approval" in payload else {}),
+            }
+            del state["pending_tasks"][task["id"]]
+            self.wait_for(state, nodes[key], "external", task["inputs"], persist=False)
+        state["requests"][request_id] = stamp
+        self.checkpoint(state, None, "external_batch_authorized", scope_hash=preview["scope_hash"], count=len(tasks))
+        return self.view(state)
 
     def root_authority(self, state, *, claim_deadlines=None):
         authority = state
@@ -1206,10 +1309,15 @@ class GraphSession(Session):
                 return self.view(state)
             require_production_binding(graph, state["bindings"], node_id=key)
             if not simulation:
-                from .pricing import require_current_price
+                from .pricing import current_codex_price, require_current_price
                 from .runtime_environment import check_execution_capacity
 
                 require_current_price(task["scope"])
+                if task["scope"].get("host_transport") == "codex" and task["scope"].get("payment_required"):
+                    price = current_codex_price(self.runtime.workspace_root, state["bindings"][key])
+                    if price != task["scope"]["pricing"]:
+                        self._refresh_codex_quotes(state)
+                        return self.view(state)
                 check_execution_capacity(
                     self.runtime.workspace_root, graph, key,
                     {name for name, record in state["nodes"].items() if record["status"] in {"waiting", "running"}},
@@ -1383,16 +1491,19 @@ class GraphSession(Session):
                         "fingerprint": state["plan"]["capability_fingerprint"], "bindings": state["bindings"],
                     }, budget_conflict=conflict)
                 return self.view(state)
-        if receipt["outcome"] == "succeeded":
-            if task["scope"].get("pricing") and not simulation:
-                from .pricing import quote_settled
+        if task["scope"].get("pricing") and receipt["outcome"] != "not_executed" and not simulation:
+            from .pricing import quote_settled
 
-                if not quote_settled(task["scope"], receipt.get("usage") or {}):
-                    record.update(status="failed", error="RESOURCE_LIMIT", receipt=receipt["provider_receipt"])
-                    del state["pending_tasks"][task["id"]]
-                    state["requests"][request_id] = stamp
-                    self.checkpoint(state, key, "resource_overrun", usage=receipt["usage"])
-                    return self.view(state)
+            usage = receipt.get("usage") or {}
+            within_limit = quote_settled(task["scope"], usage)
+            record["usage"] = usage
+            if not within_limit:
+                record.update(status="failed", error="RESOURCE_LIMIT", receipt=receipt["provider_receipt"])
+                del state["pending_tasks"][task["id"]]
+                state["requests"][request_id] = stamp
+                self.checkpoint(state, key, "resource_overrun", usage=usage)
+                return self.view(state)
+        if receipt["outcome"] == "succeeded":
             outputs = receipt["outputs"]
             if resource.get("model_calls", 0) > 0 and (not batched or task.get("delta_count") or receipt.get("stream")):
                 require(

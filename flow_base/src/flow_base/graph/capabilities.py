@@ -66,8 +66,6 @@ def read_host_inventory(workspace, *, refresh=True, local_files_only=False):
 
             configuration = _host_path(workspace, os.environ.get("ROUTINEKEEL_HOST_SOURCES"))
             data = refresh_configured_inventory(configuration, path)
-            if data.get("status") == "unavailable":
-                unavailable("宿主已設定的 MCP 來源目前無法使用。", observation_status="unavailable")
         else:
             if not refresh and not path.is_file():
                 return None
@@ -83,6 +81,9 @@ def read_host_inventory(workspace, *, refresh=True, local_files_only=False):
         expires = datetime.fromisoformat(data["expires_at"])
         if expires.tzinfo is None or expires <= datetime.now(UTC):
             unavailable("工具清冊已過期，請由宿主重新取得。", observation_status="expired")
+        if data.get("status") in {"unavailable", "unauthorized"}:
+            unavailable("宿主已設定的 MCP 來源目前無法使用。", observation_status=data["status"],
+                        source_observations=data.get("source_observations", {}))
         return data
     except (OSError, TypeError, KeyError, ValueError):
         unavailable("無法讀取有效的宿主能力目錄。")
@@ -94,23 +95,52 @@ def host_catalog(workspace, *, refresh=True):
 
 
 def capability_observation(workspace, *, refresh=True):
+    configured_catalog = bool(os.environ.get("ROUTINEKEEL_HOST_CATALOG"))
+    configured_sources = bool(os.environ.get("ROUTINEKEEL_HOST_SOURCES"))
+    source_kind = "catalog" if configured_catalog else "managed_mcp" if configured_sources else None
+    scope = {"observed_in": "routinekeel_runtime", "source_kind": source_kind}
     try:
         data = read_host_inventory(workspace, refresh=refresh)
-        snapshot_id = digest([sys.platform, data["source_config_hash"], data["tools"]]) if (
-            data and data.get("source_config_hash")
-        ) else digest([sys.platform, data])
     except FlowError as error:
-        status = error.details.get("observation_status", "invalid")
-        return {}, {"id": digest([sys.platform, status]), "status": status}
+        gap = _host_observation_gap(scope, error.details.get("observation_status", "invalid"))
+        if sources := error.details.get("source_observations"):
+            gap["source_observations"] = sources
+        return {}, gap
     except (TypeError, ValueError):
-        return {}, {"id": digest([sys.platform, "invalid"]), "status": "invalid"}
+        return {}, _host_observation_gap(scope, "invalid")
     if data is None:
-        return {}, {"id": digest([sys.platform, "disconnected"]), "status": "disconnected"}
+        return {}, _host_observation_gap(scope, "disconnected")
+    identity = [sys.platform, data["source_config_hash"], data["tools"]] if data.get("source_config_hash") else [
+        sys.platform, data,
+    ]
     return data["tools"], {
-        "id": snapshot_id,
+        **scope,
+        "id": digest(identity),
         "status": "current",
+        "tool_count": len(data["tools"]),
         "observed_at": data.get("observed_at"),
         "expires_at": data["expires_at"],
+        **({"source_observations": data["source_observations"]} if "source_observations" in data else {}),
+    }
+
+
+def _host_observation_gap(scope, status):
+    reasons = {
+        "disconnected": ("HOST_OBSERVATION_MISSING", "宿主來源已設定，底座尚未取得工具清冊。", "refresh_host_inventory"),
+        "unavailable": ("HOST_SOURCE_UNAVAILABLE", "底座無法使用已設定的宿主來源。", "check_host_source"),
+        "unauthorized": ("HOST_SOURCE_AUTHORIZATION_REQUIRED", "已設定的宿主來源需要授權。", "authorize_host_source"),
+        "expired": ("HOST_OBSERVATION_EXPIRED", "底座的宿主工具清冊已過期。", "refresh_host_inventory"),
+        "invalid": ("HOST_SOURCE_INVALID", "底座無法讀取有效的宿主工具來源或清冊。", "check_host_source"),
+    }
+    if status == "disconnected" and scope["source_kind"] is None:
+        reason = "HOST_SOURCE_NOT_CONFIGURED"
+        message = "RoutineKeel 底座尚未配置受管工具來源。"
+        next_action = "configure_host_source"
+    else:
+        reason, message, next_action = reasons.get(status, reasons["invalid"])
+    return {
+        **scope, "id": digest([sys.platform, status]), "status": status, "tool_count": 0,
+        "reason_code": reason, "message": message, "next_action": next_action,
     }
 
 
@@ -160,6 +190,12 @@ def plan_probe_catalog(workspace, task_id, destination):
         "inputs",
         "outputs",
         "output_mapping",
+        "result_format",
+        "asset_downloads",
+        "billing_result",
+        "async_result",
+        "payment_required",
+        "pricing",
         "result_schema",
         "model_profile",
         "parameters_schema",
@@ -171,6 +207,7 @@ def plan_probe_catalog(workspace, task_id, destination):
         "scope_hash",
         "source_id",
         "provider_tool",
+        "host_transport",
         "preparation",
     }
     tools = {
@@ -343,16 +380,19 @@ def resolve_task(node, workspace, *, offline=False, catalog=None):
         from .pricing import pricing_observation
 
         if pricing := pricing_observation(record):
-            description["pricing"] = pricing
+            if record.get("host_transport") == "codex":
+                description["payment_required"] = True
+            else:
+                description["pricing"] = pricing
 
         if batch_rule(resources, description["inputs"]) and (
             record.get("kind") == "native" or record.get("network") or "model_budget" in description["inputs"]
         ):
             unavailable("分批模型工具必須經本機宿主派送，且不得使用保留的模型額度欄位。")
-        for key in ("source_id", "provider_tool"):
+        for key in ("source_id", "provider_tool", "host_transport"):
             if key in record:
                 description[key] = record[key]
-        for key in ("output_mapping", "result_schema"):
+        for key in ("output_mapping", "result_schema", "result_format", "asset_downloads", "billing_result", "async_result"):
             if key in record:
                 description[key] = record[key]
         if "model_profile" in record:
@@ -588,5 +628,6 @@ def resolve_graph(payload, workspace, *, offline=False, admission=None, allow_wa
     }
     if decisions:
         report["portable_decisions"] = decisions
+    if observation is not None:
         report["capability_observation"] = observation[1]
     return report

@@ -181,7 +181,7 @@ def parser():
     c = commands.add_parser('workflow-task', help='取得工作流待辦、回傳結果或退回重做')
     c.add_argument('session_id')
     c.add_argument('operation', choices=[
-        'next', 'status', 'authorize', 'decline', 'claim', 'stream_delta', 'complete',
+        'next', 'status', 'authorize', 'preview_authorizations', 'authorize_batch', 'decline', 'claim', 'stream_delta', 'complete',
         'reconcile', 'revise', 'retry', 'cancel', 'preview_rebind', 'activate_rebind',
     ], nargs='?', default='next')
     c.add_argument('--payload', type=Path)

@@ -143,6 +143,11 @@ def session_status(service, sid):
     rebind = view.get("rebind") or {}
     affected = set(rebind.get("affected", []))
     next_actions = []
+    awaiting_approval = [task for task in pending if task["kind"] == "authorize_external"
+                         and not task.get("child_id") and not task.get("authorization_hold")
+                         and task["step"] not in affected]
+    if len(awaiting_approval) > 1:
+        next_actions.append(action("workflow_task", session_id=sid, operation="preview_authorizations"))
     for task in pending:
         if task["step"] in affected and not task.get("claimed"):
             continue

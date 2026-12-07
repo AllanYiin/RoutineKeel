@@ -30,7 +30,7 @@ def scope_for(session_id, node_id, attempt, binding, values, configuration, *,
         scope["parameters"] = parameters
     if skill_documents:
         scope["skill_documents_hash"] = digest(skill_documents)
-    for key in ("source_id", "provider_tool", "model_profile", "pricing"):
+    for key in ("source_id", "provider_tool", "host_transport", "model_profile", "pricing", "payment_required"):
         if key in binding:
             scope[key] = binding[key]
     if "model_profile" in scope:
@@ -78,7 +78,7 @@ def record_observation(
     if usage is not None:
         require(
             isinstance(usage, dict)
-            and {"model_calls", "cost_micro_usd"} <= usage.keys()
+            and ({"model_calls", "cost_micro_usd"} <= usage.keys() or "billing_microunits" in usage)
             and all(type(n) is int and n >= 0 for n in usage.values()),
             "用量回執無效",
         )
@@ -88,6 +88,7 @@ def record_observation(
 
         require(
             isinstance(measurement, dict) and usage is not None
+            and type(usage.get("model_calls")) is int
             and measurement.get("model_calls") == usage["model_calls"]
             and usage_evidence({"model_call_batch": True}, measurement),
             "分批模型量測回執無效",
@@ -141,3 +142,32 @@ def read_observation(workspace, key, scope_hash):
         "工具回執與本次操作不符",
     )
     return receipt
+
+
+def record_submission(workspace, key, scope_hash, job_id, contract):
+    """Persist a provider job locator before waiting for its final receipt."""
+    path = receipt_path(workspace, key).with_suffix(".submission.json")
+    reject_links(path)
+    require(isinstance(job_id, str) and 1 <= len(job_id) <= 512 and not any(c in job_id for c in "\r\n"),
+            "供應商任務識別碼無效。")
+    ticket = {"key": key, "scope_hash": scope_hash, "job_id": job_id, "contract": contract}
+    path.parent.mkdir(exist_ok=True)
+    lock = path.with_suffix(".lock")
+    reject_links(lock)
+    with FileLock(str(lock), timeout=10):
+        if path.exists():
+            require(read_json(path) == ticket, "同一操作有不同的供應商任務識別碼。")
+        else:
+            atomic_json(path, ticket)
+    return ticket
+
+
+def read_submission(workspace, key, scope_hash):
+    path = receipt_path(workspace, key).with_suffix(".submission.json")
+    reject_links(path)
+    if not path.is_file():
+        return None
+    ticket = read_json(path)
+    require(ticket.get("key") == key and ticket.get("scope_hash") == scope_hash,
+            "供應商任務識別碼與本次操作不符。")
+    return ticket

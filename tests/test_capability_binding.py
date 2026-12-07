@@ -72,6 +72,102 @@ def test_actual_imported_graph_resolves_offline_builtin_without_human_review_per
     assert report["bindings"]["copy"]["provider"] == "builtin"
 
 
+def test_host_observation_distinguishes_no_configuration_stale_and_failed_sources(tmp_path, monkeypatch):
+    from flow_base.adapters import host_inventory
+    from flow_base.graph.capabilities import capability_observation
+
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    monkeypatch.delenv("ROUTINEKEEL_HOST_CATALOG", raising=False)
+    monkeypatch.delenv("ROUTINEKEEL_HOST_SOURCES", raising=False)
+    tools, empty = capability_observation(workspace)
+    assert tools == {}
+    assert (empty["status"], empty["reason_code"], empty["observed_in"]) == (
+        "disconnected", "HOST_SOURCE_NOT_CONFIGURED", "routinekeel_runtime",
+    )
+
+    config = tmp_path / "mcp-sources.json"
+    monkeypatch.setenv("ROUTINEKEEL_HOST_SOURCES", str(config))
+    mock_refresh = []
+
+    def refresh(*args):
+        mock_refresh.append(args)
+        return {"version": 1, "tools": {}, "expires_at": "2999-01-01T00:00:00+00:00", "status": "unavailable"}
+
+    monkeypatch.setattr(host_inventory, "refresh_configured_inventory", refresh)
+    missing = capability_observation(workspace, refresh=False)[1]
+    assert missing["reason_code"] == "HOST_OBSERVATION_MISSING" and not mock_refresh
+    failed = capability_observation(workspace)[1]
+    assert (failed["status"], failed["reason_code"]) == ("unavailable", "HOST_SOURCE_UNAVAILABLE")
+    assert len(mock_refresh) == 1 and str(config) not in json.dumps(failed)
+
+    catalog = tmp_path / "catalog.json"
+    catalog.write_text(json.dumps({"version": 1, "tools": {}, "expires_at": "2000-01-01T00:00:00+00:00"}),
+                       encoding="utf-8")
+    monkeypatch.setenv("ROUTINEKEEL_HOST_CATALOG", str(catalog))
+    stale = capability_observation(workspace, refresh=False)[1]
+    assert (stale["status"], stale["reason_code"], stale["source_kind"]) == (
+        "expired", "HOST_OBSERVATION_EXPIRED", "catalog",
+    )
+
+
+def test_remote_source_isolates_authorization_without_exposing_credentials(tmp_path, monkeypatch):
+    import httpx2
+    from mcp.shared import _httpx_utils
+
+    from flow_base.graph.capabilities import capability_observation
+
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    config = tmp_path / "mcp-sources.json"
+    monkeypatch.delenv("ROUTINEKEEL_HOST_CATALOG", raising=False)
+    monkeypatch.setenv("ROUTINEKEEL_HOST_SOURCES", str(config))
+    monkeypatch.delenv("RK_MCP_OTHER_TEST_HEADER", raising=False)
+    monkeypatch.setenv("RK_MCP_TEST_HEADER", "test-private-value")
+    monkeypatch.setenv("RK_MCP_DENIED_TEST_HEADER", "test-rejected-value")
+    source = {"transport": "streamable_http", "url": "https://example.test/mcp",
+              "grants": {"inspect": {"allowed": True, "network": True}}}
+    config.write_text(json.dumps({"version": 1, "sources": {
+        "ready": {**source, "headers_from_env": {"Authorization": "RK_MCP_TEST_HEADER"}},
+        "unauthorized": {**source, "headers_from_env": {"Authorization": "RK_MCP_OTHER_TEST_HEADER"}},
+        "denied": {**source, "headers_from_env": {"Authorization": "RK_MCP_DENIED_TEST_HEADER"}},
+    }}), encoding="utf-8")
+    methods = []
+
+    async def mcp_endpoint(request):
+        if request.headers["authorization"] == "test-rejected-value":
+            return httpx2.Response(401)
+        assert request.headers["authorization"] == "test-private-value"
+        data = json.loads(await request.aread())
+        methods.append(data["method"])
+        if data["method"] == "server/discover":
+            return httpx2.Response(200, json={"jsonrpc": "2.0", "id": data["id"],
+                                            "error": {"code": -32601, "message": "Method not found"}})
+        if data["method"] == "initialize":
+            result = {"protocolVersion": data["params"]["protocolVersion"], "capabilities": {"tools": {}},
+                      "serverInfo": {"name": "Test provider", "version": "1"}}
+        elif data["method"] == "tools/list":
+            result = {"tools": [{"name": "inspect", "inputSchema": {"type": "object"}}]}
+        else:
+            assert data["method"] == "notifications/initialized"
+            return httpx2.Response(202)
+        return httpx2.Response(200, json={"jsonrpc": "2.0", "id": data["id"], "result": result})
+
+    def mock_client(*, headers):
+        return httpx2.AsyncClient(headers=headers, transport=httpx2.MockTransport(mcp_endpoint))
+
+    monkeypatch.setattr(_httpx_utils, "create_mcp_http_client", mock_client)
+    tools, observation = capability_observation(workspace)
+    assert list(tools) == ["inspect"] and tools["inspect"]["source_id"] == "ready"
+    assert observation["source_observations"] == {
+        "ready": {"status": "current", "tool_count": 1},
+        "unauthorized": {"status": "unauthorized", "tool_count": 0},
+        "denied": {"status": "unauthorized", "tool_count": 0},
+    }
+    assert methods == ["server/discover", "initialize", "notifications/initialized", "tools/list"]
+    assert "test-private-value" not in json.dumps(observation)
+
+
 def test_configured_host_source_discovers_tools_and_rechecks_changed_grants(tmp_path, monkeypatch):
     import asyncio
     from datetime import UTC, datetime, timedelta

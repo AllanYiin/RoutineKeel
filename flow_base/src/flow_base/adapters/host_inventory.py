@@ -2,9 +2,13 @@
 
 import asyncio
 import json
+import os
+import re
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from filelock import FileLock, Timeout
 
@@ -105,34 +109,85 @@ def merge_tool_observations(*catalogs):
     }
 
 
-async def _observe_sources(sources, directory):
+@asynccontextmanager
+async def source_client(source, directory, *, read_timeout_seconds):
     from mcp import Client, StdioServerParameters
 
+    if source.get("transport", "stdio") == "stdio":
+        launch = StdioServerParameters(command=source["command"], args=source.get("args", []), cwd=directory)
+        async with Client(launch, read_timeout_seconds=read_timeout_seconds) as client:
+            yield client
+        return
+
+    from mcp.client.streamable_http import streamable_http_client
+    from mcp.shared._httpx_utils import create_mcp_http_client
+
+    headers = {}
+    for header, variable in source.get("headers_from_env", {}).items():
+        value = os.environ.get(variable)
+        if not value or "\r" in value or "\n" in value:
+            unavailable("已設定的遠端宿主來源缺少有效授權。", observation_status="unauthorized")
+        headers[header] = value
+    denied = False
+
+    async def observe_authorization(response):
+        nonlocal denied
+        denied = denied or response.status_code in {401, 403}
+
+    async with create_mcp_http_client(headers=headers) as http:
+        http.event_hooks["response"].append(observe_authorization)
+        transport = streamable_http_client(source["url"], http_client=http)
+        try:
+            async with Client(transport, read_timeout_seconds=read_timeout_seconds) as client:
+                denied = False
+                yield client
+        except Exception:
+            if denied:
+                unavailable("遠端宿主來源拒絕目前授權。", observation_status="unauthorized")
+            raise
+
+
+def _source_error_status(error):
+    if isinstance(error, BaseExceptionGroup):
+        statuses = (_source_error_status(item) for item in error.exceptions)
+        return "unauthorized" if "unauthorized" in statuses else "unavailable"
+    if isinstance(error, FlowError) and error.details.get("observation_status") == "unauthorized":
+        return "unauthorized"
+    response = getattr(error, "response", None)
+    return "unauthorized" if getattr(response, "status_code", None) in {401, 403} else "unavailable"
+
+
+async def _observe_sources(sources, directory):
     async def observe(identifier, source):
         try:
-            parameters = StdioServerParameters(command=source["command"], args=source.get("args", []),
-                                               cwd=directory)
-            async with asyncio.timeout(15), Client(parameters, read_timeout_seconds=8) as client:
-                return await observe_source(client, identifier, source)
-        except Exception:  # noqa: BLE001 - Isolate failures from independent providers.
-            # A provider can be down independently. User-facing results do not expose its launch data.
-            return None
+            async with asyncio.timeout(15), source_client(source, directory, read_timeout_seconds=8) as client:
+                catalog = await observe_source(client, identifier, source)
+                return catalog, {"status": "current", "tool_count": len(catalog["tools"])}
+        except Exception as error:  # noqa: BLE001 - Isolate failures from independent providers.
+            return None, {"status": _source_error_status(error), "tool_count": 0}
 
     peers = await asyncio.gather(*(observe(key, value) for key, value in sources.items()))
-    good = [peer for peer in peers if peer is not None]
+    good = [catalog for catalog, _ in peers if catalog is not None]
+    observations = {identifier: result for identifier, (_, result) in zip(sources, peers, strict=True)}
     if not good:
-        return {"version": 1, "tools": {}, "status": "unavailable",
+        status = "unauthorized" if all(row["status"] == "unauthorized" for row in observations.values()) else "unavailable"
+        return {"version": 1, "tools": {}, "status": status, "source_observations": observations,
                 "expires_at": (datetime.now(UTC) + timedelta(seconds=15)).isoformat()}
     observation = merge_tool_observations(*good)
+    observation["source_observations"] = observations
     if len(good) != len(peers):
         observation["expires_at"] = (datetime.now(UTC) + timedelta(seconds=15)).isoformat()
     return observation
 
 
 async def observe_source(client, identifier, source):
+    if source.get("transport", "stdio") == "stdio":
+        launch = [source["command"], source.get("args", [])]
+    else:
+        launch = [source["transport"], source["url"], source.get("headers_from_env", {}), source.get("account_ref")]
     return await observe_tools(
         client, source["grants"], source_id=identifier, routes=source.get("routes"),
-        launch_hash=digest([source["command"], source.get("args", [])]),
+        launch_hash=digest(launch),
     )
 
 
@@ -143,9 +198,31 @@ def read_source_configuration(path):
     if config["version"] != 1 or not isinstance(sources, dict) or not 1 <= len(sources) <= 12:
         raise ValueError("invalid sources")
     for key, source in sources.items():
-        if (not 1 <= len(key) <= 200 or not Path(source["command"]).is_absolute()
-                or not isinstance(source["grants"], dict)):
+        if not 1 <= len(key) <= 200 or not isinstance(source["grants"], dict):
             raise ValueError("invalid source")
+        transport = source.get("transport", "stdio")
+        if transport == "stdio" and Path(source["command"]).is_absolute():
+            continue
+        if transport != "streamable_http":
+            raise ValueError("invalid source transport")
+        if any(not isinstance(grant, dict) or grant.get("network") is False for grant in source["grants"].values()):
+            raise ValueError("remote tools require network access")
+        account = source.get("account_ref")
+        if account is not None and (not isinstance(account, str) or not 1 <= len(account) <= 200):
+            raise ValueError("invalid remote source account reference")
+        url = urlsplit(source["url"])
+        if (url.scheme != "https" or not url.hostname or url.username is not None
+                or url.password is not None or url.query or url.fragment):
+            raise ValueError("invalid remote source URL")
+        headers = source.get("headers_from_env", {})
+        if not isinstance(headers, dict) or not all(
+            re.fullmatch(r"[A-Za-z0-9-]+", header)
+            and header.lower() not in {"host", "content-length", "content-type", "accept", "mcp-session-id",
+                                       "mcp-protocol-version", "transfer-encoding", "connection", "proxy-authorization"}
+            and isinstance(variable, str) and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", variable)
+            for header, variable in headers.items()
+        ) or len({name.casefold() for name in headers}) != len(headers):
+            raise ValueError("invalid remote source header configuration")
     return config
 
 
@@ -158,7 +235,7 @@ def _read_document(path):
 
 
 def refresh_configured_inventory(configuration, cache):
-    """Resolve a trusted launcher's stdio sources and share the resulting short-lived snapshot."""
+    """Resolve a trusted launcher's sources and share the resulting short-lived snapshot."""
     def cached(config_hash):
         try:
             prior = _read_document(cache)
