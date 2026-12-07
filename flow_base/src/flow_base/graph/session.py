@@ -14,6 +14,7 @@ from routinekeel_contracts.base_steps import (
     REVISER,
     ModelReview,
 )
+from routinekeel_contracts.graph import COLLECTION_COMBINE, COLLECTION_PREFIX_SUM
 from routinekeel_contracts.references import parse_reference
 
 from ..blueprints.sessions import ASSET, Session, refs
@@ -22,7 +23,17 @@ from ..efficiency import collection_enabled
 from ..presentation import ACTIVE, GRAPH_NODE_LABELS
 from ..runtime import FlowError, atomic_json, digest, read_json
 from .capabilities import BUILTINS, resolve_graph
-from .controls import gate_map, predicate_value, readiness
+from .collection_arithmetic import combine, integer_prefix_sum
+from .collection_run import (
+    collection_has_inflight,
+    collection_items_page,
+    collection_progress,
+    collection_results_page,
+    drive_collections,
+    prepare_collection,
+    request_item_retry,
+)
+from .controls import PREDICATE_CAPABILITY, gate_map, predicate_value, readiness
 from .production_provenance import require_production_binding
 from .records import CAPABILITY as RECORD_CAPABILITY
 from .records import assign
@@ -91,6 +102,14 @@ def graph_feedback(state):
 
 def graph_progress_page(session_id, state, payload):
     limit = payload.get("limit", 50)
+    if "node_path" in payload:
+        if "result_cursor" in payload:
+            require(set(payload) <= {"node_path", "result_cursor", "limit"} and type(limit) is int and 1 <= limit <= 200,
+                    "集合結果查詢參數不符")
+            return collection_results_page(session_id, state, payload["node_path"], payload["result_cursor"], limit)
+        require(set(payload) <= {"node_path", "item_cursor", "limit"} and type(limit) is int and 1 <= limit <= 200,
+                "集合進度查詢參數不符")
+        return collection_items_page(session_id, state, payload["node_path"], payload.get("item_cursor"), limit)
     cursor = payload.get("cursor")
     require(set(payload) <= {"cursor", "limit"} and type(limit) is int and 1 <= limit <= 200,
             "流程進度查詢參數不符")
@@ -130,11 +149,14 @@ def graph_progress(state):
     nodes = state["nodes"]
     active = [{"step": key, "status": row["status"]} for key, row in nodes.items()
               if row["status"] in {"ready", "running", "waiting"}]
+    collections = {key: collection_progress(loop) for key, row in nodes.items()
+                   if (loop := row.get("loop", {})).get("execution")}
     return {
         "total": len(nodes), "completed": sum(row["status"] == "succeeded" for row in nodes.values()),
         "skipped": sum(row["status"] == "skipped" for row in nodes.values()),
         "failed": sum(row["status"] == "failed" for row in nodes.values()),
         "active_steps": active[:8], "active_count": len(active),
+        **({"collections": collections} if collections else {}),
     }
 
 
@@ -248,7 +270,8 @@ class GraphSession(Session):
                     session.checkpoint(state, None, "input_checked", inputs_hash=state["inputs_hash"])
                 if state.get(DOCUMENT_INDEXES):
                     session.checkpoint(state, None, "documents_indexed", count=len(state[DOCUMENT_INDEXES]))
-            return session.advance(state)
+            result = session.advance(state)
+        return drive_collections(session, result)
 
     @staticmethod
     def value(state, source):
@@ -299,6 +322,8 @@ class GraphSession(Session):
         require(request["plan_hash"] == state["plan_hash"], "取消請求的工作指紋不符")
         if any(w.get("claimed") for w in state.get("pending_tasks", {}).values()):
             return False
+        if collection_has_inflight(state):
+            return False
         children = {
             w["child_id"] for w in state.get("pending_tasks", {}).values() if w.get("child_id")
         }
@@ -334,8 +359,9 @@ class GraphSession(Session):
         try:
             with self.runtime.lock("blueprint:" + self.id, timeout=0):
                 state = read_json(self.path)
-                self.cancellation(state)
-                return self.view(state)
+                if self.cancellation(state):
+                    return self.view(state)
+                return {**self.view(state), "status": "cancel_requested"}
         except FlowError as exc:
             if exc.code != "BUSY":
                 raise
@@ -556,6 +582,8 @@ class GraphSession(Session):
             state, key, "running", attempt=record["attempt"], inputs_hash=record["inputs_hash"]
         )
         if loop_node:
+            if node.get("execution"):
+                return prepare_collection(self, state, node, tested)
             from .iterations import run_loop
 
             return run_loop(self, state, node)
@@ -700,8 +728,16 @@ class GraphSession(Session):
             evidence = {"kind": "local_cache", "source": reusable["source"]} if hit else {"kind": "local_execution"}
             self.complete_node(state, node, reusable["outputs"], evidence)
             return
-        outputs = (assign(values, node["parameters"]) if tool == RECORD_CAPABILITY
-                   else pure_builtin_outputs(tool, values, node["outputs"]))
+        if tool == RECORD_CAPABILITY:
+            outputs = assign(values, node["parameters"])
+        elif tool == PREDICATE_CAPABILITY:
+            outputs = {"result": predicate_value(node["parameters"]["predicate"], values["value"])}
+        elif tool == COLLECTION_COMBINE:
+            outputs = {"result": combine(node["parameters"]["operation"], values["left"], values["right"])}
+        elif tool == COLLECTION_PREFIX_SUM:
+            outputs = {"result": integer_prefix_sum(values["item"])}
+        else:
+            outputs = pure_builtin_outputs(tool, values, node["outputs"])
         if cache_key is not None:
             record["cache_key"]=cache_key
         self.complete_node(state, node, outputs, {"kind": "local_execution"})
@@ -732,7 +768,7 @@ class GraphSession(Session):
                     digest(record["outputs"]) == record["outputs_hash"],
                     "已完成的產物指紋不同：" + key,
                 )
-            if record["status"] == "running":
+            if record["status"] == "running" and not record.get("loop", {}).get("execution"):
                 record["status"] = "invalidated"
                 self.checkpoint(state, key, "recovered_interruption")
         nested_lock = state.get("owner_session") and any(
@@ -840,7 +876,8 @@ class GraphSession(Session):
             "pending": waits[0] if waits else None,
             "pending_tasks": waits,
             "revision": digest(state),
-            "nodes": nodes,
+            "nodes": {key: {**row, "loop": {k: v for k, v in row["loop"].items() if k != "items"}}
+                      if row.get("loop", {}).get("execution") else row for key, row in nodes.items()},
         }
         if state.get(DOCUMENT_INDEXES):
             result[DOCUMENT_INDEXES] = state[DOCUMENT_INDEXES]
@@ -886,7 +923,7 @@ class GraphSession(Session):
                     ]
         return result
 
-    def invalidate(self, state, key, *, retry_iteration=False):
+    def invalidate(self, state, key, *, retry_iteration=False, iteration_id=None, branch_alias=None):
         state.pop("assessment_id",None)
         target = key
         deps = self.dependencies(state)
@@ -907,9 +944,19 @@ class GraphSession(Session):
                     state["nodes"][node["id"]]["status"] not in {"running", "succeeded"},
                     "對外操作不可自動重送",
                 )
+        node = next(node for node in state["plan"]["graph"]["nodes"] if node["id"] == target)
+        require(iteration_id is None or retry_iteration and node.get("execution"), "此節點不接受集合項目識別")
+        require(branch_alias is None or retry_iteration and node.get("execution", {}).get("mode") == "branch",
+                "此節點不接受集合分支名稱")
+        require(not any(state["nodes"][name]["status"] == "running"
+                        and state["nodes"][name].get("loop", {}).get("execution") for name in affected),
+                "請先完成或取消在途集合工作")
         for node_id in sorted(affected):
             previous = state["nodes"][node_id]
             if retry_iteration and node_id == target and previous.get("loop"):
+                if previous["loop"].get("execution"):
+                    request_item_retry(previous, node["execution"], iteration_id, branch_alias)
+                    continue
                 require(previous.get("error") == "CHILD_FAILED", "請重新檢視迭代上限或已停止的工作")
                 previous.update(status="ready", retry_child=True)
                 continue
@@ -933,6 +980,12 @@ class GraphSession(Session):
         return sorted(affected)
 
     def interact(self, operation, payload, *, workflow=None, simulation=False):
+        result = self._interact(operation, payload, workflow=workflow, simulation=simulation)
+        if operation in {"status", "cancel", "claim", "stream_delta"}:
+            return result
+        return drive_collections(self, result)
+
+    def _interact(self, operation, payload, *, workflow=None, simulation=False):
         if operation == "status":
             return self.view(read_json(self.path))
         if operation == "cancel":
@@ -979,11 +1032,16 @@ class GraphSession(Session):
             if operation in {"revise", "retry"}:
                 key = payload.get("step")
                 if operation == "retry":
+                    target = state["nodes"].get(key, {})
                     require(
-                        state["nodes"].get(key, {}).get("status") == "failed", "只能重試失敗的節點"
+                        target.get("status") == "failed"
+                        or target.get("status") == "succeeded" and target.get("loop", {}).get("execution")
+                        and payload.get("iteration_id") is not None,
+                        "只能重試失敗的節點或具名集合錯項",
                     )
                 require(bool(payload.get("reason")), "請提供回修理由")
-                changed = self.invalidate(state, key, retry_iteration=operation == "retry")
+                changed = self.invalidate(state, key, retry_iteration=operation == "retry",
+                                          iteration_id=payload.get("iteration_id"), branch_alias=payload.get("branch_alias"))
             elif operation == "decline" and pending.get("kind") == "human":
                 evidence = payload.get("evidence") or {}
                 require(isinstance(evidence.get("user_text"), str) and evidence["user_text"].strip(),

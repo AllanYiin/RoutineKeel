@@ -224,6 +224,122 @@
       "title": "CapabilityRequirement",
       "type": "object"
     },
+    "CollectionExecution": {
+      "additionalProperties": false,
+      "properties": {
+        "mode": {
+          "default": "foreach",
+          "enum": [
+            "foreach",
+            "map",
+            "filter",
+            "combinations",
+            "branch",
+            "accumulate"
+          ],
+          "title": "Mode",
+          "type": "string"
+        },
+        "max_in_flight": {
+          "default": 1,
+          "maximum": 4,
+          "minimum": 1,
+          "title": "Max In Flight",
+          "type": "integer"
+        },
+        "max_attempts": {
+          "default": 3,
+          "maximum": 3,
+          "minimum": 1,
+          "title": "Max Attempts",
+          "type": "integer"
+        },
+        "retry_delay_seconds": {
+          "default": 0,
+          "maximum": 300,
+          "minimum": 0,
+          "title": "Retry Delay Seconds",
+          "type": "integer"
+        },
+        "starts_per_minute": {
+          "anyOf": [
+            {
+              "maximum": 3600,
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Starts Per Minute"
+        },
+        "output_key": {
+          "anyOf": [
+            {
+              "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Output Key"
+        },
+        "combination_size": {
+          "anyOf": [
+            {
+              "maximum": 10000,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Combination Size"
+        },
+        "branches": {
+          "anyOf": [
+            {
+              "items": {
+                "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+                "type": "string"
+              },
+              "maxItems": 32,
+              "minItems": 1,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Branches"
+        },
+        "accumulation": {
+          "anyOf": [
+            {
+              "enum": [
+                "sequential",
+                "integer_sum"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Accumulation"
+        }
+      },
+      "title": "CollectionExecution",
+      "type": "object"
+    },
     "ForEach": {
       "additionalProperties": false,
       "properties": {
@@ -294,6 +410,17 @@
         },
         "body": {
           "$ref": "#/$defs/Graph"
+        },
+        "execution": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CollectionExecution"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         }
       },
       "required": [
@@ -1135,7 +1262,8 @@
         "2.0",
         "2.1",
         "2.2",
-        "2.3"
+        "2.3",
+        "2.4"
       ],
       "title": "Graph Contract Version",
       "type": "string"

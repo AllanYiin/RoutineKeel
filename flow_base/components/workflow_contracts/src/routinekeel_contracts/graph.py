@@ -7,6 +7,9 @@ from pydantic import Field, JsonValue, model_validator
 from .capability_requirements import CapabilityRequirement
 from .models import Contract, Identifier
 
+COLLECTION_COMBINE = "data.combine"
+COLLECTION_PREFIX_SUM = "data.integer_prefix_sum"
+
 
 class GraphPort(Contract):
     type: Literal[
@@ -83,6 +86,37 @@ class Join(Node):
     fallbacks: dict[Identifier, str] = Field(default_factory=dict)
 
 
+class CollectionExecution(Contract):
+    mode: Literal["foreach", "map", "filter", "combinations", "branch", "accumulate"] = "foreach"
+    max_in_flight: int = Field(default=1, strict=True, ge=1, le=4)
+    max_attempts: int = Field(default=3, strict=True, ge=1, le=3)
+    retry_delay_seconds: int = Field(default=0, strict=True, ge=0, le=300)
+    starts_per_minute: int | None = Field(default=None, strict=True, ge=1, le=3600)
+    output_key: Identifier | None = Field(default=None, exclude_if=lambda value: value is None)
+    combination_size: int | None = Field(default=None, strict=True, ge=0, le=10000,
+                                         exclude_if=lambda value: value is None)
+    branches: list[Identifier] | None = Field(default=None, min_length=1, max_length=32,
+                                               exclude_if=lambda value: value is None)
+    accumulation: Literal["sequential", "integer_sum"] | None = Field(default=None,
+                                                                       exclude_if=lambda value: value is None)
+
+    @model_validator(mode="after")
+    def mode_parameters(self):
+        if (self.mode == "combinations") != (self.combination_size is not None):
+            raise ValueError("組合模式需單獨指定組合長度")
+        if (self.mode == "branch") != (self.branches is not None):
+            raise ValueError("分支模式需單獨指定有序分支名稱")
+        if self.branches is not None and len(set(self.branches)) != len(self.branches):
+            raise ValueError("集合分支名稱不可重複")
+        if self.output_key is not None and self.mode not in {"foreach", "map"}:
+            raise ValueError("目前只有逐項處理及轉換可投影具名成果")
+        if self.accumulation is not None and self.mode != "accumulate":
+            raise ValueError("累計方式只適用於前綴累計")
+        if self.mode == "accumulate" and self.accumulation != "integer_sum" and self.max_in_flight != 1:
+            raise ValueError("循序累計同時只能處理一項")
+        return self
+
+
 class ForEach(Node):
     kind: Literal["foreach"]
     items: str
@@ -90,6 +124,7 @@ class ForEach(Node):
     on_item_failure: Literal["failed", "review_required", "collect_errors"]
     limits: Limits
     body: "Graph"
+    execution: CollectionExecution | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class RepeatProgress(Contract):
@@ -133,7 +168,7 @@ class Workflow(Contract):
 
 class Blueprint(Graph):
     blueprint_schema_version: Literal[2]
-    graph_contract_version: Literal["2.0", "2.1", "2.2", "2.3"] = "2.0"
+    graph_contract_version: Literal["2.0", "2.1", "2.2", "2.3", "2.4"] = "2.0"
     workflow: Workflow
     quality_contract: dict[str, JsonValue]
     provenance: dict[str, JsonValue]

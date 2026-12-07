@@ -35,7 +35,7 @@ _STEP_CONTROL = {
     "join": ("依已宣告策略匯合", {"匯合策略": "policy"}),
     "foreach": (
         "逐項處理並彙整結果",
-        {"數量上限": "max_items", "資源上限": "limits", "單項失敗": "on_item_failure"},
+        {"數量上限": "max_items", "資源上限": "limits", "單項失敗": "on_item_failure", "集合執行": "execution"},
     ),
     "repeat_until": (
         "重複更新，達標後輸出",
@@ -178,6 +178,8 @@ def inventory(model):
             steps[path]["iteration_input"] = (
                 node.items if node.kind == "foreach" else node.initial.source
             )
+            if node.kind == "foreach" and node.execution is not None:
+                steps[path]["collection_execution"] = node.execution.model_dump(mode="json", exclude_none=True)
     for group in ("evaluators", "invariants"):
         for index, rule in enumerate(model.quality_contract.get(group, [])):
             if isinstance(rule, dict):

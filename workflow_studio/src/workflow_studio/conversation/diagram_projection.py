@@ -26,6 +26,10 @@ STEP_LABELS = {
     "foreach": "逐項處理",
     "repeat_until": "重複檢查",
 }
+COLLECTION_LABELS = {
+    "foreach": "逐項處理", "map": "逐項轉換", "filter": "逐項篩選",
+    "combinations": "逐組處理", "branch": "具名分支", "accumulate": "前綴累計",
+}
 
 
 def normalize_diagram_labels(model, labels, *, inherited=False):
@@ -209,7 +213,8 @@ def project_diagram(model, *, final, diagram_labels=None, previous=None):
         for row in view.previous.get("nodes", [])
         if row["role"] == "step"
     }
-    default_name = re.compile(rf"(?:{'|'.join(STEP_LABELS.values())}) ([1-9][0-9]{{0,8}})")
+    default_labels = sorted(set(STEP_LABELS.values()) | set(COLLECTION_LABELS.values()))
+    default_name = re.compile(rf"(?:{'|'.join(default_labels)}) ([1-9][0-9]{{0,8}})")
     next_number = 1 + max(
         (
             int(match[1])
@@ -223,7 +228,8 @@ def project_diagram(model, *, final, diagram_labels=None, previous=None):
         base = TASKS.get(getattr(node, "capability", None))
         label = step_labels.get(path) or (base[0] if base else None)
         if not label:
-            prefix = STEP_LABELS[node.kind] + " "
+            prefix = (COLLECTION_LABELS[node.execution.mode] if node.kind == "foreach" and node.execution is not None
+                      else STEP_LABELS[node.kind]) + " "
             prior = prior_labels.get(path, "")
             if prior.startswith(prefix) and default_name.fullmatch(prior):
                 label = prior
@@ -309,7 +315,8 @@ def project_diagram(model, *, final, diagram_labels=None, previous=None):
 
     def render(graph, prefix="", *, enter="", iteration_end=None):
         dependencies = {}
-        validate_structure(graph, max_nodes=401, dependencies=dependencies, extended=True)
+        validate_structure(graph, max_nodes=401, dependencies=dependencies, extended=True,
+                           collection=not prefix and model.graph_contract_version == "2.4")
         completed = {
             node.id: view.endpoint(
                 prefix + node.id, "exit" if node.kind in ITERATION_KINDS else "step"
@@ -463,6 +470,8 @@ def project_diagram(model, *, final, diagram_labels=None, previous=None):
         )
         if each:
             summary = "彙整結果與可收集的失敗項目" if collect_errors else "彙整每項結果"
+            if node.execution is not None:
+                summary += f" · 保留來源順序，最多 {node.execution.max_in_flight} 項在途"
             finished = view.node(path, summary, role="exit")
             end_round = view.node(path, "本項子流程結束", role="round_end")
             view.edge(

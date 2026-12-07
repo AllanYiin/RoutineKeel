@@ -15,6 +15,10 @@
 - foreach 綁定有元素型別的陣列，子圖接收 item、交付 result；repeat_until 的子圖透過 value 傳遞狀態。兩者均有最大數量、時間、總工作、模型呼叫及成本限制。
 - v1 匯入保留原始來源及合約。轉換用穩定識別綁定舊埠名，保留人工校閱點、原始步驟順序、具名輸出和 SHA-256。尚待選擇的舊工具標為 unresolved。無法等價表達時可在草稿 findings 查詢原因。
 
+Graph 2.4 可在頂層 `foreach` 選用 `execution`。六種模式為 `foreach`、`map`、`filter`、`combinations`、`branch`、`accumulate`。欄位可宣告最多同時作業數、每分鐘開始數、重試及成功成果的具名投影。並行需有可驗證的本機純綁定。一般累計按前綴順序執行，已驗證的整數加總才可分段。沒有選用集合執行物件的逐項節點沿原逐項契約。
+
+集合項目的 ordinal、子工作與嘗試識別均持久保存。可以在 `workflow-task progress` 傳 `node_path` 預覽狀態，逐項轉換用 `result_cursor` 讀已提交的有序前綴。以 `retry` 傳 `iteration_id` 重試具名錯項，分支模式多個失敗時加 `branch_alias` 指明分支。正式下游仍由完整的具名成果及品質門檻啟動。[集合契約](paradoxism-integration/technical.md)
+
 匯入只驗證宣告、建立草稿。以 `resolve-blueprint --draft-id <ID>` 取得能力指紋，交給底座 Builder 後才建置候選工作流。底座把候選工作流放進拋棄式驗收工作區，執行確認過的案例；成功後，正式安裝重新核對收據及套件指紋。原始藍圖沒有 run 入口。
 
 Graph 工作保存各節點的狀態、嘗試次數、輸入輸出指紋與事件紀錄。用 `blueprint-task <session_id> status` 查詢，`next` 可從檢查點續跑。一般步驟不需要人工答覆；具名校閱可以同時等待，再逐項呈現於對話。回修指定 step 與目前 revision，只撤回該節點及依賴它的後代。可用原始 v1 資料與舊已安裝流程回復，保留新版工作狀態供相容版本重開。
