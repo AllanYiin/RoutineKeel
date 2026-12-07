@@ -1,6 +1,6 @@
 # 產品定位與適用情境
 
-[回首頁](Home.md) · [功能總覽](Features.md)
+[回技術文件目錄](Technical-Home.md) · [功能總覽](Features.md)
 
 ## 一句話定位
 

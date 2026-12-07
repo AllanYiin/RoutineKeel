@@ -1,6 +1,6 @@
 # FAQ 與疑難排解
 
-[回首頁](Home.md) · [快速開始](Getting-Started.md)
+[回技術文件目錄](Technical-Home.md) · [快速開始](Getting-Started.md)
 
 適用目前 0.5.7 文件基準。診斷前先保留工作區版本、`work_id`、`execution_id`、`run_id` 或 `error_id`，優先讀取現有狀態，避免重複提交造成另一份工作。
 

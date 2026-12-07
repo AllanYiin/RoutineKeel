@@ -1,6 +1,6 @@
 # 工作流設計與定稿
 
-[回首頁](Home.md) · [執行與交付](Execution-and-Delivery.md)
+[回技術文件目錄](Technical-Home.md) · [執行與交付](Execution-and-Delivery.md)
 
 本頁說明如何把任務變成可執行版本。前置條件是工作區已準備、宿主已連線，並知道預期輸入、交付內容及成功條件。缺少的細節可以在訪談中補齊。
 
