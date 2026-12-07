@@ -90,6 +90,8 @@ Studio 將完整技能 ZIP 隨工作流來源的 `skills/<id>/` 保存。新建�
 - `synthetic_trial`。宿主先產生合成素材、具名輸入及獨立預期值。以 `propose_cases` 提交 `proposals`，每筆附 `gap_id`、`scope_hash` 與 `case`。展示實際案例後，用 `confirm_cases` 提交實際回覆及當版案例範圍，再由底座試做。原驗收覆蓋與實測結果須通過才安裝。
 - `observe_runtime`。一般 Studio 首次安裝的預設。底座在安裝流程內完成最小綁定、IR、wheel RECORD、隔離載入與安裝前重驗，收據保留 `basic_verification`。既有 `case_acceptance.status="pending_real_runs"` 表示案例待觀察。另查 `capability_acceptance` 的已驗證節點及待補件。正式執行通過品質驗收且已交付的成果才逐項補證。已發現失敗的必要案例須處理後才能安裝。
 
+如果尚未安裝的原工作已用 `build` 送交，之後使用者明確要求安裝，沿原 `work_id` 執行 `preview_install`。看到 `mode="first_install_intent"` 時，用同一個 `install` 操作提交預覽範圍、實際回覆與目前版次。底座保存原送交及安裝意圖回執，將正在補強的原工作改走首次安裝。未複驗的文字案例可在 `observe_runtime` 留待正式執行，已失敗的必要試做仍須修復。中斷時使用同一請求重送，或依 `next_action=advance` 接續。
+
 Graph 可在 `provenance.resource_requirements` 宣告容量需求。每筆含 `node`、`resource`（`memory` 或 `disk`）和 `minimum_bytes`。磁碟另附工作區相對 `path`。同時使用資源的條件可指定 `parallel_group`。只對需要的容量做共用盤點，個別門檻及合計門檻各保留判定，實際啟動前重查相關條件。
 
 受信宿主工具可宣告 `payment_required` 與 `pricing`。費率觀測含 `currency`、`unit`、`plan`、`unit_amount_microunits`、`source`、`observed_at` 及 `expires_at`。用 `maximum_charge_microunits` 宣告同一幣別或點數的費用上限。USD 可沿用 `resources.cost_micro_usd`。核准範圍綁定費率證據與實際輸入，派送前重驗有效性，成果回執以 `billing_microunits` 或既有 USD 用量對帳。費率未知或過期時，先在本次工作顯示補查需求。
@@ -100,9 +102,19 @@ RK-NEXT 開發版的底座及 Studio 隨附同一份 `routinekeel-contracts` 驗
 
 `workflow_design` 的 `plan_tools` 或 `preview_import_bindings` 會回傳各節點需要的能力、版本、埠、權限、指紋及缺口。底座可直接辨識內建操作，以及已安裝套件宣告的離線、本機、零成本 Adapter。本機套件在 `routinekeel.portable_adapters` 登錄具名函式，並隨函式模組交付同名 `.adapters.json`，以入口名稱對應完整 `ImplementationAdapter`。一般函式接收 `inputs`、`parameters`。需要讀寫內容定址素材時，可另外宣告 keyword-only `assets`，以 `resolve` 取回檔案、`store` 保存輸出，依契約回傳 `asset:` 引用。套件入口、版本、檔案與資格會在 Runtime 重驗。
 
-宿主可用 `ROUTINEKEEL_HOST_SOURCES` 指向工作區外已配置的 MCP stdio 來源檔。來源檔的 `version` 為 `1`，`sources` 以宿主來源 ID 索引，每筆包含絕對 `command`、選用 `args`、既有工具 `grants` 及選用名稱對應 `routes`。底座用 `tools/list` 自動取得工具描述，在宿主目錄快取並於有效期滿時更新。嵌入宿主也可將已連接的 client 交給 `flow_base.adapters.host_inventory.observe_tools`，用原有的 `ROUTINEKEEL_HOST_CATALOG` 提供觀測。授權由宿主提供。不能連線的來源會列為待補，同次仍會辨識本機能力。
+宿主可用 `ROUTINEKEEL_HOST_SOURCES` 指向工作區外已配置的 MCP 來源檔。來源檔的 `version` 為 `1`，`sources` 以宿主來源 ID 索引，每筆包含工具 `grants` 及選用的名稱對應 `routes`。既有 stdio 來源沿用絕對 `command` 與選用 `args`。遠端來源使用 `transport: "streamable_http"`、`url`（HTTPS）、選用 `account_ref`（宿主帳號別名）及 `headers_from_env`（HTTP 標頭對應至啟動器提供的環境變數名稱）。憑證值由宿主注入，來源檔只保存參照。更換帳號時一併更新帳號別名並重驗。
 
-已配置的非計費 MCP stdio 工具可用 `host-dispatch <session_id> <task_id>` 從宿主終端派送。先使用工作回傳的核准入口處理需真人核准的待辦。派送器會重新核對伺服器、工具名稱與契約，領取一次並執行 `tools/call`。宿主可在 `grants` 提供 `output_mapping`，把具名流程輸出對應到 MCP `structuredContent` 的欄位。服務未公布輸出 schema 時，宿主須提供 `result_schema`。同一待辦再次執行時查回執，連線中斷且沒有回執時會保留 `RECONCILE_REQUIRED`。
+底座用 `tools/list` 取得工具描述，在宿主目錄快取並於有效期滿時更新。同次來源觀測個別回報 `current`、`unauthorized` 或 `unavailable`。來源未設定與有設定但不可用在 `capability_observation.reason_code` 有各自的原因，舊 `status` 欄位仍可讀。嵌入宿主也可將已連接的 client 交給 `flow_base.adapters.host_inventory.observe_tools`，用 `ROUTINEKEEL_HOST_CATALOG` 提供觀測。聊天中的連線或清冊觀測需配合可派送的宿主入口，方可用於正式執行。
+
+已配置的非計費 MCP 工具可用 `host-dispatch <session_id> <task_id>` 從宿主終端派送。先使用工作回傳的核准入口處理需真人核准的待辦。派送器會重新核對伺服器、工具名稱與契約，領取一次並執行 `tools/call`。宿主可在 `grants` 提供 `output_mapping`，把具名流程輸出對應到 MCP `structuredContent` 的欄位。服務未公布輸出 schema 時，宿主須提供 `result_schema`。同一待辦再次執行時查回執，連線中斷且沒有回執時會保留 `RECONCILE_REQUIRED`。
+
+具實際費用證據的已核准 MCP 待辦，也可用同一 `host-dispatch`。受管 `grants` 的 `billing_result` 需將 `receipt_id`、`billing_microunits`、`currency` 映射到經驗證的 `structuredContent` 欄位。單位與核准價格一致，估值及帳戶總額不適用。提供非同步任務的來源可另外設定 `async_result`，含 `job_id`、`status_tool`、`status_argument`、`status_field`、`succeeded`、`failed`。狀態工具必須由同一來源授權且為非計費唯讀。底座收到供應商任務識別就保存，後續對同一待辦呼叫 `host-dispatch` 僅查該任務。若尚無提供商任務識別或實際用量，保留待查及原領取，避免重送生成。
+
+供應商的結果為巢狀物件時，`output_mapping`、`billing_result` 及 `async_result` 的 `job_id`、`status_field` 可用欄位陣列，例如 `["data", "items", 0, "url"]`。若服務以單一 JSON 文字區塊承載結果，可在受管工具宣告 `result_format: "json_text"` 並提供 `result_schema`。兩種回傳都要先通過輸出契約。`file` 輸出若返回 HTTPS 下載網址，僅可在 `asset_downloads` 的具名埠設定 `hosts` 與 `max_bytes` 後匯入本機素材庫。底座只連同意的網域、限制媒體格式與大小、拒絕轉址，回執保存內容指紋。原非同步任務的已核准素材若暫時取不到，沿原任務查詢及重取。
+
+若工具由 Codex 宿主直接持有，擁有原工作連線的整合端可建立 `CodexHostTools`，把原生工具呼叫及原任務唯讀查詢作為回呼，並與 `CodexUserTurns` 一起注入 `create_server` 或 `cli.main`。宿主把實際觀測且可呼叫的工具放入工作區外的清冊，使用 `host_transport: "codex"` 及相符的 `source_id`、`provider_tool`。底座以 `dispatch_codex_task` 認領並派送具名待辦，輸入只接受原執行、待辦與範圍識別。宿主用現有連線完成原生呼叫並回填 `CodexToolObservation`，已提交的非同步任務沿原識別查詢。一般終端看到 `CODEX_HOST_CONNECTION_REQUIRED` 時，從擁有該工作及工具連線的 Codex 宿主續做。
+
+同一執行中有多項已知實際輸入的外部待辦時，先用 `workflow-task <session_id> preview_authorizations` 或 MCP `workflow_task` 讀取本批工具、資料、目的地及各來源點數上限。用 `authorize_batch` 提交原 `revision`、`scope_hash`、`request_id` 與 `user_text`。底座一次驗證並保存這批實際核准，各待辦獨立領取與對帳。這批涵蓋預覽時已有完整範圍的待辦。稍後出現具不同輸入指紋或範圍的待辦時，沿原工作顯示受影響的項目。
 
 本機 Ollama 模型也可使用 `host-dispatch <session_id> <task_id> --stream`。宿主清冊的工具紀錄須提供 `model_profile`（`provider: ollama`、loopback `endpoint`、具名 `model`、已安裝 `digest`、`device`、`max_output_tokens` 及選用的 `instructions`），以及對應具名輸出的 `result_schema`。成本宣告為零，模型呼叫額度至少一次。派送鎖定模型、裝置、輸出契約及資料；GPU 在已核准的待辦領取後才會啟動。`--stream` 將逐次 delta 寫到 stderr，stdout 回傳最終 JSON。完整串流、輸出驗證及實測 token 用量會一起寫入宿主回執。
 

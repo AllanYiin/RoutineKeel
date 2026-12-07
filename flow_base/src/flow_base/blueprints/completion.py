@@ -517,7 +517,7 @@ def _qualify(service, state, checkpoint, *, retry=False):
     )
 
 
-def _start(service, payload, work_id):
+def _start(service, payload, work_id, *, origin=None):
     require(
         set(payload) <= {"archive", "draft_id", "request_id", "intent", "offline"},
         "藍圖補強的啟動參數不符。",
@@ -533,11 +533,12 @@ def _start(service, payload, work_id):
         "work_id": work_id,
         "intent": intent,
         "offline": offline,
+        **({"origin": origin} if origin is not None else {}),
     }
-    return _receive_source(service, state, archive, key)
+    return _receive_source(service, state, archive, key, use_initial_review=True)
 
 
-def _receive_source(service, state, archive, key):
+def _receive_source(service, state, archive, key, *, use_initial_review=False):
     try:
         if archive:
             imported = service.install_workflow(archive=archive)
@@ -550,16 +551,26 @@ def _receive_source(service, state, archive, key):
         )
         gap["scope_hash"] = digest([state["work_id"], gap])
         return {**state, "status": "needs_source", "draft_id": None, "gaps": [gap]}
-    return _preflight(
-        service,
-        {
-            **state,
-            "source_draft_id": key,
-            "draft_id": key,
-            "workflow_id": source["manifest"]["id"],
-            "blueprint_schema_version": source.get("blueprint_schema_version", 1),
-        },
-    )
+    state = {
+        **state,
+        "source_draft_id": key,
+        "draft_id": key,
+        "workflow_id": source["manifest"]["id"],
+        "blueprint_schema_version": source.get("blueprint_schema_version", 1),
+    }
+    origin = state.get("origin") or {}
+    if (use_initial_review and state["blueprint_schema_version"] == 2 and state["intent"] == "install"
+            and origin.get("workflow_design_id") and origin.get("finalization_receipt_id")
+            and all(answer["key"] != "case_strategy" for answer in origin["confirmed_choices"])):
+        intents = [row["intent"] for row in case_rows(source["graph"], state)]
+        if any(intent is not None for intent in intents) and state["workflow_id"] not in service.workspace.discover(
+            read_only=True
+        ):
+            state["case_strategy"] = {
+                "mode": "observe_runtime", "scope_hash": digest([state["work_id"], key, intents]),
+                "approval_receipt_id": origin["finalization_receipt_id"], "source": "first_install_default",
+            }
+    return _preflight(service, state)
 
 
 def _apply_workflow_choices(service, current, origin, *, reuse_review=False):
@@ -567,7 +578,9 @@ def _apply_workflow_choices(service, current, origin, *, reuse_review=False):
 
     changes, selections, reviewed_texts = [], [], {}
     review = current.get("case_review", {})
-    if (reuse_review and origin.get("finalization_receipt_id") and current["intent"] == "install"
+    intent_approval = current.get("installation_intent_receipt_id")
+    default_approval = intent_approval or (origin.get("finalization_receipt_id") if reuse_review else None)
+    if (default_approval and current["intent"] == "install"
             and review.get("scope_hash") and review.get("default_strategy") != "synthetic_trial"
             and current["workflow_id"] not in service.workspace.discover(read_only=True)
             and not current.get("case_strategy") and current.get("trial", {}).get("outcome") != "failed"
@@ -575,7 +588,7 @@ def _apply_workflow_choices(service, current, origin, *, reuse_review=False):
         current = _preflight(service, {
             **current, "case_strategy": {
                 "mode": "observe_runtime", "scope_hash": review["scope_hash"],
-                "approval_receipt_id": origin["finalization_receipt_id"], "source": "first_install_default",
+                "approval_receipt_id": default_approval, "source": "first_install_default",
             },
         })
     for answer in sorted(origin["confirmed_choices"], key=lambda row: row["key"] != "case_strategy"):
@@ -1083,6 +1096,37 @@ def _adopt_revision(service, current, payload):
     )
 
 
+def _continue_as_install(service, store, current, origin):
+    source = origin or {}
+    work_id = (current.get("origin") or {}).get("workflow_design_id")
+    receipt_id = source.get("installation_intent_receipt_id")
+    require(work_id and work_id == source.get("workflow_design_id") and receipt_id,
+            "只有原工作取得安裝核准後才能切換交付意圖。")
+    design = store.read(work_id, read_only=True)
+    approval = design.get("installation_intent_approval") or {}
+    require(design["intent"] == "install" and design.get("completion_id") == current["work_id"]
+            and design.get("source_id") == current["draft_id"] == approval.get("source_id")
+            and approval.get("workspace") == str(service.workspace.root)
+            and design.get("approval_receipts", {}).get("installation_intent_approval") == receipt_id,
+            "安裝核准與原工作、工作區或封存來源不符。")
+    require(current["intent"] == "build" and current["status"] in {"needs_input", "ready_for_trial"}
+            and current["workflow_id"] not in service.workspace.discover(read_only=True),
+            "原候選的狀態已改變，請沿原工作重查。")
+    updated = {**current, "intent": "install", "installation_intent_receipt_id": receipt_id}
+    review = current.get("case_review") or {}
+    if (review.get("scope_hash") and any(row.get("intent") is not None for row in current.get("case_coverage", []))
+            and not current.get("case_strategy") and current.get("trial", {}).get("outcome") != "failed"):
+        updated["case_strategy"] = {
+            "mode": "observe_runtime", "scope_hash": review["scope_hash"],
+            "approval_receipt_id": receipt_id, "source": "first_install_default",
+        }
+    result = _preflight(service, updated)
+    if current.get("trial", {}).get("outcome") == "failed":
+        result["trial"] = {**current["trial"], "key": trial_key(service, result)}
+        return _preflight(service, result)
+    return result
+
+
 def completion(service, operation, work_id=None, payload=None, *, origin=None):
     require(operation in COMPLETION_OPERATIONS, "未支援的藍圖補強操作。")
     require(payload is None or isinstance(payload, dict), "補強參數須為物件。")
@@ -1169,9 +1213,8 @@ def _drive_completion(service, operation, work_id, payload, request_id, request_
                 updated = _preflight(service, current)
             else:
                 updated = {
-                    **_start(service, payload, work_id),
+                    **_start(service, payload, work_id, origin=origin),
                     "start_hash": request_hash,
-                    **({"origin": origin} if origin is not None else {}),
                 }
                 if origin is not None and origin.get("workflow_design_id") and updated.get("draft_id"):
                     updated = _apply_workflow_choices(service, updated, origin, reuse_review=True)
@@ -1183,7 +1226,10 @@ def _drive_completion(service, operation, work_id, payload, request_id, request_
                 raise FlowError(
                     "REVISION_CONFLICT", "補強工作已更新，請先重新讀取狀態。"
                 )
-            updated = _change(service, current, operation, payload)
+            if operation == "submit" and payload.get("action") == "continue_as_install":
+                updated = _continue_as_install(service, store, current, origin)
+            else:
+                updated = _change(service, current, operation, payload)
             if (operation == "submit" and payload.get("action") == "adopt_revision" and origin is not None
                     and origin.get("workflow_design_id")):
                 updated = _apply_workflow_choices(service, updated, origin)

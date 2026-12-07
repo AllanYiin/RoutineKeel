@@ -398,7 +398,8 @@ def review_sections(proposal):
                 "品質契約及驗收案例": graph["quality_contract"],
                 "工作流改版策略": decisions["evolution"],
                 "資源與費用": decisions["budget"],
-                "預檢列出的案例缺口": proposal.get("build_gaps", []),
+                ("選擇合成試做時需準備的案例資料"
+                 if proposal.get("delivery_intent") == "install" else "預檢列出的案例缺口"): proposal.get("build_gaps", []),
                 "其他仍待答覆的項目": proposal["open_design_domains"],
             },
         ),

@@ -180,12 +180,27 @@ def design_preflight(proposal, workspace, *, tool_snapshot=None):
             },
         }
     readiness = preflight_graph(graph, workspace, tool_snapshot=tool_snapshot)
+    first_install = False
+    if proposal.get("workflow_submission") and proposal.get("delivery_intent") == "install":
+        from .workspace import Workspace
+
+        first_install = graph["workflow"]["id"] not in Workspace(workspace).discover(read_only=True)
+    build_gaps = readiness["build_gaps"]
+    case_gaps = []
+    if first_install:
+        case_codes = {"TRIAL_CASES_REQUIRED", "TRIAL_CASE_NOT_EXECUTABLE"}
+        case_gaps = [gap for gap in build_gaps if gap["code"] in case_codes]
+        build_gaps = [gap for gap in build_gaps if gap["code"] not in case_codes]
+    status = readiness["build_status"]
+    if first_install and not readiness["gaps"] and not build_gaps:
+        status = readiness["status"]
     result = {
-        "status": readiness["build_status"],
+        "status": status,
         "blocks_blueprint_export": False,
         "capability_gaps": readiness["gaps"],
-        "build_gaps": readiness["build_gaps"],
+        "build_gaps": build_gaps,
         "binding_environment": readiness["binding_environment"],
+        **({"synthetic_trial_case_gaps": case_gaps} if case_gaps else {}),
         **({"basic_verification": readiness["basic_verification"]}
            if "basic_verification" in readiness else {}),
     }
@@ -196,7 +211,8 @@ def design_preflight(proposal, workspace, *, tool_snapshot=None):
         result["tools"] = preview_tools(workspace, graph, readiness, tool_snapshot=tool_snapshot)
     lines = ["\n\n### 建置階段預檢（目前環境）"]
     if result["status"] == "ready":
-        lines.append("預檢通過。候選套件建置後，仍須載入臨時工作區實跑驗收案例。")
+        lines.append("預檢通過。首次安裝會檢查候選套件的隔離載入，成品驗收依所選方式接續。"
+                     if first_install else "預檢通過。候選套件建置後，仍須載入臨時工作區實跑驗收案例。")
     else:
         lines.append(
             "目前環境有待處理項目。確認會改變成果或授權的取捨後送交，底座會沿原工作補齊。"
@@ -207,6 +223,8 @@ def design_preflight(proposal, workspace, *, tool_snapshot=None):
         for gap in (*result["capability_gaps"], *result["build_gaps"]):
             context = gap.get("node") or (f"案例 {gap['case']}" if "case" in gap else "建置")
             lines.append(f"- {context}｜{gap['reason']}")
+    if case_gaps:
+        lines.append("如選擇安裝前合成試做，須先補齊案例資料。採實跑補驗時，成品案例於首次安裝後處理。")
     proposal["build_preflight"] = result
     if workflow_submission:
         proposal["build_preflight_guidance"] = {

@@ -497,6 +497,68 @@ def _change(service, state, operation, request_id=None, **payload):
     })
 
 
+def test_pending_build_continues_first_install_with_original_work_and_deferred_cases(
+    tmp_path, workflow_design_review, monkeypatch,
+):
+    from flow_base.blueprints import workflow_design
+    from flow_base.blueprints.completion_store import CompletionStore
+    from flow_base.studio import design_preflight
+
+    graph = data_graph()
+    graph["quality_contract"]["golden_cases"] = [
+        {"name": "記住原文", "expected": "保留首份輸出原文。"},
+        {"name": "轉大寫", "expected": "第二份輸出為大寫。"},
+    ]
+    preview = {"graph": graph, "workflow_submission": True, "delivery_intent": "install", "display_text": ""}
+    design_preflight(preview, tmp_path)
+    assert preview["build_preflight"]["status"] == "ready"
+    assert preview["build_preflight"]["build_gaps"] == []
+    assert len(preview["build_preflight"]["synthetic_trial_case_gaps"]) == 2
+    service = WorkflowService(tmp_path)
+    reviewed = _draft(service, workflow_design_review, "build", graph=graph)
+    work_id = reviewed["work_id"]
+    accepted = service.workflow_design("submit_for_finalization", work_id, _approval(reviewed))
+    assert accepted["intent"] == "build" and not service.list_workflows()
+    assert [gap["code"] for gap in accepted["finalization"]["gaps"]] == ["TRIAL_CASE_NOT_EXECUTABLE"] * 2
+    store = CompletionStore(service.workspace.runtime)
+    before = store.observe(work_id)
+    with pytest.raises(FlowError, match="原工作取得安裝核准"):
+        service.blueprint_completion("submit", before["completion_id"], {
+            "action": "continue_as_install", "request_id": "unauthorized-direct",
+            "expected_revision": accepted["finalization"]["revision"],
+        })
+    preview = service.workflow_design("preview_install", work_id)
+    assert preview["mode"] == "first_install_intent" and preview["installed"] is None
+    with pytest.raises(FlowError, match="安裝範圍已變更"):
+        _change(service, accepted, "install", "stale-scope", scope_hash="stale", user_text="請完成安裝")
+    with pytest.raises(FlowError, match="明確同意"):
+        _change(service, accepted, "install", "wrong-work", scope_hash=preview["scope_hash"],
+                user_text="請將另一份流程完成安裝")
+
+    def interrupted(*args):
+        raise ConnectionError("test interrupted following durable approval")
+
+    approval = {"request_id": "promote-to-install", "scope_hash": preview["scope_hash"],
+                "expected_revision": accepted["revision"], "user_text": "幫我把本機流那隻安裝完畢"}
+    with monkeypatch.context() as crash:
+        crash.setattr(workflow_design, "_continue_install_intent", interrupted)
+        with pytest.raises(ConnectionError, match="durable approval"):
+            service.workflow_design("install", work_id, approval)
+    pending = service.workflow_design("status", work_id)
+    assert pending["intent"] == "install" and pending["next_action"] == "advance"
+    assert pending["installation_intent_approval"]["user_text"] == approval["user_text"]
+    service.workflow_design("install", work_id, approval)
+    finished = _wait(WorkflowService(tmp_path), work_id)
+    assert finished["design_stage"] == "ready_to_run", finished
+    assert finished["finalization"]["case_strategy"]["mode"] == "observe_runtime"
+    assert finished["finalization"]["installation"]["case_acceptance"]["status"] == "pending_real_runs"
+    assert service.workspace.discover(read_only=True)["graph_copy"].manifest.version == "1.0.0"
+    after = store.observe(work_id)
+    assert before["completion_id"] == after["completion_id"]
+    assert before["approval_receipts"]["finalization"] == after["approval_receipts"]["finalization"]
+    assert service.workflow_design("install", work_id, approval)["finalized"] == finished["finalized"]
+
+
 def test_n8n_original_design_reaches_reviewed_install_and_run(tmp_path, workflow_design_review):
     from pathlib import Path
 
@@ -811,7 +873,9 @@ def test_design_submission_delivers_runnable_version(tmp_path, workflow_design_r
                 next_action = plan["next_actions"][0]
                 call_args = next_action["arguments"]
                 assert call_args["workflow_id"] == "graph_copy@1.0.0"
-                return (await call(client, next_action["tool"], **call_args))["result"]["execution_id"]
+                submission = await call(client, next_action["tool"], **call_args)
+                assert submission["ok"], submission
+                return submission["result"]["execution_id"]
 
         execution = asyncio.run(queue_from_host())
         cli(tmp_path, "queue-worker", "--once")
