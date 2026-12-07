@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1050 440" role="img" aria-labelledby="title desc">
+  <title id="title">RoutineKeel 供應商接線與續裝</title>
+  <desc id="desc">工作區底座透過受管宿主及供應商執行入口派送，將資格、結果和用量收據回到原案。</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" fill="#436481"/></marker>
+  </defs>
+  <rect width="1050" height="440" rx="14" fill="#f3f7fc"/>
+  <g fill="#14283f" font-family="Microsoft JhengHei, Noto Sans CJK TC, sans-serif">
+    <text x="32" y="43" font-size="26" font-weight="700">RoutineKeel 供應商接線與續裝</text>
+    <g fill="#fff" stroke="#8ba4bd" stroke-width="1.5">
+      <rect x="32" y="80" width="208" height="180" rx="9"/>
+      <rect x="292" y="80" width="208" height="180" rx="9"/>
+      <rect x="552" y="80" width="208" height="180" rx="9"/>
+      <rect x="812" y="80" width="206" height="180" rx="9"/>
+      <rect x="292" y="319" width="468" height="91" rx="9"/>
+    </g>
+    <g stroke="#436481" stroke-width="2" marker-start="url(#arrow)" marker-end="url(#arrow)">
+      <path d="M247 169H285"/><path d="M507 169H545"/><path d="M767 169H805"/><path d="M396 269V311"/>
+    </g>
+    <g font-size="19" font-weight="700">
+      <text x="51" y="117">原工作與校閱</text><text x="311" y="117">RoutineKeel 底座</text>
+      <text x="571" y="117">受管執行入口</text><text x="831" y="117">創作服務</text>
+      <text x="312" y="353">原案、綁定證據與收據</text>
+    </g>
+    <g font-size="16">
+      <text x="51" y="155">Codex、CLI／MCP</text><text x="51" y="185">進度、核准、續作</text>
+      <text x="311" y="155">診斷、資格與試做</text><text x="311" y="185">安裝前重驗</text><text x="311" y="215">同案狀態與安裝回執</text>
+      <text x="571" y="155">既有 Codex 授權優先</text><text x="571" y="185">官方備援按能力驗證</text><text x="571" y="215">固定工具與用量對帳</text>
+      <text x="831" y="151">ChatGPT 圖片生成</text><text x="831" y="181">Akool、ElevenLabs</text>
+      <text x="831" y="215">Suno、Runway、Vidu</text>
+      <text x="312" y="383">原工作識別、供應商任務、成果與安裝版本</text>
+    </g>
+  </g>
+</svg>
