@@ -32,6 +32,7 @@ def trial_key(service, state):
                 [state["case_coverage"], state.get("legacy_recipe")],
             ),
             *([state["case_strategy"]] if state.get("case_strategy") else []),
+            *([scope] if (scope := (state.get("origin") or {}).get("collection_rewrite_scope")) else []),
         ]
     )
 
@@ -190,6 +191,9 @@ def _candidate(service, state):
     if read.is_file():
         candidate = read_json(read)
         if candidate["status"] == "verified":
+            if scope := (state.get("origin") or {}).get("collection_rewrite_scope"):
+                if candidate.get("evidence", {}).get("collection_rewrite", {}).get("scope_sha256") != scope:
+                    raise FlowError("REVISION_CONFLICT", "現有試做缺少同一集合改寫的收據。")
             installer.checked_candidate(
                 service.workspace, directory, candidate["install_hash"], repair_evidence=True
             )
@@ -212,6 +216,7 @@ def _candidate(service, state):
         coverage=None if legacy else state["case_coverage"],
         offline=state["offline"],
         plan_in_trial=bool((state.get("origin") or {}).get("workflow_design_id")),
+        collection_rewrite_scope=(state.get("origin") or {}).get("collection_rewrite_scope"),
         deferred_acceptance=(
             {
                 "approval_sha256": digest(state["case_strategy"]),

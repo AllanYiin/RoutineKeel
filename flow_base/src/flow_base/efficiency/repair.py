@@ -14,11 +14,13 @@ from ..graph.qualification import complete_bindings, describe_qualification
 from ..graph.session import GraphSession
 from ..runtime import FlowError, canonical, digest, read_json
 from .deterministic import BUILTIN_REPAIRS, deterministic_options, without_model_replies
+from .collection_repair import ACTION as COLLECTION_ACTION, RULE as COLLECTION_RULE, eligible_fold
 from .repair_recipe import batch_uppercase, requalify_device
 
 _ALLOWED_FINDINGS = {
     "batch_uppercase": {"TOOL-01", "GRAPH-01"},
     "requalify_device": {"DEV-02", "DEV-03"},
+    COLLECTION_ACTION: {COLLECTION_RULE},
     **{action: {"LLM-01"} for action in BUILTIN_REPAIRS},
 }
 _DEVICE_KEYS = frozenset({"device", "actual_device", "observed_device"})
@@ -44,10 +46,21 @@ def prepare(service, origin, *, action, node_path, finding_ref, expected_version
                     "此範圍已有同一修正提案；請沿原提案續作。")
             return saved
 
+        if action == COLLECTION_ACTION:
+            active = service.workspace.task(workflow["id"], read_only=True)
+            require(bindings is not None and active.manifest.sha256 == original["wheel_sha256"]
+                    and active.manifest.version == expected_version,
+                    "集合改善只適用於這筆已完成 Run 的目前安裝版。")
+
         selected = next((entry for entry in observation["assessment"]["findings"]
                          if entry["finding_ref"] == finding_ref
                          and entry["rule_id"] in _ALLOWED_FINDINGS[action]), None)
         require(selected is not None, "效率發現已變更或與具名修正不符；請重讀原節點檢核。")
+        if action == COLLECTION_ACTION:
+            require(selected["evidence"]["node_path"] == node_path
+                    and selected["evidence"]["source_sha256"] == original["draft_id"]
+                    and selected["evidence"]["bindings_sha256"] == digest(bindings),
+                    "集合建議的 Run、節點或來源綁定已變更。")
         require(selected.get("waiver", {}).get("status") != "active", "此效率發現已有生效中的例外。")
         rewrite, adapter = _candidate(graph, node_path, action, bindings)
         major, minor, patch = (int(part) for part in workflow["version"].split("."))
@@ -74,7 +87,7 @@ def prepare(service, origin, *, action, node_path, finding_ref, expected_version
                 "workflow_id": workflow["id"], "bindings_hash": digest(bindings), "node_path": node_path,
             }
         body = append(folder, body, "repair_qualifying")
-        if action in BUILTIN_REPAIRS:
+        if action in BUILTIN_REPAIRS or action == COLLECTION_ACTION:
             from .paired_trial import isolated_bindings
 
             qualified = service.resolve_blueprint_capabilities(draft_id, offline=True)
@@ -141,6 +154,12 @@ def _original(service, origin, node):
 
 
 def _candidate(graph, node, action, bindings):
+    if action == COLLECTION_ACTION:
+        selection = eligible_fold(graph)
+        require(selection is not None and node == graph["nodes"][0]["id"],
+                "找不到符合原本順序、成果及啟動權限的集合改寫。")
+        candidate, _, _ = selection
+        return {**candidate, "provenance": dict(graph["provenance"])}, None
     if action == "batch_uppercase":
         candidate, adapter = batch_uppercase(graph, node, bindings)
         target = next(value for value in candidate["nodes"] if value["id"] == node)

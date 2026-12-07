@@ -17,6 +17,8 @@
 
 Graph 2.4 可在頂層 `foreach` 選用 `execution`。六種模式為 `foreach`、`map`、`filter`、`combinations`、`branch`、`accumulate`。欄位可宣告最多同時作業數、每分鐘開始數、重試及成功成果的具名投影。並行需有可驗證的本機純綁定。一般累計按前綴順序執行，已驗證的整數加總才可分段。沒有選用集合執行物件的逐項節點沿原逐項契約。
 
+`execution.retry_transient` 省略時沿用現有暫時性錯誤自動重試政策。首稿自動生成的集合可設為 `false`，保留已聲明的錯項處理及有界的個別重試。固定展開版折疊時，`data.pack_items` 依具名輸入順序組裝集合，`data.project_items` 將循序結果還原到各原具名輸出。兩個內建橋接都檢查元素型別與明確順序。
+
 集合項目的 ordinal、子工作與嘗試識別均持久保存。可以在 `workflow-task progress` 傳 `node_path` 預覽狀態，逐項轉換用 `result_cursor` 讀已提交的有序前綴。以 `retry` 傳 `iteration_id` 重試具名錯項，分支模式多個失敗時加 `branch_alias` 指明分支。正式下游仍由完整的具名成果及品質門檻啟動。[集合契約與驗收](paradoxism-integration/verification.md)
 
 匯入只驗證宣告、建立草稿。以 `resolve-blueprint --draft-id <ID>` 取得能力指紋，交給底座 Builder 後才建置候選工作流。底座把候選工作流放進拋棄式驗收工作區，執行確認過的案例；成功後，正式安裝重新核對收據及套件指紋。原始藍圖沒有 run 入口。

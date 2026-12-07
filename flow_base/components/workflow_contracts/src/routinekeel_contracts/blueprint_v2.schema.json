@@ -254,6 +254,11 @@
           "title": "Max Attempts",
           "type": "integer"
         },
+        "retry_transient": {
+          "default": true,
+          "title": "Retry Transient",
+          "type": "boolean"
+        },
         "retry_delay_seconds": {
           "default": 0,
           "maximum": 300,

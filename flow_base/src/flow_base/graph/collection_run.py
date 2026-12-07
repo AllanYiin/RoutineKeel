@@ -359,7 +359,7 @@ def _new_item(session, node, values, loop, index):
     return item
 
 
-def _reserve_item(session, state, node, values, loop, bounds, now):
+def _reserve_item(session, state, node, values, loop, bounds, now, in_flight):
     execution = node["execution"]
     aliases = execution.get("branches")
     choose, alias = _ready_item(loop["items"], aliases, now)
@@ -396,6 +396,7 @@ def _reserve_item(session, state, node, values, loop, bounds, now):
         choose["attempt"] += 1
     if execution.get("starts_per_minute"):
         loop["next_eligible_at"] = now + 60 / execution["starts_per_minute"]
+    loop["peak_in_flight"] = max(loop.get("peak_in_flight", 0), in_flight)
     session.checkpoint(
         state,
         node["id"],
@@ -522,6 +523,7 @@ def _commit_item(session, state, node, loop, item, view):
             loop["stop_reason"] = "WORKFLOW_CHECK_FAILED"
         elif (
             work["error"] in _TRANSIENT_CHILD_ERRORS
+            and node["execution"].get("retry_transient", True)
             and work["attempt"] < node["execution"]["max_attempts"]
         ):
             work["retry_at"] = time() + node["execution"]["retry_delay_seconds"]
@@ -681,7 +683,9 @@ def _drive_node(session, key, pool):
                     or monotonic() < local_eligible_at
                 ):
                     break
-                item = _reserve_item(session, state, node, values, loop, bounds, now)
+                item = _reserve_item(
+                    session, state, node, values, loop, bounds, now, len(tasks) + len(pending) + 1
+                )
                 if item is None:
                     stopped = bool(loop.get("stop_reason"))
                     break

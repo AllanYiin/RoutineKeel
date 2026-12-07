@@ -24,6 +24,7 @@ from ..presentation import ACTIVE, GRAPH_NODE_LABELS
 from ..runtime import FlowError, atomic_json, digest, read_json
 from .capabilities import BUILTINS, resolve_graph
 from .collection_arithmetic import combine, integer_prefix_sum
+from .collection_bridge import BRIDGES, execute_bridge
 from .collection_run import (
     collection_has_inflight,
     collection_items_page,
@@ -736,6 +737,8 @@ class GraphSession(Session):
             outputs = {"result": combine(node["parameters"]["operation"], values["left"], values["right"])}
         elif tool == COLLECTION_PREFIX_SUM:
             outputs = {"result": integer_prefix_sum(values["item"])}
+        elif tool in BRIDGES:
+            outputs = execute_bridge(tool, values, node["parameters"])
         else:
             outputs = pure_builtin_outputs(tool, values, node["outputs"])
         if cache_key is not None:

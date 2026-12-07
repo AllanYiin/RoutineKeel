@@ -103,6 +103,10 @@ def _host_contract(workspace):
                 "Use product and file-format names as written. Name base tasks when their business action belongs "
                 "in the draft. Check the displayed node labels, data links, branch conditions and failure exits "
                 "against the graph before showing it. "
+                "Declare typed collection inputs and outputs. Translate already stated business facts into "
+                "collection_requirements (preview_in_input_order, group_size, named_checks, "
+                "total_starts_at_first, item_failure) where applicable. Use the returned draft when a "
+                "collection_rewrite is present. Ask only about business rules such as partial delivery. "
                 "Prepare the workflow before tool planning. For user revisions, continue the saved Mermaid "
                 "in the same work, keep unchanged steps and connections, and set reopen_draft=true. Show the "
                 "full current flowchart and all draft sections, highlighting the changes."
@@ -406,10 +410,13 @@ def _read_history(store, state, body):
 
 def _start_completion(service, state):
     from ..evolution.proposals import from_design
+    from .collection_trial import seal_rewrite
     from .completion import completion
 
     reserve(service.workspace, state["version_reference"], state["work_id"])
     origin = {"workflow_design_id": state["work_id"], "confirmed_choices": state["confirmed_choices"]}
+    if scope := seal_rewrite(service, state):
+        origin["collection_rewrite_scope"] = scope
     if finalization_receipt := state.get("approval_receipts", {}).get("finalization"):
         origin["finalization_receipt_id"] = finalization_receipt
     previous = CompletionStore(service.workspace.runtime).observe(state["completion_id"])
@@ -470,6 +477,12 @@ def _view(service, store, state, completion=None, *, observing=False):
             "basic_verification",
         ) if key in completion
     }
+    candidate = completion.get("candidate") or {}
+    if rewrite := (candidate.get("evidence") or {}).get("collection_rewrite"):
+        from ..efficiency.collection_parallel import trial_recommendation
+
+        evidence["collection_rewrite"] = rewrite
+        evidence["collection_parallel"] = trial_recommendation(service.workspace, candidate, rewrite)
     if state.get("rollback"):
         evidence.update(status="rolled_back", rollback=state["rollback"])
     elif evidence.get("installation", {}).get("status") == "updated":

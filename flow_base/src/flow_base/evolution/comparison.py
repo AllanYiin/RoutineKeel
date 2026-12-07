@@ -194,6 +194,9 @@ def compare(service, folder, state, baseline, params, *, historical=False):
     new = _regression_cases(workspace, source["graph"], new_coverage)
     efficiency = state.get("efficiency_repair")
     recorded = (efficiency or {}).get("recorded_baseline")
+    from ..efficiency.collection_repair import ACTION as COLLECTION_ACTION
+
+    collection_fold = (efficiency or {}).get("action") == COLLECTION_ACTION
     if state.get("design_work_id") or efficiency:
         defects = unique(params.get("change_cases"))
         require(defects, "請提供本次流程變更的獨立驗收案例。")
@@ -272,7 +275,7 @@ def compare(service, folder, state, baseline, params, *, historical=False):
     def checked_replay(key, cases, coverage):
         require(deadline is None or monotonic() < deadline, "自動比較已達時間上限。")
         return replay(service, key, cases, coverage=coverage, offline=bool(efficiency), deadline=deadline,
-                      output_hashes=bool(recorded))
+                      output_hashes=bool(recorded) or collection_fold)
 
     base_key = state["base_source_hash"]
     if baseline_records is not None:
@@ -286,6 +289,9 @@ def compare(service, folder, state, baseline, params, *, historical=False):
                     "measurement": "recorded_model_runs"}
 
         prior = {group: observed_cases(cases) for group, cases in (("fixed", old), ("defects", defects), ("holdout", held))}
+    elif collection_fold:
+        original = checked_replay(base_key, full, old_coverage)
+        prior = {"fixed": original}
     else:
         prior = {
             group: checked_replay(base_key, unique(old + extra), old_coverage)
@@ -322,6 +328,17 @@ def compare(service, folder, state, baseline, params, *, historical=False):
             from ..efficiency.deterministic import recorded_comparison
 
             report["paired"] = recorded_comparison(baseline_records, full, candidate)
+        elif collection_fold:
+            original_hashes = original.get("output_hashes")
+            equivalent = bool(original_hashes and len(original_hashes) == len(full)
+                              and original_hashes == candidate.get("output_hashes"))
+            report["paired"] = {
+                "status": "observed" if equivalent else "different",
+                "coverage": "isolated_output_equivalence",
+                "case_count": len(full),
+                "base_outputs": original_hashes,
+                "candidate_outputs": candidate.get("output_hashes"),
+            }
         else:
             from ..efficiency.paired_trial import paired_trial
             from ..runtime import canonical

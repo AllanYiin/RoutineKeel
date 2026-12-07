@@ -352,6 +352,10 @@ def review_sections(proposal):
                 ),
                 "人工校閱": decisions["review"],
                 "失敗或中斷後的處理": decisions["recovery"],
+                **({"集合處理": "已按原輸入順序逐項處理，等待試做核對成果與錯項。"}
+                   if proposal.get("collection_rewrite") else {}),
+                **({"集合處理": "資料或規則尚不能核對，保留原流程。"}
+                   if proposal.get("collection_rewrite_declined") else {}),
                 **(
                     {
                         "底座通用步驟與資料契約": final.get("base_steps", {}),

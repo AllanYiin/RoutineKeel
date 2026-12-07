@@ -61,6 +61,8 @@ def collection_advice(graph, bindings):
         execution = node.get("execution") or {"mode": "foreach", "max_in_flight": 1}
         key = node["id"]
         blockers = []
+        if node["on_item_failure"] == "review_required":
+            blockers.append({"step": key, "reason": "review_required"})
         verified = {}
         for step in node["body"]["nodes"]:
             path = f"{key}/{step['id']}"

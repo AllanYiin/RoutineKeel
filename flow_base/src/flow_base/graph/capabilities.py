@@ -19,12 +19,14 @@ from routinekeel_contracts.graph_validator import compatible, validate_blueprint
 from ..runtime import FlowError, digest
 from .base_steps import LOCAL_STEPS
 from .collection_arithmetic import validate_arithmetic_task
+from .collection_bridge import BRIDGES, PACK_ITEMS, PROJECT_ITEMS, validate_bridge
 from .controls import PREDICATE_CAPABILITY, validate_predicate_task
 from .records import CAPABILITY as RECORD_CAPABILITY
 from .records import validate_mapping
 
 BUILTINS = {"text.copy": "string", "text.upper": "string", "json.identity": "json", RECORD_CAPABILITY: "object",
-            PREDICATE_CAPABILITY: "boolean", COLLECTION_COMBINE: "json", COLLECTION_PREFIX_SUM: "array"}
+            PREDICATE_CAPABILITY: "boolean", COLLECTION_COMBINE: "json", COLLECTION_PREFIX_SUM: "array",
+            PACK_ITEMS: "array", PROJECT_ITEMS: "json"}
 
 
 def unavailable(message, **details):
@@ -283,6 +285,8 @@ def resolve_task(node, workspace, *, offline=False, catalog=None):
             validate_predicate_task(node)
         elif node.capability in {COLLECTION_COMBINE, COLLECTION_PREFIX_SUM}:
             validate_arithmetic_task(node)
+        elif node.capability in BRIDGES:
+            validate_bridge(node)
         else:
             if node.parameters:
                 raise FlowError("GRAPH_UNSUPPORTED", "此內建工具只接受已宣告的輸入埠。")

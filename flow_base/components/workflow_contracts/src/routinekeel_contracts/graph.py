@@ -90,6 +90,7 @@ class CollectionExecution(Contract):
     mode: Literal["foreach", "map", "filter", "combinations", "branch", "accumulate"] = "foreach"
     max_in_flight: int = Field(default=1, strict=True, ge=1, le=4)
     max_attempts: int = Field(default=3, strict=True, ge=1, le=3)
+    retry_transient: bool = Field(default=True, exclude_if=lambda value: value is True)
     retry_delay_seconds: int = Field(default=0, strict=True, ge=0, le=300)
     starts_per_minute: int | None = Field(default=None, strict=True, ge=1, le=3600)
     output_key: Identifier | None = Field(default=None, exclude_if=lambda value: value is None)

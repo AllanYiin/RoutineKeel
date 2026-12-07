@@ -17,6 +17,8 @@ from .scheduling import queue_finding
 
 
 def assess_run(report):
+    from .collection_repair import finding as collection_finding
+
     devices = report["worker_devices"]
     graph = report.get("graph") or {}
     operations = graph.get("external_operations", [])
@@ -93,7 +95,7 @@ def assess_run(report):
         *findings[:-1], *dispatch_findings(report), *inference_findings(report), *cache_findings(report),
         *io_findings(report), *retry_findings(report), *context_findings(report), *model_work_findings(report),
         *retrieval_findings(report), *media_findings(report), *cost_findings(report), *graph_work_findings(report),
-        *route_findings(report),
+        *route_findings(report), *collection_finding(report),
         queue_finding(report.get("queue_observation", {})), findings[-1],
     ])
 
