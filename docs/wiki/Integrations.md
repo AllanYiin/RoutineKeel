@@ -1,6 +1,6 @@
 # 整合與擴充
 
-[回首頁](Home.md) · [功能總覽](Features.md) · [版本與限制](Versions-and-Limitations.md)
+[回技術文件目錄](Technical-Home.md) · [功能總覽](Features.md) · [版本與限制](Versions-and-Limitations.md)
 
 本頁提供宿主連線與擴充能力的入口。它描述 RoutineKeel 的現有實作範圍；第三方服務是否可用，仍須依目標環境的工具清冊、實際版本、資格與授權確認。
 

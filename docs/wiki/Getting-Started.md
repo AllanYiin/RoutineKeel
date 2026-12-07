@@ -1,6 +1,6 @@
 # 快速開始
 
-[回首頁](Home.md) · [設計與定稿](Workflow-Design.md) · [FAQ](FAQ.md)
+[回技術文件目錄](Technical-Home.md) · [設計與定稿](Workflow-Design.md) · [FAQ](FAQ.md)
 
 目標是從完整產品包建立本機工作區，連接桌面宿主，完成一個可檢查結果的文字工作流。本頁適用 0.5.7 文件基準；實際平台可用性以包內就緒收據及[版本頁](Versions-and-Limitations.md)為準。
 
