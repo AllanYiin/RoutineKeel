@@ -429,6 +429,53 @@ def _approval(state):
     }
 
 
+def test_workflow_design_argument_mapping_applies_only_the_current_typed_choices(tmp_path, workflow_design_review):
+    service = WorkflowService(tmp_path)
+    state = _draft(service, workflow_design_review)
+    work_id = state["work_id"]
+    shown = service.workflow_design("plan_tools", work_id, {
+        "revision": state["revision"], "preview_only": True, "argument_mapping": {"step": "upper"},
+    })["argument_mapping"]
+    assert shown["tool"] == "text.upper"
+    row = shown["inputs"]["source"]
+    assert row["status"] == "bound" and row["current"] == "artifact://copy/result"
+    assert {item["source"] for item in row["candidates"]} == {"artifact://copy/result", "input://text"}
+    choices = {"step": "upper", "scope_hash": shown["scope_hash"], "choices": {"source": "input://text"}}
+    preview = service.workflow_design("plan_tools", work_id, {
+        "preview_only": True, "argument_mapping": choices,
+    })["argument_mapping"]
+    assert preview["status"] == "proposed" and preview["proposed_inputs"]["source"]["source"] == "input://text"
+    assert service.workflow_design("status", work_id)["revision"] == state["revision"]
+    updated = service.workflow_design("prepare", work_id, {
+        "expected_revision": state["revision"], "request_id": "map-upper-source",
+        "design": {"rules": "確認大寫步驟讀取原輸入"}, "argument_mapping": choices,
+    })
+    upper = next(node for node in updated["proposal"]["graph"]["nodes"] if node["id"] == "upper")
+    assert upper["inputs"]["source"]["source"] == "input://text"
+    assert updated["status"] == "drafting"
+    with pytest.raises(FlowError, match="對映範圍已失效"):
+        service.workflow_design("plan_tools", work_id, {"preview_only": True, "argument_mapping": choices})
+
+
+def test_collection_advice_uses_qualified_bindings_without_editing_draft(tmp_path, workflow_design_review):
+    from flow_base.graph.collection_policy import collection_advice
+    from test_graph_iterations import loop_graph
+
+    service = WorkflowService(tmp_path)
+    graph = loop_graph()
+    state = _draft(service, workflow_design_review, graph=graph)
+    report = service.workflow_design("plan_tools", state["work_id"], {
+        "preview_only": True, "collection_advice": True, "revision": state["revision"],
+    })
+    candidate, = report["collection_advice"]
+    assert candidate["status"] == "trial_available" and candidate["node"] == "loop"
+    assert candidate["candidate"]["execution"]["max_in_flight"] == 2
+    assert set(candidate["binding_fingerprints"]) == {"loop/work"}
+    assert service.workflow_design("status", state["work_id"])["revision"] == state["revision"]
+    blocked, = list(collection_advice(graph, {}))
+    assert blocked["status"] == "keep_sequential" and "candidate" not in blocked
+
+
 def _wait(service, work_id, *, recover_worker=False):
     # An isolated candidate may use the full 300-second verifier window.
     deadline = monotonic() + 330

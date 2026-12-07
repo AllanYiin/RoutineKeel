@@ -221,6 +221,7 @@ def design_preflight(proposal, workspace, *, tool_snapshot=None):
             "message": "以工作流進入定稿，確認目前版本後由底座接續工具補強與試做。",
         }
     proposal["display_text"] += "\n".join(lines)
+    return readiness
 
 
 def studio_request(workspace, operation, params):
