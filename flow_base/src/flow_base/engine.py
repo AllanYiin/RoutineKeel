@@ -273,8 +273,22 @@ def reserve_workflow_run(runtime, task, workflow, source, output=None, *, offlin
     return run_id, output, spec_hash
 
 
+def _queued_codex_thread(runtime, execution, originating_run_id):
+    from .core.queue import EXECUTION_ID, QueueStore
+
+    with SecondaryOperation('read originating Codex thread'):
+        if originating_run_id is not None:
+            execution = RunStore(runtime).get(originating_run_id)
+        key = (execution or {}).get('idempotency_key') or ''
+        execution_id = key.removeprefix('execution:')
+        if key.startswith('execution:') and EXECUTION_ID.fullmatch(execution_id):
+            case = QueueStore(runtime).conversation_case(execution_id)
+            return (case or {}).get('codex_thread_id')
+    return None
+
+
 def run_workflow(runtime, task, workflow, source, output=None, *, offline=False, prepared=None, reserved_run_id=None,
-                 continuation_job_id=None):
+                 continuation_job_id=None, originating_run_id=None):
     from .outputs import choose_output
     output = choose_output(runtime, task, source, output)
     job_id, input_hash, _ = _execution_identity(runtime, task, source, output)
@@ -283,6 +297,7 @@ def run_workflow(runtime, task, workflow, source, output=None, *, offline=False,
             raise FlowError('RUN_SPEC_MISMATCH', '續做 Run 須先完成保留')
         job_id = continuation_job_id
     spec_hash = _execution_spec_hash(runtime, task, workflow, input_hash, output, offline)
+    execution = None
     if reserved_run_id is None:
         run_id = runtime.start_run(task.flow_id, source, output, job_id=job_id, spec_hash=spec_hash)
     else:
@@ -293,7 +308,9 @@ def run_workflow(runtime, task, workflow, source, output=None, *, offline=False,
     logs = runtime.logs / task.flow_id / run_id
     logs.mkdir(parents=True, exist_ok=True)
     atomic_json(logs / 'run.json', {'flow_id': task.flow_id, 'run_id': run_id, 'task': task.manifest.id, 'status': 'starting'})
-    reporter = Reporter(task.manifest.title, task.flow_id, run_id, logs, len(workflow.steps), runtime)
+    codex_thread_id = _queued_codex_thread(runtime, execution, originating_run_id)
+    reporter = Reporter(task.manifest.title, task.flow_id, run_id, logs, len(workflow.steps), runtime,
+                        codex_thread_id=codex_thread_id)
     run_token = ACTIVE_RUN.set(RunContext(runtime, run_id, logs, reporter, event_sink=reporter.event_recorder))
     reporter_token = ACTIVE.set(reporter)
     store = RunStore(runtime)

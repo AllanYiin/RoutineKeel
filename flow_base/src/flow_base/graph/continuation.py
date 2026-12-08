@@ -632,4 +632,5 @@ def deliver(service, session, state, output, token):
         offline=state["offline"],
         reserved_run_id=run_id,
         continuation_job_id=lineage["job_id"],
+        originating_run_id=lineage["root_run_id"],
     )

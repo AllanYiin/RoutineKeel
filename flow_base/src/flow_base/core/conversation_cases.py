@@ -25,12 +25,15 @@ class UserTurn:
     session_id: str
     user_event_id: str
     text: str
+    codex_thread_id: str | None = None
 
     def __post_init__(self):
         if any(
             not isinstance(value, str) or not IDENTITY.fullmatch(value)
             for value in (self.session_id, self.user_event_id)
-        ) or not isinstance(self.text, str) or not self.text.strip():
+        ) or not isinstance(self.text, str) or not self.text.strip() or (
+            self.codex_thread_id is not None and self.codex_thread_id != self.session_id
+        ):
             raise FlowError("HOST_USER_EVENT_REQUIRED", "宿主未提供可核對的使用者事件")
 
     @property
@@ -233,6 +236,8 @@ def check_request_case(service, request, *, dispatch=False):
         raise FlowError("CONVERSATION_CASE_REQUIRED", "請先用目前的使用者事件開啟工作案件")
     store = cases_for(service)
     case = {**store.current_case(request.case_id), "active_user_event_id": store.turn.user_event_id}
+    if store.turn.codex_thread_id is not None:
+        case["codex_thread_id"] = store.turn.codex_thread_id
     target, blocker = case_target(service, case)
     if blocker:
         raise FlowError(blocker["code"], blocker["message"], case_id=case["case_id"],

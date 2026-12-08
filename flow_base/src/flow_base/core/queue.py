@@ -98,8 +98,13 @@ class QueueStore:
                         if previous_tool != workflow_tool or (previous_case or {}).get('case_id') != (conversation_case or {}).get('case_id'):
                             raise FlowError('IDEMPOTENCY_CONFLICT', '相同提交鍵已綁定不同工作流授權')
                     elif scope and (receipt is None or receipt['input_sha256'] != input_sha256):
-                        db.rollback()
-                        raise FlowError('IDEMPOTENCY_CONFLICT', '相同提交鍵已綁定不同案件或使用者事件')
+                        previous_case, previous_tool = _submission_scope(receipt, previous)
+                        # An older receipt can omit the new telemetry field for the same user event.
+                        current_case = dict(conversation_case or {})
+                        if (current_case.pop('codex_thread_id', None) is None or previous_case != current_case
+                                or previous_tool is not None):
+                            db.rollback()
+                            raise FlowError('IDEMPOTENCY_CONFLICT', '相同提交鍵已綁定不同案件或使用者事件')
                     elif receipt is not None and receipt['input_sha256'] != input_sha256:
                         raise FlowError('SCHEMA_MISMATCH', '待執行工作與原提交收據指紋不同')
                     db.commit()
