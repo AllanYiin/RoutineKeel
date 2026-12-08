@@ -2,7 +2,7 @@
 
 ## SNAPSHOT — 當前狀態
 
-最後更新：2026-12-08T04:22+08:00
+最後更新：2026-12-08T05:47+08:00
 交接狀態：verified
 
 ### 目標與授權範圍
@@ -49,7 +49,7 @@ ToolAnything Windows 功能通過，713a3e44… Windows 三項正式效能全過
 
 工作流安裝與驗證 Stage 0–7 本機完成，R3 Windows 整包及以包內 Python 驗證首次安裝與實跑補驗通過。語義選取維持試行。
 
-R5 Windows 原生整包及原 50 案回歸通過。短影音原案第 13 版已安裝於 E:\RoutineKeel，清冊 1.0.0 及收據相符。Codex 執行入口已隔離直接供應商工具，重開可沿用仍相符的有效清冊。原案時序已對帳；A09 冷暖配對及 A10 原生唯讀派送已驗。四組成品案例留待正式執行。
+R5 Windows 原生整包及原 50 案回歸通過。短影音原案第 13 版已安裝於 E:\RoutineKeel，清冊 1.0.0 及收據相符。Codex 執行入口已隔離直接供應商工具，重開可沿用仍相符的有效清冊。A09 冷暖配對與 A10 原生唯讀派送已驗。R7 隔離候選含付費範圍與 Token 歸屬修正，Windows 50 案及升級回復通過。四組成品待正式執行。
 
 ### 下一步
 
@@ -67,7 +67,7 @@ PR #23 待完整 CI。macOS 來源回歸逾時仍待追查。
 
 工作流安裝與驗證 R3 已通過本機候選驗收。發布或正式工作區採用另依當次授權。
 
-短影音正式安裝完成。正式製作時由原工作指南 run-short-video-codex.ps1 讀取本次執行設定，依當次使用者授權補驗四組成品。五家供應商的真實付費與回執核對依該次授權。
+短影音正式安裝完成。正式製作時由原工作指南 run-short-video-codex.ps1 讀取本次執行設定，依當次使用者授權補驗四組成品。R7 正式採用須確認當次升級範圍。五家實際生成、單筆用量及官方備援授權依正式執行範圍核對。
 
 ### DECISIONS
 
@@ -147,7 +147,7 @@ PR #23 待完整 CI。macOS 來源回歸逾時仍待追查。
 - dist/short-video-live-install/r5-run-entry-isolation-receipt.json
 - dist/provider-recovery-r5-windows-regression/sample.json
 - dist/short-video-live-install/r5-original-install-timing.json
-- 供應商驗收 verification.md 的 A09／A10。
+- 供應商驗收 verification.md 的 A09／A10 與 R7 回歸及回復。
 
 ### VALIDATION
 
@@ -193,7 +193,7 @@ PR #23 待完整 CI。macOS 來源回歸逾時仍待追查。
 - R4 一般 MCP 原生 Codex 派送 — BLOCKED：dist/pr4w/mcp-tools.out 未含原生宿主派送。
 - 短影音正式 Codex 重開 — PASS：四項綁定均已續期，零執行預檢阻礙，無提交。
 - R5 原樣本與正式入口隔離 — PASS：Windows 48 底座＋2 Studio，0 跳過；正式操作對話無直接供應商工具。
-- 安裝時序、Codex 冷暖配對及原生唯讀派送 — PASS：原 3 案通過。A09 四筆安裝收據相符。A10 唯讀同案回填成功，重送零派送。
+- R7 回歸、移轉及原生唯讀派送 — PASS：R7 Windows 50 案通過，實際隔離升級、重送與回復保留兩筆 Run。A09／A10 證據見 verification.md。
 
 # HISTORY
 
@@ -2078,3 +2078,10 @@ R4／R5 在同一 Windows 以相同需求、同一 Codex 具名唯讀能力，�
 <!-- devnote-review:7d1870b0925009b54fd999be -->
 
 Windows 整包的共用 Codex 對話入口沿同一隔離案件，核對安裝、使用者事件、佇列與 ElevenLabs 唯讀回執，25 筆計數落盤。回合外舊請求被拒，同案重送未新增供應商呼叫。測試 Token 顯示沿用外層 Codex 對話。原案正式媒體與實際用量留待執行。證據在 dist/a10-native/verified-readback.json。
+
+
+## [2026-12-08T05:47+08:00] 短影音原案與 R7 配套交接
+
+<!-- devnote-review:ad446d00759cfc7408e0d070 -->
+
+原案仍為正式已安裝 1.0.0，收據與輪檔核對一致。R7 ZIP 31e3589e…，配套包含付費帳號與派送範圍及 Codex 用量歸屬修正。Windows 16 定向加 34 抽樣全過；隔離升級、重送及回復保存原兩筆 Run。正式採用及五家供應商的真實生成、單筆用量與四組成品依既定授權補驗。證據見 dist/short-video-paid-dispatch-r7/、dist/provider-recovery-r7-windows-regression/。

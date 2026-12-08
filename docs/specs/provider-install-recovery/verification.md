@@ -13,6 +13,10 @@
 - 付費 MCP 非同步整合一案通過。隔離包裝載成功，核准前零派送，依核准範圍提交一次。重開服務後查同一供應商任務，成功回填 1.5 個測試點數及具名結果。使用隔離供應商替身，沒有扣點或送出原案素材。
 - 五家原生宿主目前只有唯讀連線證據。官方備援帳號、各家的付費用量資格和跨節點事前授權還須補驗。
 
+- 開發樹與短影音隔離啟動候選已把所選 Akool 連線、ElevenLabs 音色及派送參數的指紋納入費率與派送範圍。改選 Akool 帳號會停止沿用先前費率及核准。離開原設定時，已送出的任務也不會從新設定查詢。替身測試核對過期費率、改用同價帳號、切回原設定對帳及同一操作不重發。四項 Windows 定向案例、啟動入口與費率沿用驗證通過。證據在 `dist/short-video-live-install/paid-profile-scope-junit.xml` 及 `paid-profile-scope-candidate/`。此變更尚待同版 Runtime 與啟動器套用。
+
+- 付費派送修正已封裝為 Windows 隔離用 `flow_base-0.6.0-py3-none-any.whl`。元件 SHA-256 為 `1f00c8c10cae521c5504aeda329daf44c7368ccf580a786739fe95acfc20c96c`。輪檔、隔離安裝內容與十個來源檔的指紋一致。以已驗證 0.6.0 工作區的相依及同版 Windows MCP 相依，執行短影音啟動器設定核對，並由已安裝元件走完本機付費替身流程的安裝、換帳號拒絕及原任務對帳。供應商實際呼叫為 0。證據見 `dist/paid-profile-windows-060/receipt.json`。
+
 ## Stage 4 — 同案續裝與事前核准
 
 - Windows 整合測試以原封存 `build`、文字案例及空清冊重現。拒絕錯案名稱、過期範圍和繞過設計入口的直接變更。模擬安裝意圖核准提交後中斷，同一請求重送沿原設計與補強識別接續，再以 `observe_runtime` 安裝，兩項案例保留 `pending_real_runs`。核對安裝回執與清冊版本一致。
@@ -55,7 +59,7 @@
 - R4 原生整包另以同一文字需求從 `start.task` 直接進入 `prepare`、`plan_tools` 和 `review`，省掉訪談的 `questions`、`reply` 兩次呼叫。單次送交後取得 `observe_runtime` 安裝回執與對應清冊版次。此單一可行性走查為草稿準備至校閱 98.718 秒、到安裝回執 182.765 秒，不能用於推論加速幅度。證據在 `dist/provider-recovery-direct-review-probe/result.json`。Codex 宿主案的需求至安裝配對量測見本文件末節。
 - 兩對 Windows CLI 延伸量測從送出已明確的文字需求開始計時，兩版均使用同一訪談測試序列及一次定稿確認，未計人工撰寫時間。全程耗時分別為 R2 385.594、77.531 秒，R4 120.750、57.656 秒。兩版在本次樣本均有明顯波動，結果與暖環境送交後量測差異很大，不能推算一般短影音案件的時間。逐操作資料見 `dist/provider-recovery-design-to-install-timing/result.json`。
 
-## 正式接線待辦
+## R4 接線診斷與隔離試作
 
 R4 原生整包的一般 `start.ps1` MCP 清冊沒有 `dispatch_codex_task`，而原始碼中的該工具只有在入口收到 `CodexHostTools` 和原生使用者事件來源時才開放。隔離探查由測試程式注入回呼，不能代替一般 Codex 啟動入口。R4 讀回原案副本仍為第 13 版 `draft_review_required`、`needs_input`。單純切換至 R4 並不會補上原生宿主接線。
 
@@ -88,6 +92,8 @@ Runway 與 Vidu 的原生呼叫已按工具簽章和工具回覆保存 SHA-256 �
 
 ## 原工作區續裝
 
+首次安裝復原於 Windows 補驗三案。套件切換前及切換後、回執提交前的中斷，各自沿原安裝意圖恢復，接續提交的回執保持相同識別及指紋。MCP 首次安裝在重新連線後成功接續。定向證據在 `dist/a10-native/installation-receipt-recovery-junit.xml`。
+
 - 使用者明確要求完成安裝後，已備份 `E:\RoutineKeel` 的底座與 Studio 資料庫，備份均通過 SQLite 完整性檢查。原工作從第 8 版 `build` 轉為第 9 版 `install`，保留原工作識別及實際使用者回覆。用正式工作區的原生 Python 重驗，四組案例留在 `observe_runtime`，首裝的案例缺口移除。證據在 `dist/short-video-live-install/resumed.json`、`active-runtime-status.json` 及 `before-install-intent/readback.json`。
 - 在正式 Runtime 離線安裝原案 `1.3.0` 輪檔，核對七個本機 Adapter 入口。在同一 Runtime 驗證現版具名埠和 13 個既有本機案例，七個 Adapter 全部通過並產出環境鎖。資格收據在 `dist/short-video-live-install/local-qualification-receipt.json`。
 - 原案第 12 版已保存四個已確認的工具選擇，並修正工作區指南中舊的出圖和配音建議。使用者確認同版後送交，原案進到第 13 版定稿。安裝後補驗選擇仍為 `observe_runtime`，本機元件已選定並綁到正式定稿。第 8 版補強狀態只列四個外部節點缺少宿主回執，這是切換 Runtime 和接線前的狀態。證據在 `dist/short-video-live-install/approval-receipt.json`、`submitted-short-video.json`、`current-short-video-finalization.json`。
@@ -106,6 +112,8 @@ Runway 與 Vidu 的原生呼叫已按工具簽章和工具回覆保存 SHA-256 �
 - 開發樹新增 ChatGPT 完成事件的 PNG 匯入，會核對原聊天、回合、圖片項目及產物目錄，再保存內容指紋。以先前本機合成 PNG 驗證正確匯入、重播回同收據、拒絕目錄外檔案與錯誤格式。正式封面和首幀的真實回填仍待實測。
 - 工作流預檢把首次安裝的合成案例資料列為使用者選擇合成試做時才需要的資訊。已有安裝版及候選建置仍維持原驗證流程。送交與安裝意圖的 Windows 原回歸案例通過。
 - 已在本機驗證 Akool 上傳副本的 WAV → MP3 轉換保持相同取樣數，三個資料檔包含一個有停頓的音軌。短影音專用的 Akool 回覆映射會只跟查原對嘴任務，其狀態與結果欄位已核對官方文件。ElevenLabs 專用映射分別產生主角與配角的逐句請求，回覆保留原 Flow、音訊成果識別及供應商回報的點數。這些轉接用本機資料驗證，均未實際上傳、生成或扣點。[Akool 會說話照片結果](https://docs.akool.com/ai-tools-suite/talking-photo/get-result) · [ElevenCreative MCP](https://elevenlabs.io/docs/eleven-creative/mcp)
+
+- 正式工作區的三份可編輯案例指引已改用 ElevenLabs 聲線，並連到本次設定範例。以安裝版 Documa 解析合成素材後核對 ElevenLabs 的逐句請求，僅主角時只需主角音色，兩名配角按姓名各取得對應音色，缺性別案例仍在派送前拒絕。已安裝流程的六項檔案指紋一致，供應商呼叫為 0。證據在 `dist/short-video-live-install/case-voice-guide-correction/receipt.json`。
 
 ## A09 — Codex 宿主配對量測
 
@@ -134,3 +142,21 @@ Runway 與 Vidu 的原生呼叫已按工具簽章和工具回覆保存 SHA-256 �
 安裝回執 `receipt_5fcfe8f5ee5642a7bda6d6c1fd3d88f4`，佇列回執 `receipt_fb6a39f57da74d0ea8a4ab5aba38dc9f`。以同一 R5 Runtime 獨立讀回原供應商回執、工作流 Session 與 Run，儲存成果為 `{"count":25}`，交付狀態為 `succeeded`。證據在 `dist/a10-native/result.json`、`native-tool-calls.json` 與 `verified-readback.json`。
 
 本次媒體產生、素材外送及付費派送均為 0。原案正式媒體路由、個別用量及四組成品留待正式執行。隔離測試的 Run 畫面沿用了外層 Codex 對話的 Token 診斷，原生案件事件與派送回執已按上述識別核對。
+
+開發樹已將 Codex 原生對話識別保存於佇列收執。Run 與續作的 Token 診斷依原始對話查詢，有對應收執則採用，缺少則顯示無法觀測。舊版佇列收執仍可沿原識別重送。Windows 九項定向案例通過，證據在 `dist/a10-native/codex-thread-attribution-junit.xml`。此修正尚未套用至正式 R5 工作區。
+
+### 0.6.0 Windows 候選的會話歸屬驗證
+
+使用正式工作區目前的 0.6.0 版本欄位，在獨立來源快照封裝本次修正。候選 ZIP 的 SHA-256 為 `6ecb65c2497a38c7df3360b9ba1f466a362e21a88060fe016dfbb3fdecc305fb`，套件內八個 Runtime 修正檔與來源快照的指紋一致。Windows x64 離線啟動、重啟沿用同一環境、CLI 與 MCP 相容入口均通過。
+
+兩個隔離案例均完成原生事件、實際佇列與獨立 Run 的檔案處理。有對應用量收執的案例只顯示原始對話資料。缺少對應收執的案例顯示無法觀測，即使執行環境另外指向外層對話。證據在 `dist/p6-accept/receipt.json` 及各案例的佇列回執。修正目前留在 Windows 隔離候選。
+
+### 0.6.0 付費派送與啟動器配套
+
+整包候選的 SHA-256 為 `31e3589e167b962940eb21ad7c45033d396ed8ac7f1ffcbeb1ad7736d20d10a2`，內附底座輪檔與已在 Windows 隔離安裝驗證的輪檔完全相同。與已啟動驗證的上一個 0.6.0 候選比較，18 項原生相依、鎖檔及啟動資產一致，底座啟動腳本僅替換輪檔檢查碼。以隔離的上一版工作區執行標準 `upgrade preview`，回傳零項問題，來源資料庫及作用中設定指紋一致。此階段先完成唯讀預覽。
+
+配套啟動器 ZIP 的 SHA-256 為 `5cf3508b95e80b13dec662863fc3bceef49412ae99d0b4838aeb25ba6d882381`，包括兩個啟動器程式及原安裝回執、目標套件與新舊檔案指紋。舊 Runtime 在連線前會拒絕新版付費啟動器，配套元件則能傳遞相同的派送設定指紋。隔離演練已核對兩個程式的替換和復原指紋。交付索引和回執在 `dist/short-video-paid-dispatch-r7/`；正式工作區的採用及正式製作依當次授權。
+
+以同一配套候選繼續執行隔離升級與回復。原有兩次 Run 的執行識別、規格指紋、交付識別和成果指紋皆相符，重送升級取回原提交回執。回復恢復目標工作區的初始狀態，來源資料庫及作用中環境完整保留。此次正式工作區寫入與供應商呼叫各為 0。完整回執在 `dist/short-video-paid-dispatch-r7/isolated-upgrade-rollback-receipt.json`。
+
+R7 對應的 Windows 回歸依 50 個不重複案例上限執行。沿用已有證據的 16 個定向案例，其餘從底座及 Studio 的相關測例以種子 `9261316174311718638` 隨機不放回抽取 34 個。底座 48 案、Studio 2 案合計 50 案全數通過，跳過與失敗各為 0。回歸走開發樹執行，整包的原生安裝、升級及回復使用同候選的獨立回執。樣本與 JUnit 證據見 `dist/provider-recovery-r7-windows-regression/`。
