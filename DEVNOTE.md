@@ -2,7 +2,7 @@
 
 ## SNAPSHOT — 當前狀態
 
-最後更新：2026-12-08T05:47+08:00
+最後更新：2026-12-08T21:53+08:00
 交接狀態：verified
 
 ### 目標與授權範圍
@@ -26,6 +26,8 @@
 Paradoxism Windows 首批核准最多 63 案，整合候選最多 79 案。
 
 本次首稿集合自動改寫候選核准 Windows 最多 65 個不重複 pytest node ID。
+
+批次能力綁定依 devloop 進行。首版 A2A 僅合成驗收。本候選核准 Windows 最多 70 個不重複案例。
 
 ### 目前進度
 
@@ -51,7 +53,11 @@ ToolAnything Windows 功能通過，713a3e44… Windows 三項正式效能全過
 
 R5 Windows 原生整包及原 50 案回歸通過。短影音原案第 13 版已安裝於 E:\RoutineKeel，清冊 1.0.0 及收據相符。Codex 執行入口已隔離直接供應商工具，重開可沿用仍相符的有效清冊。A09 冷暖配對與 A10 原生唯讀派送已驗。R7 隔離候選含付費範圍與 Token 歸屬修正，Windows 50 案及升級回復通過。四組成品待正式執行。
 
+批次能力綁定已完成同輪清冊重用、有界並行、履約收據對帳及 A2A 合成驗收。Windows 整包通過，固定 50 案待重跑。
+
 ### 下一步
+
+批次能力綁定待明確核准 71 案後，重播 windows-50-r2/sample.json 原清單，核對封存測具修正並收尾。
 
 首稿集合 R2 已完成本機交付。正式採用或發布依當次授權。
 
@@ -101,6 +107,7 @@ PR #23 待完整 CI。macOS 來源回歸逾時仍待追查。
 - RoutineKeel 的 Windows 回歸合併底座與 Studio，隨機不放回抽取 50 個 node ID，保存種子及案例清單。
 - 首次安裝屬於可重複使用工作流的設計交付。宿主先唯讀預檢，再集中校閱並沿用相符的既有證據。準備、排入佇列和實際執行依各自回執回報。
 - 首稿改寫由設計入口完成，使用者只確認業務取捨。結構等價與並行採用各自使用同案證據。
+- 批次綁定的冷組 A/A 雜訊超門檻，暫由環境設定選用，預設循序。緊急關閉優先於選用。
 
 ### LANDMINES
 
@@ -118,6 +125,7 @@ PR #23 待完整 CI。macOS 來源回歸逾時仍待追查。
 - 舊 WSL 比較停在工具清冊過期。歷史整庫證據留存，現行抽樣沒有覆蓋的範圍以及正式效能仍須分開判定。
 - E 槽第一次既有流程比較達 300 秒上限。C 槽隔離試行同一測例及回退通過。
 - R4 一般 MCP 啟動未注入 Codex 原生工具和原生使用者事件。隔離 App Server 的可用性不代表原桌面聊天已接上。
+- 定向選取展開兩個參數化 node ID，與原抽樣合計 71 案，超過當次授權一案。固定 50 案首跑有一項封存測具失敗，已修正待驗。
 
 ### 證據索引
 
@@ -148,38 +156,28 @@ PR #23 待完整 CI。macOS 來源回歸逾時仍待追查。
 - dist/provider-recovery-r5-windows-regression/sample.json
 - dist/short-video-live-install/r5-original-install-timing.json
 - 供應商驗收 verification.md 的 A09／A10 與 R7 回歸及回復。
+- docs/specs/batched-capability-binding/verification.md 與 dist/batched-capability-binding/stage7/case-accounting.json。
 
 ### VALIDATION
 
-- 可靠性 Stage 6–12 早期本機驗證 — PASS：前序確認的鎖檔、候選安裝、相容性、執行回放及可攜證據保留於 HISTORY 與 docs/specs/reliability-and-release/implementation-verification.md。
+- 可靠性 Stage 6–12 本機及雙平台驗收 — PASS：前序確認的鎖檔、候選安裝、相容性、執行回放及可攜證據保留於 HISTORY 與 docs/specs/reliability-and-release/implementation-verification.md。 單一 bc2fdf3b… ZIP 在兩平台離線重啟、CLI／MCP、升級、回退及 TEST_FAILED 公開診斷成功。校驗 1,061 個未變封裝項目及 21 個經審核的差異。
 - Stage 11 Windows 與 WSL 正式效能配對 — FAIL：四份完整 40 對有效配對重算相符。Windows 入列與首筆進度、WSL 首筆進度的 p50 超標；14 組的 p95 均在上限，預設不採用。
-- Stage 12 交付候選 Windows／WSL 產品驗收 — PASS：單一 bc2fdf3b… ZIP 在兩平台離線重啟、CLI／MCP、升級、回退及 TEST_FAILED 公開診斷成功。校驗 1,061 個未變封裝項目及 21 個經審核的差異。
-- 正式交付 Stage 3 本機 — PASS：兩次回放零正式連結、R2 Windows 整包啟動與回退、已安裝受管案件測試通過。
-- Studio 第 9 版確認與第 11 版送交 — PASS：實際答覆已提交，回讀設計第 12 版及同一來源指紋。
-- 短影音本機六項資格 — PASS：原工作補強第 29 版以合成案例及已安裝本機工具重驗，六項均通過。
+- 正式交付 Stage 3、本機資格及同版確認 — PASS：兩次回放零正式連結、R2 Windows 整包啟動與回退、已安裝受管案件測試通過。 實際答覆已提交，回讀設計第 12 版及同一來源指紋。 原工作補強第 29 版以合成案例及已安裝本機工具重驗，六項均通過。
 - 真實供應商與成片 — BLOCKED：五項缺可核驗的宿主清冊、工具版本與對應回執，素材外送與扣點未授權。
 - R4 至 R6 隔離驗收 — PASS：R4 事故重播與技能來源，R5 19 項升級回歸及原案搬移回退，R6 53 項回歸及原案六個 Adapter 的 13 個案例通過。
 - Stage 12 交付包正式效能採用門檻 — FAIL：bc2fdf3b… 的 Windows A/A 三對佇列失敗，兩個佇列指標無法判定。WSL 佇列首筆進度 p50 為 627.2 ms，高於 620.6 ms。另 24 次診斷重播未重現 Windows 失敗，採用仍停用。
 - R6 Studio 隔離綁定回讀 — PASS：隔離補強第 39 版以原案案例重綁四個 Adapter，六項本機資格通過。原案仍為補強第 29 版，待五項供應商綁定及目標原生桌面交付。
 - 工作流效率與 n8n Stage 4–7 — PASS：隔離 n8n 五個案例逐節點對照安裝後 RoutineKeel。Stage 6 兩平台各 615 項 Studio，底座及流程 Windows 1,303 項、WSL 1,293 項通過，環境跳過各 52、61 項。最終候選 2986b4402781 的雙平台安裝、回退及 n8n CLI／MCP 重開通過。
-- 動態工具 Stage 0–5 — PASS：逐階段收據已列於 docs/specs/cache-aware-dynamic-tools/verification.md。Windows 與 WSL 通過相對應的功能及回歸。
-- 動態工具雙宿主 — PASS：Codex App Server 在斷網 WSL 使用真實 MCP，Claude Code 在 Windows 使用本機模型替身，兩者完成複製流程。
-- 動態工具 Stage 6 候選及查詢延遲 — PASS：21 檔裝包來源相符。候選 6a191823…，250 筆清冊 Windows p95 199.77 ms／WSL 44.35 ms。
-- 動態工具 r2 Windows 定向、整包與放行輸入 — PASS：42 項定向、離線安裝及回退，來源與候選指紋預檢通過。
-- 動態工具 Windows 原生雙宿主 MCP — PASS：dist/dynamic-workflow-tools/stage7/windows-r1-dual-host-acceptance.json
-- 動態工具 Windows Codex App Server 兩種傳輸 — PASS：本機 WebSocket 與 stdio 各實測六個固定 MCP 動作及 3 段文字通知。
+- 動態工具 Stage 0–6 與雙宿主驗收 — PASS：逐階段收據已列於 docs/specs/cache-aware-dynamic-tools/verification.md。Windows 與 WSL 通過相對應的功能及回歸。 Codex App Server 在斷網 WSL 使用真實 MCP，Claude Code 在 Windows 使用本機模型替身，兩者完成複製流程。 21 檔裝包來源相符。候選 6a191823…，250 筆清冊 Windows p95 199.77 ms／WSL 44.35 ms。
+- 動態工具 Windows 整包與原生宿主驗收 — PASS：42 項定向、離線安裝及回退，來源與候選指紋預檢通過。 dist/dynamic-workflow-tools/stage7/windows-r1-dual-host-acceptance.json 本機 WebSocket 與 stdio 各實測六個固定 MCP 動作及 3 段文字通知。
 - 動態工具 r1 WSL 重驗 — NOT_RUN：依使用者指示延期
-- ToolAnything Windows 功能與回復 — PASS：AC-01 至 AC-07 的 Windows 實機收據見整合驗證。
+- ToolAnything 功能、同版整包與 Windows 效能 — PASS：AC-01 至 AC-07 的 Windows 實機收據見整合驗證。 候選 713a3e44… 的雙平台安裝收據。 713a3e44… 的 A/A、批次與同槽單次全過。見整合驗證。 e86d5141… 的 manifest、包內指引及四個 wheel 內容比對通過。
 - ToolAnything WSL 正式效能 — NOT_RUN：較早量測在清冊過期時停止，尚無有效正式配對。依當次授權再測。
-- ToolAnything Windows／WSL 同版整包安裝 — PASS：候選 713a3e44… 的雙平台安裝收據。
 - 產品封裝移除舊流程 — PASS：單一產品 ZIP，SHA-256 f7d1e1e58060…，掃描 1534 個內外層項目。實際收據見 dist/workflow-free-final-audit.json。
 - Windows 整包啟動檢查 — FAIL：隔離探測的完整啟動逾時。離線補跑已安裝服務套件，產品自檢仍逾時。CLI 回讀清冊為空。
 - Windows 隨機抽樣回歸 — PASS：種子 7286890311838112848。抽出 50 案，47 通過、3 跳過、0 失敗。重算抽樣一致。
-- ToolAnything Windows 正式效能 — PASS：713a3e44… 的 A/A、批次與同槽單次全過。見整合驗證。
-- ToolAnything 交接候選封裝 — PASS：e86d5141… 的 manifest、包內指引及四個 wheel 內容比對通過。
 - ToolAnything Windows 量測失敗收據 — PASS：正常配對、次臂失敗及安裝中斷通過。
-- 0.5.0 Windows 候選封裝 — PASS：RC2 產品 ZIP cdc97e4a… 及封裝清單通過；Documa 目標 wheel 或 Studio 內建技能遺漏均被拒絕。三份鎖檔與 Ruff 檢查通過。
-- 0.5.0 三平台候選整包 — PASS：GitHub run 47228810046 三個平台同一 SHA-256，Documa 在 Windows、Linux 為 ready，macOS 為 unsupported_platform。
+- 0.5.0 三平台候選整包 — PASS：RC2 產品 ZIP cdc97e4a… 及封裝清單通過；Documa 目標 wheel 或 Studio 內建技能遺漏均被拒絕。三份鎖檔與 Ruff 檢查通過。 GitHub run 47228810046 三個平台同一 SHA-256，Documa 在 Windows、Linux 為 ready，macOS 為 unsupported_platform。
 - 0.5.0 正式 GitHub 發行 — PASS：GitHub run 47232203574。實際公開 ZIP、版本清單與 SHA256SUMS 的建置簽章均通過獨立信任根查驗。
 - 工作流安裝與驗證 R3 — PASS：Windows 50 案全過。同 ZIP 整包啟動、CLI／MCP、升級回退及首次安裝與實跑補驗均通過。
 - Paradoxism 原生 Windows 整合候選 — PASS：79 案中 77 通過、2 依條件跳過。整包升級回復及六模式通過。並行維持選用。
@@ -194,6 +192,9 @@ PR #23 待完整 CI。macOS 來源回歸逾時仍待追查。
 - 短影音正式 Codex 重開 — PASS：四項綁定均已續期，零執行預檢阻礙，無提交。
 - R5 原樣本與正式入口隔離 — PASS：Windows 48 底座＋2 Studio，0 跳過；正式操作對話無直接供應商工具。
 - R7 回歸、移轉及原生唯讀派送 — PASS：R7 Windows 50 案通過，實際隔離升級、重送與回復保留兩筆 Run。A09／A10 證據見 verification.md。
+- 批次綁定 Windows 0.5.7 候選整包 — PASS：dist/rkbbw/receipt.json，以及 stage7/packaged-batch-proof.json 的預設、選用與等價讀證。
+- 批次綁定固定 50 案首跑 — FAIL：48 通過、1 跳過、1 失敗，保留於 dist/batched-capability-binding/windows-50。
+- 批次綁定固定組重播 — BLOCKED：已保存原清單，待補足當次 71 案及沿原清單重播的授權。
 
 # HISTORY
 
@@ -2085,3 +2086,10 @@ Windows 整包的共用 Codex 對話入口沿同一隔離案件，核對安裝�
 <!-- devnote-review:ad446d00759cfc7408e0d070 -->
 
 原案仍為正式已安裝 1.0.0，收據與輪檔核對一致。R7 ZIP 31e3589e…，配套包含付費帳號與派送範圍及 Codex 用量歸屬修正。Windows 16 定向加 34 抽樣全過；隔離升級、重送及回復保存原兩筆 Run。正式採用及五家供應商的真實生成、單筆用量與四組成品依既定授權補驗。證據見 dist/short-video-paid-dispatch-r7/、dist/provider-recovery-r7-windows-regression/。
+
+
+## [2026-12-08T21:53+08:00] 批次能力綁定候選與 Windows 回歸交接
+
+<!-- devnote-review:3f1894be420f05aa474e60b3 -->
+
+完成批次清冊重用、同範圍準備去重、依資源限制並行並保存既有續作收據。Windows 候選 SHA-256 為 3f6b3468f561ea0a516718ddc6d3513b922a6595d51f7c8045597a1232f10946。冷態 A/A 雜訊超門檻，保留預設循序。原定向選取把一個測試函式展開為兩個 node ID，實跑較授權多一案。固定清單首跑的一項封存測具失敗源於寫入時改動原 ZipInfo，現以副本寫入，等候原清單重播。
