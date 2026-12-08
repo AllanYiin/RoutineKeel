@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1100 675" role="img" aria-labelledby="title desc">
+  <title id="title">批次綁定校閱示意</title>
+  <desc id="desc">首屏顯示同版採用摘要、仍待確認的資料去向與費用。主要操作送出本次選擇，步驟明細可以展開。</desc>
+  <style>
+    text{font-family:Microsoft JhengHei;fill:#193454}
+    .title{font-size:33px;font-weight:700}.heading{font-size:22px;font-weight:700}.body{font-size:19px;fill:#3f526c}
+    .meta{font-size:17px;fill:#536984}.accent{fill:#7c4c13;font-size:19px;font-weight:700}
+    .button{fill:white;font-size:19px;font-weight:700}.rule{stroke:#dce5ef;stroke-width:1.25}
+  </style>
+  <rect width="1100" height="675" fill="#eef4fb"/>
+  <rect x="64" y="51" width="972" height="571" rx="24" fill="white" stroke="#d5e1f0" stroke-width="1.6"/>
+  <text x="112" y="111" class="meta">安裝前校閱</text>
+  <text x="112" y="159" class="title">確認這一版的工具安排</text>
+  <rect x="111" y="187" width="877" height="62" rx="10" fill="#f0f6ff"/>
+  <text x="133" y="225" class="body">6 項已就緒，2 項待確認</text>
+  <line x1="112" y1="277" x2="987" y2="277" class="rule"/>
+  <text x="112" y="320" class="heading">需要決定的事項</text>
+  <rect x="112" y="346" width="20" height="20" rx="4" fill="white" stroke="#7795b9" stroke-width="1.6"/>
+  <text x="145" y="363" class="accent">逐字稿校稿</text>
+  <text x="279" y="363" class="body">將逐字稿送往課程校稿服務（示意）</text>
+  <rect x="112" y="390" width="20" height="20" rx="4" fill="white" stroke="#7795b9" stroke-width="1.6"/>
+  <text x="145" y="407" class="accent">術語檢查</text>
+  <text x="279" y="407" class="body">本次費用上限 NT$30（示意）</text>
+  <path d="M114 448l7 6-7 6z" fill="#536984"/>
+  <text x="132" y="461" class="meta">查看已就緒的步驟與工具</text>
+  <line x1="112" y1="500" x2="987" y2="500" class="rule"/>
+  <text x="112" y="548" class="meta">核准後沿同一工作繼續準備</text>
+  <rect x="788" y="521" width="199" height="55" rx="10" fill="#225eb4"/>
+  <text x="887" y="555" text-anchor="middle" class="button">送出本次選擇</text>
+</svg>
