@@ -30,6 +30,8 @@ from ..runtime import FlowError
 from .locking import find_receipt, persist_lock, write_receipts
 from .portable import (
     automatic_probe,
+    binding_batch_enabled,
+    binding_inventory,
     graph_requirements,
     local_entry,
     resolve_requirement,
@@ -77,7 +79,10 @@ def _source(ws, draft_id):
     return graph
 
 
+@binding_inventory()
 def _plan(ws, graph, draft_id, selections, *, offline=False, case_supplies=None, toolchain_plans=None):
+    from .capabilities import capability_observation
+
     rules = graph_requirements(graph)
     tasks = _tasks(graph)
     if (
@@ -89,9 +94,10 @@ def _plan(ws, graph, draft_id, selections, *, offline=False, case_supplies=None,
         raise FlowError("INVALID_CONFIGURATION", "請指定藍圖中各必要能力的目標 Adapter。")
     choices = {}
     providers = production_provider_rules({"quality_contract": graph.quality_contract})
+    observation = capability_observation(ws.root, refresh=not offline) if binding_batch_enabled() else None
     for key, adapter in sorted(selections.items()):
         decision, candidates = resolve_requirement(
-            key, tasks[key], rules[key], ws.root, offline=offline,
+            key, tasks[key], rules[key], ws.root, offline=offline, observation=observation,
             workflow=graph.workflow.model_dump(mode="json"),
             selected_plan=(toolchain_plans or {}).get(key),
             provider_rule=providers[key] or {} if key in providers else None,

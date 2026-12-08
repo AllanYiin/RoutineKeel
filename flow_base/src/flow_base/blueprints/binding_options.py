@@ -316,6 +316,27 @@ def binding_plan(gaps, choices, decisions):
     return plan
 
 
+def batch_summary(plan, gaps, bindings):
+    """Summarize this revision's evidence without presenting a second tool catalog."""
+    capability_gaps = {gap["location"] for gap in gaps if gap["kind"] == "capability"}
+    qualified = {row["node"] for row in plan["qualified"]}
+    ready = (set(bindings) - capability_gaps) | qualified
+    selection = plan["tool_selection"] + plan.get("optional_review", [])
+    awaiting_selection = {row["node"] for row in selection}
+    automatic = {row["node"] for row in plan["automatic_work"]}
+    needs_evidence = capability_gaps - ready - awaiting_selection - automatic
+    return {
+        "ready": len(ready),
+        "needs_selection": len(awaiting_selection),
+        "automatic_work": len(automatic),
+        "needs_evidence": len(needs_evidence),
+        "display_text": (
+            f"{len(ready)} 項已就緒，{len(awaiting_selection)} 項待確認，"
+            f"{len(automatic)} 項可接續，{len(needs_evidence)} 項待補。"
+        ),
+    }
+
+
 def research(state, rows):
     proposals = dict(state.get("binding_research", {}))
     gaps = {row["id"]: row for row in state["gaps"]}

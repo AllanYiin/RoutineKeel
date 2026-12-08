@@ -1,7 +1,11 @@
 """Resolve portable requirements from observed local and desktop tool inventories."""
 
 import json
+import os
 import sys
+from contextlib import contextmanager
+from contextvars import ContextVar
+from functools import cache, cached_property
 from hashlib import sha256
 from importlib.metadata import entry_points
 
@@ -17,18 +21,75 @@ from ..runtime import FlowError
 
 ADAPTER_GROUP = ENTRY_POINT_GROUP
 GRAPH_PORT = TypeAdapter(GraphPort)
+_BINDING_INVENTORY = ContextVar("binding_inventory", default=None)
+
+
+def binding_batch_enabled():
+    return os.environ.get("ROUTINEKEEL_BINDING_BATCH_ENABLED") == "1" and not binding_batch_rollback()
+
+
+def binding_batch_rollback():
+    return os.environ.get("ROUTINEKEEL_BINDING_BATCH_DISABLED") == "1"
+
+
+def binding_slots():
+    configured = os.environ.get("ROUTINEKEEL_BINDING_SLOTS", "4")
+    if configured not in {"1", "2", "3", "4"}:
+        raise FlowError("INVALID_CONFIGURATION", "ROUTINEKEEL_BINDING_SLOTS 必須為 1 到 4。")
+    return int(configured)
+
+
+class _LocalInventory:
+    @cached_property
+    def entries(self):
+        return tuple(entry_points(group=ADAPTER_GROUP))
+
+    @cached_property
+    def tools(self):
+        return _read_installed_local_tools(self.entries)
+
+    @cached_property
+    def implementation(self):
+        def inspect(tool, distribution, version):
+            return _inspect_entry(self.entries, tool, distribution, version)
+        return cache(inspect)
+
+    @cached_property
+    def toolchains(self):
+        return {}
+
+
+@contextmanager
+def binding_inventory():
+    """Pin local discovery while resolving one read-only binding round."""
+    if _BINDING_INVENTORY.get() is not None or not binding_batch_enabled():
+        yield
+        return
+    token = _BINDING_INVENTORY.set(_LocalInventory())
+    try:
+        yield
+    finally:
+        _BINDING_INVENTORY.reset(token)
 
 
 def local_entry(adapter):
     if adapter.locus != "local_runtime" or not adapter.distribution:
         return None
+    inventory = _BINDING_INVENTORY.get()
+    key = adapter.tool, adapter.distribution, adapter.provider_version
+    if inventory is not None:
+        return inventory.implementation(*key)
+    return _inspect_entry(entry_points(group=ADAPTER_GROUP), *key)
+
+
+def _inspect_entry(entries, tool, distribution, version):
     matches = [
         entry
-        for entry in entry_points(group=ADAPTER_GROUP)
-        if entry.name == adapter.tool
+        for entry in entries
+        if entry.name == tool
         and entry.dist is not None
-        and entry.dist.name == adapter.distribution
-        and entry.dist.version == adapter.provider_version
+        and entry.dist.name == distribution
+        and entry.dist.version == version
     ]
     if len(matches) != 1:
         return None
@@ -46,11 +107,28 @@ def local_entry(adapter):
     return entry, content_hash([entry.name, entry.value, record, code_hash])
 
 
+def toolchain_material(workspace, observation, include_pending, read):
+    inventory = _BINDING_INVENTORY.get()
+    if inventory is None:
+        return read()
+    key = str(workspace), id(observation), include_pending
+    if key not in inventory.toolchains:
+        inventory.toolchains[key] = (observation, tuple(read()))
+    return iter(inventory.toolchains[key][1])
+
+
 def installed_local_tools():
     """Read descriptors shipped by installed, offline portable adapter packages."""
+    inventory = _BINDING_INVENTORY.get()
+    if inventory is not None:
+        return inventory.tools
+    return _read_installed_local_tools(entry_points(group=ADAPTER_GROUP))
+
+
+def _read_installed_local_tools(entries):
     records = {}
     duplicate_names = set()
-    for entry in entry_points(group=ADAPTER_GROUP):
+    for entry in entries:
         if entry.dist is None:
             continue
         manifest = entry.module.replace(".", "/") + ".adapters.json"

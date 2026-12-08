@@ -49,6 +49,16 @@ flow_base --workspace . workflow-design status --work-id <工作識別碼>
 
 本機準備與資格驗證會保存子工作的認領和結果。獨立的依賴準備與資格案例可併行，等待工具或授權時，其他就緒分支可繼續。CLI 與 MCP 可用原 `work_id` 查 `binding_progress`，或依最新修訂推進同一工作。若本機資源有限，啟動底座前可將 `ROUTINEKEEL_BINDING_SLOTS` 設為 1 至 4，預設 4，設為 1 時以單槽處理本機子工作。
 
+### 批次能力綁定
+
+在啟動底座的同一環境設 `ROUTINEKEEL_BINDING_BATCH_ENABLED=1`，可選用批次補綁。仍從 `workflow_design plan_tools` 查看當版工具準備情況，依原 `work_id` 推進。底座在同輪共用本機清冊及宿主觀測；同一來源的多頁清冊維持一輪盤點。符合相同配方的準備只執行一次，逐節點的權限、資格與核准仍各自保存。
+
+`binding_plan.summary` 顯示就緒、待確認、可接續與待補數量。當版多個選擇使用既有 `select_bindings` 一次提交，各項包括自己的 `gap_id`、`scope_hash`、`option_id`。若其中一個來源需要查證或核准，其他已就緒的操作仍可繼續。未知外部結果由原待辦查回執。
+
+`ROUTINEKEEL_BINDING_SLOTS` 以 1 至 4 限制同時數，預設 4。同一共用資源的操作遵守原排他規則。切換 `ROUTINEKEEL_BINDING_BATCH_DISABLED=1` 可讓新請求使用循序路徑並覆蓋啟用設定。在途工作依原租約與回執完成或對帳；已安裝版本沿既有更新回復入口。
+
+詳見 [批次能力綁定規格](../../docs/specs/batched-capability-binding/technical.md)。
+
 ### 首次安裝診斷
 
 從目標工作區的啟動器進入 Studio 或底座。Studio 的設計環境可獨立維護，預檢、匯出重驗與實際執行則使用同一工作區的底座 Runtime。比對 `binding_environment` 的工作區、Python 路徑及 `runtime_id` 後，再判斷缺件。

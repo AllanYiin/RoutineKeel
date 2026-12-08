@@ -13,7 +13,14 @@ from jsonschema.exceptions import SchemaError
 from referencing import Registry
 from referencing.exceptions import Unresolvable
 from routinekeel_contracts.base_steps import MODEL_STEPS
-from routinekeel_contracts.graph import COLLECTION_COMBINE, COLLECTION_PREFIX_SUM, ForEach, GraphPort, Repeat, Task
+from routinekeel_contracts.graph import (
+    COLLECTION_COMBINE,
+    COLLECTION_PREFIX_SUM,
+    ForEach,
+    GraphPort,
+    Repeat,
+    Task,
+)
 from routinekeel_contracts.graph_validator import compatible, validate_blueprint
 
 from ..runtime import FlowError, digest
@@ -21,6 +28,7 @@ from .base_steps import LOCAL_STEPS
 from .collection_arithmetic import validate_arithmetic_task
 from .collection_bridge import BRIDGES, PACK_ITEMS, PROJECT_ITEMS, validate_bridge
 from .controls import PREDICATE_CAPABILITY, validate_predicate_task
+from .portable import binding_inventory
 from .records import CAPABILITY as RECORD_CAPABILITY
 from .records import validate_mapping
 
@@ -83,7 +91,8 @@ def read_host_inventory(workspace, *, refresh=True, local_files_only=False):
             unavailable("工具清冊已過期，請由宿主重新取得。", observation_status="expired")
         if data.get("status") in {"unavailable", "unauthorized"}:
             unavailable("宿主已設定的 MCP 來源目前無法使用。", observation_status=data["status"],
-                        source_observations=data.get("source_observations", {}))
+                        source_observations=data.get("source_observations", {}),
+                        observation_metrics=data.get("observation_metrics", {}))
         return data
     except (OSError, TypeError, KeyError, ValueError):
         unavailable("無法讀取有效的宿主能力目錄。")
@@ -105,6 +114,8 @@ def capability_observation(workspace, *, refresh=True):
         gap = _host_observation_gap(scope, error.details.get("observation_status", "invalid"))
         if sources := error.details.get("source_observations"):
             gap["source_observations"] = sources
+        if metrics := error.details.get("observation_metrics"):
+            gap["observation_metrics"] = metrics
         return {}, gap
     except (TypeError, ValueError):
         return {}, _host_observation_gap(scope, "invalid")
@@ -121,6 +132,7 @@ def capability_observation(workspace, *, refresh=True):
         "observed_at": data.get("observed_at"),
         "expires_at": data["expires_at"],
         **({"source_observations": data["source_observations"]} if "source_observations" in data else {}),
+        **({"observation_metrics": data["observation_metrics"]} if "observation_metrics" in data else {}),
     }
 
 
@@ -439,6 +451,7 @@ def resolve_task(node, workspace, *, offline=False, catalog=None):
     return {**description, "fingerprint": digest(description)}
 
 
+@binding_inventory()
 def resolve_graph(payload, workspace, *, offline=False, admission=None, allow_waiting=False, planning_search=None,
                   require_model_measurement=False, tool_snapshot=None):
     from .locking import read_lock

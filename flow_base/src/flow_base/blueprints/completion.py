@@ -3,8 +3,14 @@
 import re
 from datetime import UTC, datetime
 from functools import cache
+from time import perf_counter_ns
 from zipfile import BadZipFile
 
+from ..graph.portable import (
+    binding_batch_enabled,
+    binding_batch_rollback,
+    binding_inventory,
+)
 from ..runtime import FlowError, digest
 from . import COMPLETION_OPERATIONS
 from .completion_cases import (
@@ -20,6 +26,19 @@ from .completion_store import CompletionStore
 from .source import require
 
 ACTIVE = {"needs_input", "needs_source", "ready_for_trial", "qualifying", "preparing", *RUNNING}
+
+
+def _gap_scope(state, fingerprint, gap):
+    if not binding_batch_enabled() or gap["kind"] != "capability":
+        return digest([state["draft_id"], fingerprint, gap])
+    # Whole-inventory revisions include unrelated tools and incidental
+    # diagnostics. Bind decisions to this work and the evidence for this gap.
+    evidence = {key: value for key, value in gap.items()
+                if key not in {"observation", "candidate_rejections"}}
+    if planning := evidence.get("toolchain_planning"):
+        evidence["toolchain_planning"] = {key: value for key, value in planning.items()
+                                        if key != "observation_id"}
+    return digest([state["work_id"], state["draft_id"], evidence])
 
 
 def _gap(kind, code, location, reason, actions, **details):
@@ -106,6 +125,7 @@ def _capability_gap(item, decision, outcome, choice, refused):
     )
 
 
+@binding_inventory()
 def _preflight(service, state, *, advance_search=False):
     key = state["draft_id"]
     if key is None:
@@ -113,9 +133,16 @@ def _preflight(service, state, *, advance_search=False):
     from ..graph.capabilities import capability_observation
     from ..graph.toolchain_search import PlanningSearch
 
+    started = perf_counter_ns()
+    observation_time = None
+
     @cache
     def tool_snapshot():
-        return capability_observation(service.workspace.root, refresh=not state["offline"])
+        nonlocal observation_time
+        stamp = perf_counter_ns()
+        current = capability_observation(service.workspace.root, refresh=not state["offline"])
+        observation_time = perf_counter_ns() - stamp
+        return current
 
     search = PlanningSearch(
         service.workspace.runtime, state.get("toolchain_searches", {}), advance=advance_search,
@@ -267,13 +294,13 @@ def _preflight(service, state, *, advance_search=False):
             prior = state.get("trial", {})
             if prior.get("outcome") == "failed" and prior.get("key") == scope:
                 gaps.append(_trial_gap(state, prior))
-    for gap in gaps:
-        gap["scope_hash"] = digest([key, report["fingerprint"], gap])
     updated = {
         **state,
         "status": "needs_input" if gaps else "ready_for_trial",
         "gaps": gaps,
     }
+    for gap in gaps:
+        gap["scope_hash"] = _gap_scope(updated, report["fingerprint"], gap)
     if graph is not None:
         from .adapter_development import work_orders
 
@@ -281,6 +308,16 @@ def _preflight(service, state, *, advance_search=False):
         updated["binding_plan"] = binding_options.binding_plan(
             gaps, state.get("binding_selections", {}), decisions.values()
         )
+        if binding_batch_enabled():
+            updated["binding_plan"]["summary"] = binding_options.batch_summary(
+                updated["binding_plan"], gaps, report.get("bindings", {}),
+            )
+            elapsed = perf_counter_ns() - started
+            updated["binding_plan"]["measurements"] = {
+                "observation_ms": observation_time / 1_000_000 if observation_time is not None else None,
+                "preflight_ms": elapsed / 1_000_000,
+                **((report.get("capability_observation") or {}).get("observation_metrics") or {}),
+            }
         updated["adapter_development"] = work_orders(updated, tasks, rules)
         updated["skill_source_findings"] = report.get("skill_source_findings", [])
         review = case_review(rows, gaps, deferred=deferred)
@@ -1272,7 +1309,7 @@ def _drive_completion(service, operation, work_id, payload, request_id, request_
 
 
 def _advance_bindings(service, state, record, *, retry):
-    if not _has_preparation(state):
+    if binding_batch_rollback() or not _has_preparation(state):
         state = _prepare(service, state, record, retry=retry)
         return _qualify(service, state, record, retry=retry)
 
