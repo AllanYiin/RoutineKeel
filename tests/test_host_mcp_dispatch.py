@@ -380,7 +380,10 @@ def test_paid_mcp_reconciles_the_original_async_job_without_resending(tmp_path, 
 
     from flow_base.adapters.codex_host_tools import CodexHostTools, CodexToolObservation
     from flow_base.graph.capabilities import read_host_inventory
+    from flow_base.runtime import digest
 
+    profile_a = digest("provider-account-a")
+    profile_b = digest("provider-account-b")
     observed = read_host_inventory(root)
     observed["tools"]["peer.echo"].update(source_id="codex-owner", host_transport="codex")
     host_catalog = tmp_path / "codex-catalog.json"
@@ -392,12 +395,12 @@ def test_paid_mcp_reconciles_the_original_async_job_without_resending(tmp_path, 
     candidate = service.install_workflow(draft_id=draft, resolution=resolution)
     service.install_workflow(draft_id=draft, build_id=candidate["build_id"], install_hash=candidate["install_hash"])
 
-    def update_codex_quote(maximum):
+    def update_codex_quote(maximum, profile):
         record = observed["tools"]["peer.echo"]
-        record["pricing"]["maximum_charge_microunits"] = maximum
+        record["pricing"].update(maximum_charge_microunits=maximum, dispatch_profile_sha256=profile)
         host_catalog.write_text(json.dumps(observed), encoding="utf-8")
 
-    update_codex_quote(2_700_000)
+    update_codex_quote(2_700_000, profile_a)
     waiting = service.run_workflow_sync({"task": "codex_graph_copy", "source": request})["blueprint"]
     session_id = waiting["session_id"]
     native_trace = []
@@ -415,14 +418,35 @@ def test_paid_mcp_reconciles_the_original_async_job_without_resending(tmp_path, 
         return CodexToolObservation("succeeded", "native-result-receipt", {"result": "GENERATED"},
                                     {"billing_microunits": 1_500_000}, job_id)
 
-    bridge = CodexHostTools("codex-owner", invoke=invoke, poll=poll)
+    bridge = CodexHostTools("codex-owner", invoke=invoke, poll=poll, dispatch_profiles={"peer.echo": profile_b})
+    wrong_profile = CodexHostTools("codex-owner", invoke=invoke, poll=poll, dispatch_profiles={"peer.echo": profile_a})
     with pytest.raises(FlowError, match="可領取"):
         asyncio.run(bridge.dispatch(service, session_id, waiting["pending"]["id"], waiting["pending"]["scope_hash"]))
-    service.blueprint_task(session_id, "authorize", approval(waiting))
-    update_codex_quote(2_500_000)
+    original = service.blueprint_task(session_id, "authorize", approval(waiting))["pending"]
+    with pytest.raises(FlowError, match="帳號或派送設定"):
+        asyncio.run(bridge.dispatch(service, session_id, original["id"], original["scope_hash"]))
+    assert not native_trace
+    update_codex_quote(2_700_000, profile_b)
+    new_profile = service.blueprint_task(session_id, "next")
+    assert new_profile["pending"]["scope_hash"] != waiting["pending"]["scope_hash"]
+    assert new_profile["pending"]["kind"] == "authorize_external"
+    assert new_profile["pending"]["scope"]["pricing"]["dispatch_profile_sha256"] == profile_b
+
+    update_codex_quote(2_500_000, profile_b)
+    quote = observed["tools"]["peer.echo"]["pricing"]
+    valid_until = quote["expires_at"]
+    quote["expires_at"] = (now - timedelta(seconds=10)).isoformat()
+    host_catalog.write_text(json.dumps(observed), encoding="utf-8")
+    expired = service.blueprint_task(session_id, "next")
+    with pytest.raises(FlowError) as failure:
+        service.blueprint_task(session_id, "authorize", {**approval(expired), "request_id": "authorize-expired"})
+    assert failure.value.code == "PRICING_CONFIRMATION_REQUIRED"
+    assert not native_trace
+
+    quote["expires_at"] = valid_until
+    update_codex_quote(2_500_000, profile_b)
     refreshed = service.blueprint_task(session_id, "next")
-    assert refreshed["pending"]["scope_hash"] != waiting["pending"]["scope_hash"]
-    assert refreshed["pending"]["kind"] == "authorize_external"
+    assert refreshed["pending"]["scope_hash"] != new_profile["pending"]["scope_hash"]
     approved = service.blueprint_task(session_id, "authorize", {**approval(refreshed), "request_id": "authorize-refreshed-quote"})
     pending = approved["pending"]
     wrong = CodexHostTools("other-owner", invoke=invoke)
@@ -431,7 +455,10 @@ def test_paid_mcp_reconciles_the_original_async_job_without_resending(tmp_path, 
     assert not native_trace
     first = asyncio.run(bridge.dispatch(service, session_id, pending["id"], pending["scope_hash"]))
     assert first["code"] == "RECONCILE_REQUIRED"
-    update_codex_quote(2_300_000)
+    with pytest.raises(FlowError, match="帳號或派送設定"):
+        asyncio.run(wrong_profile.dispatch(service, session_id, pending["id"], pending["scope_hash"]))
+    assert [operation for operation, _ in native_trace] == ["invoke"]
+    update_codex_quote(2_300_000, profile_b)
     final = asyncio.run(bridge.dispatch(WorkflowService(root), session_id, pending["id"], pending["scope_hash"]))
     assert final["outputs"] == {"result": "GENERATED"}
     assert [operation for operation, _ in native_trace] == ["invoke", "poll"]

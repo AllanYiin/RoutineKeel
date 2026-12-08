@@ -9,7 +9,7 @@ from ..blueprints.sessions import Assets, refs
 from ..blueprints.source import require
 from ..graph.capabilities import live_tool
 from ..graph.external import read_submission, record_observation, record_submission
-from ..graph.pricing import quote_settled, require_current_price
+from ..graph.pricing import is_dispatch_profile_digest, quote_settled, require_current_price
 from ..graph.session import checked_value
 from ..runtime import FlowError, digest
 from .host_dispatch import _reconcile, dispatch_remaining, pending_dispatch, record_expired_dispatch
@@ -33,12 +33,17 @@ class CodexHostTools:
     job ID and may only read that job. Neither is supplied in model tool input.
     """
 
-    def __init__(self, source_id, *, invoke, poll=None):
+    def __init__(self, source_id, *, invoke, poll=None, dispatch_profiles=None):
         require(isinstance(source_id, str) and 1 <= len(source_id) <= 200
                 and callable(invoke) and (poll is None or callable(poll)), "Codex 宿主工具連線無效。")
+        require(dispatch_profiles is None or isinstance(dispatch_profiles, dict) and all(
+            isinstance(tool, str) and tool and is_dispatch_profile_digest(profile)
+            for tool, profile in dispatch_profiles.items()
+        ), "Codex 宿主派送設定指紋無效。")
         self.source_id = source_id
         self.invoke = invoke
         self.poll = poll
+        self.dispatch_profiles = dict(dispatch_profiles or {})
 
     async def dispatch(self, service, session_id, task_id, scope_hash):
         require(isinstance(scope_hash, str) and scope_hash, "請提供原待辦的範圍識別。")
@@ -58,6 +63,12 @@ class CodexHostTools:
         paid = bool(scope.get("pricing") or resources.get("cost_micro_usd", 0) or record.get("payment_required"))
         if paid:
             require(scope.get("pricing") and task["kind"] == "external", "付費待辦須有適用的核准與費率。")
+            if scope["pricing"].get("dispatch_profile_sha256") != self.dispatch_profiles.get(scope["tool"]):
+                raise FlowError(
+                    "CODEX_HOST_CONNECTION_REQUIRED",
+                    "目前的帳號或派送設定與原核准範圍不符，請沿原設定核對待辦。",
+                    tool=scope["tool"],
+                )
         contract = digest({key: value for key, value in record.items() if key != "pricing"}) if scope.get("payment_required") else digest(record)
 
         if task.get("claimed"):
