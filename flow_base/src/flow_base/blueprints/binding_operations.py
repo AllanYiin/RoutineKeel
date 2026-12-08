@@ -1,9 +1,8 @@
 """Persistent, scoped operations for blueprint binding workers."""
 
 import json
-import os
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from contextlib import closing
 from dataclasses import dataclass
 
@@ -131,7 +130,7 @@ class BindingOperations:
             )
             return BindingLease(operation_id, generation)
 
-    def finish(self, lease, *, succeeded, result):
+    def finish(self, lease, *, succeeded, result, duration_ms=None):
         with closing(self.runtime.connect()) as db, db:
             updated = db.execute(
                 """UPDATE binding_operations SET status = ?, result = ?, lease_expires = NULL
@@ -149,6 +148,7 @@ class BindingOperations:
             append_receipt(db, **scope, status="committed", parent_receipt_ids=[intent["receipt_id"]] if intent else (),
                            evidence={"operation_id": lease.operation_id, "generation": lease.generation,
                                      "scope_hash": row["scope_hash"], "result_sha256": digest(result),
+                                     **({"duration_ms": duration_ms} if duration_ms is not None else {}),
                                      "result_status": "succeeded" if succeeded else "failed"})
 
     def results(self):
@@ -174,13 +174,18 @@ class BindingOperations:
 
     def run(self, jobs, *, slots=None, retry_failed=False):
         """Run a bounded batch and return available results in registration order."""
+        from ..graph.portable import (
+            binding_batch_enabled,
+            binding_batch_rollback,
+            binding_slots,
+        )
+
         if not jobs:
             return {}
         if slots is None:
-            configured = os.environ.get("ROUTINEKEEL_BINDING_SLOTS", "4")
-            if configured not in {"1", "2", "3", "4"}:
-                raise FlowError("INVALID_CONFIGURATION", "ROUTINEKEEL_BINDING_SLOTS 必須為 1 到 4。")
-            slots = int(configured)
+            slots = binding_slots()
+        if type(slots) is not int or not 1 <= slots <= 4:
+            raise FlowError("INVALID_CONFIGURATION", "綁定作業槽須為 1 到 4。")
         self.register([operation for operation, _action, _check in jobs])
 
         def execute(job):
@@ -188,33 +193,81 @@ class BindingOperations:
             lease = self.claim(operation.id, slots=slots, retry_failed=retry_failed, lease_seconds=300)
             if lease is None:
                 return False
+            started = time.perf_counter_ns()
             try:
                 result = action()
             except FlowError as exc:
-                self.finish(lease, succeeded=False, result={"operation_error": exc.as_dict()["error"]})
+                self.finish(lease, succeeded=False, result={"operation_error": exc.as_dict()["error"]},
+                            duration_ms=(time.perf_counter_ns() - started) / 1_000_000)
                 return True
             except (OSError, ValueError) as exc:
                 error = FlowError(
                     "TOOLCHAIN_PREPARATION_BLOCKED", "無法安全完成綁定子工作。",
                     reason=redact(str(exc)), kind=operation.kind,
                 )
-                self.finish(lease, succeeded=False, result={"operation_error": error.as_dict()["error"]})
+                self.finish(lease, succeeded=False, result={"operation_error": error.as_dict()["error"]},
+                            duration_ms=(time.perf_counter_ns() - started) / 1_000_000)
                 return True
-            self.finish(lease, succeeded=succeeded(result), result=result)
+            self.finish(lease, succeeded=succeeded(result), result=result,
+                        duration_ms=(time.perf_counter_ns() - started) / 1_000_000)
             return True
 
-        remaining = list(jobs)
-        while remaining:
-            concurrent = [job for job in remaining if job[0].resource_key is None]
-            exclusive = [job for job in remaining if job[0].resource_key is not None]
-            ran = []
-            if concurrent:
-                with ThreadPoolExecutor(max_workers=min(slots, len(concurrent))) as pool:
-                    ran.extend(zip(concurrent, pool.map(execute, concurrent), strict=True))
-            ran.extend((job, execute(job)) for job in exclusive)
-            remaining = [job for job, claimed in ran if not claimed]
-            if len(remaining) == len(ran):
-                break
+        if binding_batch_enabled():
+            self._run_ready(jobs, execute, slots)
+        else:
+            remaining = list(jobs)
+            while remaining:
+                parallel = [] if binding_batch_rollback() else [
+                    job for job in remaining if job[0].resource_key is None
+                ]
+                if parallel:
+                    with ThreadPoolExecutor(max_workers=min(slots, len(parallel))) as pool:
+                        claimed = dict(zip((job[0].id for job in parallel), pool.map(execute, parallel), strict=True))
+                else:
+                    claimed = {}
+                deferred = []
+                for job in remaining:
+                    identifier = job[0].id
+                    ran = claimed[identifier] if identifier in claimed else execute(job)
+                    if not ran:
+                        deferred.append(job)
+                if len(deferred) == len(remaining):
+                    break
+                remaining = deferred
         requested = {operation.id for operation, _action, _check in jobs}
         return {row["operation_id"]: row["result"] for row in self.results()
                 if row["operation_id"] in requested and row["result"] is not None}
+
+    @staticmethod
+    def _run_ready(jobs, execute, slots):
+        waiting, deferred = list(jobs), []
+        active = {}
+        resources = set()
+        with ThreadPoolExecutor(max_workers=slots) as pool:
+            while waiting or active:
+                blocked = []
+                for job in waiting:
+                    resource = job[0].resource_key
+                    if len(active) == slots or resource in resources:
+                        blocked.append(job)
+                        continue
+                    active[pool.submit(execute, job)] = job
+                    if resource is not None:
+                        resources.add(resource)
+                waiting = blocked
+                if not active:
+                    break
+                completed, _ = wait(active, return_when=FIRST_COMPLETED)
+                progressed = False
+                for future in completed:
+                    job = active.pop(future)
+                    resources.discard(job[0].resource_key)
+                    if future.result():
+                        progressed = True
+                    else:
+                        deferred.append(job)
+                # A finished operation can unblock dependencies or release a
+                # slot held by another runner. Failed claims alone do not spin.
+                if progressed:
+                    waiting.extend(deferred)
+                    deferred.clear()

@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 390" role="img" aria-labelledby="title desc">
+  <title id="title">角色短影音製作的安裝進度畫面</title>
+  <desc id="desc">上方列出目前卡點，中間顯示檢查連線的主動作，底部可查看接線和驗證進度。</desc>
+  <rect width="900" height="390" rx="14" fill="#f3f7fc"/>
+  <rect x="28" y="23" width="844" height="342" rx="14" fill="#fff" stroke="#a8bbcb"/>
+  <g fill="#14283f" font-family="Microsoft JhengHei, Noto Sans CJK TC, sans-serif">
+    <text x="55" y="69" font-size="27" font-weight="700">角色短影音製作</text>
+    <text x="55" y="101" font-size="16">補齊接線　→　底座安裝　→　實跑補驗</text>
+    <rect x="55" y="122" width="790" height="88" rx="8" fill="#fff2d2" stroke="#bc8a35"/>
+    <text x="75" y="155" font-size="19" font-weight="700" fill="#613d07">RoutineKeel 尚未取得可用連線</text>
+    <text x="75" y="184" font-size="16">請先確認工作所需的 ChatGPT、Akool 和 ElevenLabs。</text>
+    <rect x="55" y="231" width="156" height="46" rx="7" fill="#135394"/>
+    <text x="133" y="260" font-size="17" font-weight="700" fill="#fff" text-anchor="middle">檢查連線</text>
+    <path d="M55 298H845" stroke="#c5d3df"/>
+    <text x="55" y="332" font-size="16">4 處外部工具，7 處本機檢查。成品驗收於安裝後進行。</text>
+    <text x="845" y="332" font-size="16" fill="#135394" text-anchor="end">展開詳細進度</text>
+  </g>
+</svg>

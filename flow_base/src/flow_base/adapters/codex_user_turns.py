@@ -21,6 +21,11 @@ class CodexUserTurns:
         with self._lock:
             return self._user_turn
 
+    def owns_active_turn(self, thread_id, turn_id):
+        with self._lock:
+            return (thread_id == self.thread_id and turn_id == self._turn_id
+                    and self._user_turn is not None)
+
     def observe(self, notification):
         method = notification.get("method")
         params = notification.get("params")
@@ -50,7 +55,8 @@ class CodexUserTurns:
             text = "\n".join(part["text"] for part in content if isinstance(part, dict)
                              and part.get("type") == "text" and isinstance(part.get("text"), str))
             try:
-                user_turn = UserTurn(self.thread_id, item.get("id"), text)
+                user_turn = UserTurn(self.thread_id, item.get("id"), text,
+                                     codex_thread_id=self.thread_id)
             except FlowError:
                 return
             if user_turn.user_event_id not in self._seen_user_events:

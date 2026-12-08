@@ -186,7 +186,8 @@ def _submit_workflow(service, request, *, planned_result=None, workflow_tool=Non
         output=output, overrides=request.overrides, offline=request.offline,
         spec_hash=planned.execution_spec_hash, idempotency_key=request.idempotency_key,
         conversation_case=(
-            {key: case[key] for key in ("case_id", "intent", "work_id", "active_user_event_id")}
+            {key: case[key] for key in ("case_id", "intent", "work_id", "active_user_event_id", "codex_thread_id")
+             if key in case}
             if case else None
         ), workflow_tool=workflow_tool)
     return SubmitResult(execution_id=row['execution_id'], receipt_id=row['receipt_id'], status=row['status'],

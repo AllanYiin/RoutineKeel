@@ -9,6 +9,7 @@ from time import perf_counter_ns
 import pytest
 from flow_base.adapters.host_dispatch import dispatch_mcp
 from flow_base.core.service import WorkflowService
+from flow_base.runtime import FlowError
 from test_graph_builder import data_graph, import_graph
 
 REFERENCE_TEXT = " ".join(f"EVIDENCE-{index:02d}" for index in range(24))
@@ -25,6 +26,7 @@ from pathlib import Path
 
 journal = Path(sys.argv[1])
 advertised = sys.argv[2] == "advertise"
+paid = sys.argv[2] == "paid"
 evidence = json.loads(sys.argv[3]) if len(sys.argv) > 3 else {}
 with journal.with_suffix(".starts").open("a", encoding="utf-8") as start:
     start.write(str(__import__("os").getpid()) + "\\n")
@@ -52,7 +54,17 @@ for line in sys.stdin:
                     tool["outputSchema"] = {**schema, "properties": {**schema["properties"],
                                                                       "new_field": {"type": "string"}}}
             result = {"tools": [tool]}
+            if paid:
+                result["tools"].append({"name": "inspect", "inputSchema": {"type": "object", "required": ["id"],
+                                       "properties": {"id": {"type": "string"}}}})
         case "tools/call":
+            if paid and params["name"] == "inspect":
+                assert params["arguments"] == {"id": "provider-job"}
+                output = {"data": {"task": "provider-job", "status": "done", "contents": [{"text": "GENERATED"}]},
+                          "billing": {"charged": 1_500_000, "id": "provider-receipt", "currency": "CREDITS"}}
+                result = {"content": [{"type": "text", "text": json.dumps(output)}]}
+                print(json.dumps({"jsonrpc": "2.0", "id": request["id"], "result": result}), flush=True)
+                continue
             text = params["arguments"]["source"]
             assert len(params["_meta"]["routinekeel/idempotencyKey"]) == 64
             with journal.open("a", encoding="utf-8") as file:
@@ -61,7 +73,9 @@ for line in sys.stdin:
                 break
             if text == "drift-after":
                 journal.with_suffix(".drift").touch()
-            if text == "error":
+            if paid:
+                result = {"content": [], "structuredContent": {"data": {"task": "provider-job"}}}
+            elif text == "error":
                 result = {"isError": True, "content": [{"type": "text", "text": "tool refused"}]}
             elif text == "input-required":
                 result = {"resultType": "input_required", "requestState": "pending"}
@@ -268,6 +282,186 @@ def echo_configuration(tmp_path, *, advertised=True, evidence=False):
         grant["output_mapping"].update({field: field for field in EVIDENCE_FIELDS})
     config.write_text(json.dumps({"version": 1, "sources": {"peer": source}}), encoding="utf-8")
     return config, journal
+
+
+def test_paid_mcp_reconciles_the_original_async_job_without_resending(tmp_path, monkeypatch):
+    from datetime import UTC, datetime, timedelta
+    from hashlib import sha256
+
+    import httpx2
+    from flow_base.adapters import host_mcp_assets
+    from test_graph_review_external import approval
+
+    root = tmp_path / "workspace"
+    root.mkdir()
+    config, journal = echo_configuration(tmp_path, advertised=False)
+    document = json.loads(config.read_bytes())
+    source = document["sources"]["peer"]
+    source["args"][-1] = "paid"
+    now = datetime.now(UTC)
+    source["grants"]["echo"].update(
+        side_effect="external", network=True, payment_required=True,
+        result_schema={"type": "object", "required": ["data"], "properties": {"data": {"type": "object"}}},
+        output_mapping={"result": ["data", "contents", 0, "text"]},
+        pricing={"currency": "CREDITS", "unit": "job", "plan": "fixture", "unit_amount_microunits": 1_500_000,
+                 "maximum_charge_microunits": 2_000_000, "source": "https://example.test/price",
+                 "observed_at": (now - timedelta(minutes=1)).isoformat(),
+                 "expires_at": (now + timedelta(minutes=10)).isoformat()},
+        billing_result={"receipt_id": ["billing", "id"], "billing_microunits": ["billing", "charged"],
+                        "currency": ["billing", "currency"]},
+        async_result={"job_id": ["data", "task"], "status_tool": "inspect", "status_argument": "id",
+                      "status_field": ["data", "status"],
+                      "succeeded": "done", "failed": "failed"},
+    )
+    source["grants"]["inspect"] = {
+        "allowed": True, "side_effect": "none", "result_format": "json_text",
+        "result_schema": {"type": "object", "required": ["data", "billing"]},
+    }
+    config.write_text(json.dumps(document), encoding="utf-8")
+    monkeypatch.delenv("ROUTINEKEEL_HOST_CATALOG", raising=False)
+    monkeypatch.setenv("ROUTINEKEEL_HOST_SOURCES", str(config))
+
+    graph = data_graph()
+    node = graph["nodes"][1]
+    node.update(capability="peer.echo", side_effect="external")
+    graph.update(nodes=[node], outputs={"result": "artifact://copy/result"})
+    graph["quality_contract"]["golden_cases"] = [{
+        "inputs": {"text": "fixture"}, "expected": {"result": "FIXTURE"},
+        "replies": [{"step": "copy", "kind": "authorize_external"},
+                    {"step": "copy", "kind": "external", "outputs": {"result": "FIXTURE"},
+                     "usage": {"model_calls": 0, "cost_micro_usd": 0, "billing_microunits": 1_500_000}}],
+    }]
+    service, draft, resolution = import_graph(root, graph)
+    candidate = service.install_workflow(draft_id=draft, resolution=resolution)
+    assert candidate["status"] == "verified", candidate
+    service.install_workflow(draft_id=draft, build_id=candidate["build_id"], install_hash=candidate["install_hash"])
+    request = root / "input.json"
+    request.write_text(json.dumps({"inputs": {"text": "generate"}}), encoding="utf-8")
+    waiting = service.run_workflow_sync({"task": "graph_copy", "source": request})["blueprint"]
+    session_id = waiting["session_id"]
+    with pytest.raises(FlowError, match="可領取"):
+        asyncio.run(dispatch_mcp(service, session_id, waiting["pending"]["id"]))
+    assert not journal.exists()
+    approved = service.blueprint_task(session_id, "authorize", approval(waiting))
+    task_id = approved["pending"]["id"]
+
+    first = asyncio.run(dispatch_mcp(service, session_id, task_id))
+    assert first["code"] == "RECONCILE_REQUIRED"
+    settled = asyncio.run(dispatch_mcp(WorkflowService(root), session_id, task_id))
+    assert settled["outputs"] == {"result": "GENERATED"}
+    assert settled["nodes"]["copy"]["usage"]["billing_microunits"] == 1_500_000
+    assert journal.read_text(encoding="utf-8").splitlines() == ["generate"]
+
+    file_bytes = b"\x89PNG\r\n\x1a\nexample-result"
+    target_requests = []
+
+    async def media_endpoint(request):
+        target_requests.append(request.url.host)
+        return httpx2.Response(200, headers={"content-type": "image/png"}, stream=httpx2.ByteStream(file_bytes))
+
+    raw_client = httpx2.AsyncClient
+    monkeypatch.setattr(host_mcp_assets, "AsyncClient", lambda **options: raw_client(
+        **options, transport=httpx2.MockTransport(media_endpoint),
+    ))
+    ports = {"cover": {"type": "file", "format": "png"}}
+    downloads = host_mcp_assets.asset_downloads({
+        "network": True, "asset_downloads": {"cover": {"hosts": ["media.example.test"], "max_bytes": 1024}},
+    }, ports)
+    with pytest.raises(FlowError, match="超出已核准的來源"):
+        asyncio.run(host_mcp_assets.materialize_media(root, {"cover": "https://example.test/image.png"}, ports, downloads))
+    assert not target_requests
+    values = asyncio.run(host_mcp_assets.materialize_media(
+        root, {"cover": "https://media.example.test/image.png?signature=test"}, ports, downloads,
+    ))
+    assert target_requests == ["media.example.test"]
+    assert values["cover"] == f"asset:{sha256(file_bytes).hexdigest()}.png"
+    assert host_mcp_assets.Assets(service.workspace.runtime).resolve(values["cover"]).read_bytes() == file_bytes
+
+    from flow_base.adapters.codex_host_tools import CodexHostTools, CodexToolObservation
+    from flow_base.graph.capabilities import read_host_inventory
+    from flow_base.runtime import digest
+
+    profile_a = digest("provider-account-a")
+    profile_b = digest("provider-account-b")
+    observed = read_host_inventory(root)
+    observed["tools"]["peer.echo"].update(source_id="codex-owner", host_transport="codex")
+    host_catalog = tmp_path / "codex-catalog.json"
+    host_catalog.write_text(json.dumps(observed), encoding="utf-8")
+    monkeypatch.setenv("ROUTINEKEEL_HOST_CATALOG", str(host_catalog))
+    monkeypatch.delenv("ROUTINEKEEL_HOST_SOURCES")
+    graph["workflow"]["id"] = "codex_graph_copy"
+    service, draft, resolution = import_graph(root, graph)
+    candidate = service.install_workflow(draft_id=draft, resolution=resolution)
+    service.install_workflow(draft_id=draft, build_id=candidate["build_id"], install_hash=candidate["install_hash"])
+
+    def update_codex_quote(maximum, profile):
+        record = observed["tools"]["peer.echo"]
+        record["pricing"].update(maximum_charge_microunits=maximum, dispatch_profile_sha256=profile)
+        host_catalog.write_text(json.dumps(observed), encoding="utf-8")
+
+    update_codex_quote(2_700_000, profile_a)
+    waiting = service.run_workflow_sync({"task": "codex_graph_copy", "source": request})["blueprint"]
+    session_id = waiting["session_id"]
+    native_trace = []
+
+    async def invoke(operation):
+        assert operation["provider_tool"] == "echo" and operation["arguments"] == {"source": "generate"}
+        assert operation["billing_scope"]["pricing"]["maximum_charge_microunits"] == 2_500_000
+        native_trace.append(("invoke", operation["idempotency_key"]))
+        return CodexToolObservation("pending", "native-submit-receipt", job_id="native-job")
+
+    async def poll(operation, job_id):
+        assert job_id == "native-job"
+        assert operation["billing_scope"]["pricing"]["maximum_charge_microunits"] == 2_500_000
+        native_trace.append(("poll", operation["idempotency_key"]))
+        return CodexToolObservation("succeeded", "native-result-receipt", {"result": "GENERATED"},
+                                    {"billing_microunits": 1_500_000}, job_id)
+
+    bridge = CodexHostTools("codex-owner", invoke=invoke, poll=poll, dispatch_profiles={"peer.echo": profile_b})
+    wrong_profile = CodexHostTools("codex-owner", invoke=invoke, poll=poll, dispatch_profiles={"peer.echo": profile_a})
+    with pytest.raises(FlowError, match="可領取"):
+        asyncio.run(bridge.dispatch(service, session_id, waiting["pending"]["id"], waiting["pending"]["scope_hash"]))
+    original = service.blueprint_task(session_id, "authorize", approval(waiting))["pending"]
+    with pytest.raises(FlowError, match="帳號或派送設定"):
+        asyncio.run(bridge.dispatch(service, session_id, original["id"], original["scope_hash"]))
+    assert not native_trace
+    update_codex_quote(2_700_000, profile_b)
+    new_profile = service.blueprint_task(session_id, "next")
+    assert new_profile["pending"]["scope_hash"] != waiting["pending"]["scope_hash"]
+    assert new_profile["pending"]["kind"] == "authorize_external"
+    assert new_profile["pending"]["scope"]["pricing"]["dispatch_profile_sha256"] == profile_b
+
+    update_codex_quote(2_500_000, profile_b)
+    quote = observed["tools"]["peer.echo"]["pricing"]
+    valid_until = quote["expires_at"]
+    quote["expires_at"] = (now - timedelta(seconds=10)).isoformat()
+    host_catalog.write_text(json.dumps(observed), encoding="utf-8")
+    expired = service.blueprint_task(session_id, "next")
+    with pytest.raises(FlowError) as failure:
+        service.blueprint_task(session_id, "authorize", {**approval(expired), "request_id": "authorize-expired"})
+    assert failure.value.code == "PRICING_CONFIRMATION_REQUIRED"
+    assert not native_trace
+
+    quote["expires_at"] = valid_until
+    update_codex_quote(2_500_000, profile_b)
+    refreshed = service.blueprint_task(session_id, "next")
+    assert refreshed["pending"]["scope_hash"] != new_profile["pending"]["scope_hash"]
+    approved = service.blueprint_task(session_id, "authorize", {**approval(refreshed), "request_id": "authorize-refreshed-quote"})
+    pending = approved["pending"]
+    wrong = CodexHostTools("other-owner", invoke=invoke)
+    with pytest.raises(FlowError, match="原本觀測"):
+        asyncio.run(wrong.dispatch(service, session_id, pending["id"], pending["scope_hash"]))
+    assert not native_trace
+    first = asyncio.run(bridge.dispatch(service, session_id, pending["id"], pending["scope_hash"]))
+    assert first["code"] == "RECONCILE_REQUIRED"
+    with pytest.raises(FlowError, match="帳號或派送設定"):
+        asyncio.run(wrong_profile.dispatch(service, session_id, pending["id"], pending["scope_hash"]))
+    assert [operation for operation, _ in native_trace] == ["invoke"]
+    update_codex_quote(2_300_000, profile_b)
+    final = asyncio.run(bridge.dispatch(WorkflowService(root), session_id, pending["id"], pending["scope_hash"]))
+    assert final["outputs"] == {"result": "GENERATED"}
+    assert [operation for operation, _ in native_trace] == ["invoke", "poll"]
+    assert len({key for _, key in native_trace}) == 1
 
 
 @pytest.mark.parametrize("fault", ["drift", "disconnect"])

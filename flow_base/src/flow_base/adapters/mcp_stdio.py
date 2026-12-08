@@ -24,7 +24,8 @@ SUBMISSION_ERRORS = {
 }
 
 
-def create_server(workspace: Path | str, *, user_turn_source=None, workflow_tools=False, named_workflow_tools=False):
+def create_server(workspace: Path | str, *, user_turn_source=None, workflow_tools=False,
+                  named_workflow_tools=False, codex_host_tools=None):
     try:
         from mcp.server import MCPServer
     except ImportError as exc:
@@ -32,6 +33,8 @@ def create_server(workspace: Path | str, *, user_turn_source=None, workflow_tool
 
     service = WorkflowService(workspace, user_turn_source=user_turn_source)
     studio = StudioBridge(service.workspace.root)
+    if codex_host_tools is not None and user_turn_source is None:
+        raise FlowError('INVALID_CONFIGURATION', 'Codex 派送須使用同一宿主的原生使用者事件。')
 
     @asynccontextmanager
     async def lifespan(server):
@@ -173,6 +176,21 @@ def create_server(workspace: Path | str, *, user_turn_source=None, workflow_tool
         """Read the next pinned task, claim an external action, submit evidence, or revise a step."""
         return result(lambda: service.blueprint_task(session_id, operation, payload))
 
+    if codex_host_tools is not None:
+        @server.tool()
+        async def dispatch_codex_task(session_id: str, task_id: str, scope_hash: str) -> dict:
+            """Dispatch the exact authorized pending task using this owning Codex host."""
+            if error := product_upgrade_error(service.workspace.root):
+                return {'ok': False, 'error': {**error, 'error_id': None}}
+            try:
+                with studio.activate():
+                    dispatched = await codex_host_tools.dispatch(service, session_id, task_id, scope_hash)
+                return {'ok': True, 'result': dispatched}
+            except FlowError as exc:
+                return {'ok': False, 'error': {'code': exc.code,
+                        'message': explain_exception(exc)['user_message'],
+                        'error_id': getattr(exc, 'error_id', None)}}
+
     @server.tool()
     def preview_workflow_update(archive: str, workflow_id: str | None = None) -> dict:
         """Inspect a user-provided workflow ZIP inside the workspace, without running its code."""
@@ -264,6 +282,7 @@ def create_server(workspace: Path | str, *, user_turn_source=None, workflow_tool
     return server
 
 
-def run_stdio(workspace: Path | str, *, user_turn_source=None, workflow_tools=False, named_workflow_tools=False) -> None:
+def run_stdio(workspace: Path | str, *, user_turn_source=None, workflow_tools=False,
+              named_workflow_tools=False, codex_host_tools=None) -> None:
     create_server(workspace, user_turn_source=user_turn_source, workflow_tools=workflow_tools,
-                  named_workflow_tools=named_workflow_tools).run(transport='stdio')
+                  named_workflow_tools=named_workflow_tools, codex_host_tools=codex_host_tools).run(transport='stdio')

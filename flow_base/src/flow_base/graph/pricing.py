@@ -1,9 +1,14 @@
 """Trusted rate observations for workflow review and runtime approval."""
 
+import re
 from datetime import UTC, datetime
 from urllib.parse import urlsplit, urlunsplit
 
 from ..runtime import FlowError, digest
+
+
+def is_dispatch_profile_digest(value):
+    return isinstance(value, str) and re.fullmatch(r"[a-f0-9]{64}", value) is not None
 
 
 def pricing_observation(record):
@@ -16,6 +21,7 @@ def pricing_observation(record):
         source = urlsplit(pricing["source"])
         charge = pricing["unit_amount_microunits"]
         maximum = pricing.get("maximum_charge_microunits")
+        dispatch_profile = pricing.get("dispatch_profile_sha256")
         values = {key: pricing[key] for key in ("currency", "unit", "plan")}
         if (
             observed.tzinfo is None
@@ -27,6 +33,7 @@ def pricing_observation(record):
             or type(charge) is not int
             or charge <= 0
             or (maximum is not None and (type(maximum) is not int or maximum <= 0))
+            or (dispatch_profile is not None and not is_dispatch_profile_digest(dispatch_profile))
             or any(
                 not isinstance(value, str) or not 0 < len(value) <= 100
                 for value in values.values()
@@ -40,10 +47,25 @@ def pricing_observation(record):
             "observed_at": observed.astimezone(UTC).isoformat(),
             "expires_at": expires.astimezone(UTC).isoformat(),
             **({"maximum_charge_microunits": maximum} if maximum is not None else {}),
+            **({"dispatch_profile_sha256": dispatch_profile} if dispatch_profile is not None else {}),
         }
         return {**result, "status": "observed", "pricing_sha256": digest(result)}
     except (KeyError, TypeError, ValueError, AttributeError):
         return {"status": "unknown"}
+
+
+def current_codex_price(workspace, binding):
+    """Read the owning tool's current quote independently of the installed binding."""
+    from .capabilities import live_tool
+
+    try:
+        record = live_tool(workspace, binding["tool"], binding["version"])
+    except FlowError:
+        return {"status": "unknown"}
+    for key in ("source_id", "provider_tool", "host_transport"):
+        if record.get(key) != binding.get(key):
+            return {"status": "unknown"}
+    return pricing_observation(record) or {"status": "unknown"}
 
 
 def require_current_price(scope):

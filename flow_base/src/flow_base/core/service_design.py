@@ -170,7 +170,7 @@ def blueprint_task(service, session_id, operation='next', payload=None):
                 from .conversation_cases import require_session_case
 
                 require_session_case(service, snapshot)
-            if operation in {"authorize", "decline"} or (operation == "complete" and human):
+            if operation in {"authorize", "authorize_batch", "decline"} or (operation == "complete" and human):
                 from .conversation_cases import cases_for, require_session_case
                 require_session_case(service, snapshot)
                 payload = dict(payload or {})
@@ -181,7 +181,7 @@ def blueprint_task(service, session_id, operation='next', payload=None):
                     payload["evidence"] = evidence
                 text = evidence.get("user_text") if human else payload.get("user_text")
                 proof = cases_for(service).attest("workflow_task." + operation, session_id, payload, text,
-                                                  affirmative=operation in {"authorize", "complete"})
+                                                  affirmative=operation in {"authorize", "authorize_batch", "complete"})
                 if human:
                     payload["evidence"] = {**evidence, "host_review": proof}
                 else:
@@ -227,7 +227,7 @@ def blueprint_task(service, session_id, operation='next', payload=None):
                             return {**session.interact("status", {}), "rebind_approval": scope}
         if operation == "progress":
             return graph_progress_page(session.id, snapshot, payload or {})
-        if operation in {"status","cancel"}:
+        if operation in {"status", "cancel", "preview_authorizations"}:
             return session.interact(operation,payload or {})
     with package_lock(service.workspace):
         ensure_no_pending(service.workspace)

@@ -2,18 +2,28 @@
 
 import asyncio
 import json
+import os
+import re
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from filelock import FileLock, Timeout
 
 from ..graph.capabilities import unavailable
+from ..graph.portable import (
+    binding_batch_enabled,
+    binding_batch_rollback,
+    binding_slots,
+)
 from ..outputs import reject_links
 from ..runtime import FlowError, atomic_json, digest
 
 
-async def observe_tools(client, grants, *, validity_seconds=300, source_id=None, routes=None, launch_hash=None):
+async def observe_tools(client, grants, *, validity_seconds=300, source_id=None, routes=None,
+                        launch_hash=None, deadline=None, allow_partial=False, page_requested=None):
     """grants belong to the embedding host; no blueprint input can add an entry."""
     if not 1 <= validity_seconds <= 3600:
         raise ValueError("invalid observation lifetime")
@@ -37,8 +47,18 @@ async def observe_tools(client, grants, *, validity_seconds=300, source_id=None,
     tools = {}
     cursor = None
     seen = set()
+    partial = False
     while True:
-        page = await client.list_tools(cursor=cursor, cache_mode="bypass")
+        try:
+            if page_requested is not None:
+                page_requested()
+            async with asyncio.timeout_at(deadline):
+                page = await client.list_tools(cursor=cursor, cache_mode="bypass")
+        except (ConnectionError, TimeoutError):
+            if not allow_partial or cursor is None:
+                raise
+            partial = True
+            break
         for tool in page.tools:
             if tool.name not in grants:
                 continue
@@ -73,12 +93,13 @@ async def observe_tools(client, grants, *, validity_seconds=300, source_id=None,
             unavailable("工具清冊分頁無法收束。")
         seen.add(cursor)
     now = datetime.now(UTC)
-    expires = now + timedelta(seconds=validity_seconds)
+    expires = now + timedelta(seconds=min(validity_seconds, 15) if partial else validity_seconds)
     return {
         "version": 1,
         "observed_at": now.isoformat(),
         "expires_at": expires.isoformat(),
         "tools": tools,
+        **({"status": "partial"} if partial else {}),
     }
 
 
@@ -105,34 +126,118 @@ def merge_tool_observations(*catalogs):
     }
 
 
-async def _observe_sources(sources, directory):
+@asynccontextmanager
+async def source_client(source, directory, *, read_timeout_seconds):
     from mcp import Client, StdioServerParameters
 
-    async def observe(identifier, source):
+    if source.get("transport", "stdio") == "stdio":
+        launch = StdioServerParameters(command=source["command"], args=source.get("args", []), cwd=directory)
+        async with Client(launch, read_timeout_seconds=read_timeout_seconds) as client:
+            yield client
+        return
+
+    from mcp.client.streamable_http import streamable_http_client
+    from mcp.shared._httpx_utils import create_mcp_http_client
+
+    headers = {}
+    for header, variable in source.get("headers_from_env", {}).items():
+        value = os.environ.get(variable)
+        if not value or "\r" in value or "\n" in value:
+            unavailable("已設定的遠端宿主來源缺少有效授權。", observation_status="unauthorized")
+        headers[header] = value
+    denied = False
+
+    async def observe_authorization(response):
+        nonlocal denied
+        denied = denied or response.status_code in {401, 403}
+
+    async with create_mcp_http_client(headers=headers) as http:
+        http.event_hooks["response"].append(observe_authorization)
+        transport = streamable_http_client(source["url"], http_client=http)
         try:
-            parameters = StdioServerParameters(command=source["command"], args=source.get("args", []),
-                                               cwd=directory)
-            async with asyncio.timeout(15), Client(parameters, read_timeout_seconds=8) as client:
-                return await observe_source(client, identifier, source)
-        except Exception:  # noqa: BLE001 - Isolate failures from independent providers.
-            # A provider can be down independently. User-facing results do not expose its launch data.
-            return None
+            async with Client(transport, read_timeout_seconds=read_timeout_seconds) as client:
+                denied = False
+                yield client
+        except Exception:
+            if denied:
+                unavailable("遠端宿主來源拒絕目前授權。", observation_status="unauthorized")
+            raise
+
+
+def _source_error_status(error):
+    if isinstance(error, BaseExceptionGroup):
+        statuses = (_source_error_status(item) for item in error.exceptions)
+        return "unauthorized" if "unauthorized" in statuses else "unavailable"
+    if isinstance(error, FlowError) and error.details.get("observation_status") == "unauthorized":
+        return "unauthorized"
+    response = getattr(error, "response", None)
+    return "unauthorized" if getattr(response, "status_code", None) in {401, 403} else "unavailable"
+
+
+async def _observe_sources(sources, directory, *, reused=None):
+    batch = binding_batch_enabled()
+    slots = binding_slots() if batch else (1 if binding_batch_rollback() else max(1, len(sources)))
+    available = asyncio.Semaphore(slots)
+    page_counts = dict.fromkeys(sources, 0)
+
+    async def observe(identifier, source):
+        if identifier in (reused or {}):
+            catalog = reused[identifier]
+            return catalog, {"status": "current", "tool_count": len(catalog["tools"])}
+
+        def count_page():
+            page_counts[identifier] += 1
+
+        try:
+            async with available:
+                # Leave time for the managed client's shutdown after a page times out.
+                deadline = asyncio.get_running_loop().time() + 14 if batch else None
+                async with asyncio.timeout(15), source_client(source, directory, read_timeout_seconds=8) as client:
+                    catalog = await observe_source(client, identifier, source, deadline=deadline,
+                                                   allow_partial=batch, page_requested=count_page)
+                    return catalog, {"status": catalog.get("status", "current"), "tool_count": len(catalog["tools"])}
+        except Exception as error:  # noqa: BLE001 - Isolate failures from independent providers.
+            return None, {"status": _source_error_status(error), "tool_count": 0}
 
     peers = await asyncio.gather(*(observe(key, value) for key, value in sources.items()))
-    good = [peer for peer in peers if peer is not None]
+    by_source = dict(zip(sources, peers, strict=True))
+    good = [catalog for catalog, _ in peers if catalog is not None]
+    observations = {identifier: result for identifier, (_, result) in by_source.items()}
+    metrics = {"source_refreshes": len(sources) - len(reused or {}), "list_requests": sum(page_counts.values()),
+               "source_reuses": len(reused or {})}
     if not good:
-        return {"version": 1, "tools": {}, "status": "unavailable",
+        status = "unauthorized" if all(row["status"] == "unauthorized" for row in observations.values()) else "unavailable"
+        return {"version": 1, "tools": {}, "status": status, "source_observations": observations,
+                "observation_metrics": metrics,
                 "expires_at": (datetime.now(UTC) + timedelta(seconds=15)).isoformat()}
     observation = merge_tool_observations(*good)
+    observation["source_observations"] = observations
+    observation["observation_metrics"] = metrics
+    if batch:
+        observation["source_cache"] = {
+            identifier: {
+                "fingerprint": digest([str(directory), sources[identifier]]),
+                "observed_at": catalog["observed_at"],
+                "expires_at": catalog["expires_at"],
+            }
+            for identifier, (catalog, result) in by_source.items()
+            if catalog is not None and result["status"] == "current"
+        }
     if len(good) != len(peers):
         observation["expires_at"] = (datetime.now(UTC) + timedelta(seconds=15)).isoformat()
     return observation
 
 
-async def observe_source(client, identifier, source):
+async def observe_source(client, identifier, source, *, deadline=None, allow_partial=False, page_requested=None):
+    if source.get("transport", "stdio") == "stdio":
+        launch = [source["command"], source.get("args", [])]
+    else:
+        launch = [source["transport"], source["url"], source.get("headers_from_env", {}), source.get("account_ref")]
     return await observe_tools(
         client, source["grants"], source_id=identifier, routes=source.get("routes"),
-        launch_hash=digest([source["command"], source.get("args", [])]),
+        launch_hash=digest(launch),
+        deadline=deadline, allow_partial=allow_partial,
+        page_requested=page_requested,
     )
 
 
@@ -143,9 +248,31 @@ def read_source_configuration(path):
     if config["version"] != 1 or not isinstance(sources, dict) or not 1 <= len(sources) <= 12:
         raise ValueError("invalid sources")
     for key, source in sources.items():
-        if (not 1 <= len(key) <= 200 or not Path(source["command"]).is_absolute()
-                or not isinstance(source["grants"], dict)):
+        if not 1 <= len(key) <= 200 or not isinstance(source["grants"], dict):
             raise ValueError("invalid source")
+        transport = source.get("transport", "stdio")
+        if transport == "stdio" and Path(source["command"]).is_absolute():
+            continue
+        if transport != "streamable_http":
+            raise ValueError("invalid source transport")
+        if any(not isinstance(grant, dict) or grant.get("network") is False for grant in source["grants"].values()):
+            raise ValueError("remote tools require network access")
+        account = source.get("account_ref")
+        if account is not None and (not isinstance(account, str) or not 1 <= len(account) <= 200):
+            raise ValueError("invalid remote source account reference")
+        url = urlsplit(source["url"])
+        if (url.scheme != "https" or not url.hostname or url.username is not None
+                or url.password is not None or url.query or url.fragment):
+            raise ValueError("invalid remote source URL")
+        headers = source.get("headers_from_env", {})
+        if not isinstance(headers, dict) or not all(
+            re.fullmatch(r"[A-Za-z0-9-]+", header)
+            and header.lower() not in {"host", "content-length", "content-type", "accept", "mcp-session-id",
+                                       "mcp-protocol-version", "transfer-encoding", "connection", "proxy-authorization"}
+            and isinstance(variable, str) and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", variable)
+            for header, variable in headers.items()
+        ) or len({name.casefold() for name in headers}) != len(headers):
+            raise ValueError("invalid remote source header configuration")
     return config
 
 
@@ -157,14 +284,51 @@ def _read_document(path):
     return json.loads(body)
 
 
+def _reusable_sources(path, directory, sources):
+    try:
+        previous = _read_document(path)
+        metadata = previous.get("source_cache", {})
+        tools = previous["tools"]
+        if not isinstance(metadata, dict) or not isinstance(tools, dict):
+            return {}
+    except (OSError, ValueError, KeyError, TypeError):
+        return {}
+
+    instant = datetime.now(UTC)
+    reusable = {}
+    for identifier, source in sources.items():
+        # Environment credentials cannot establish a reusable identity across
+        # configuration generations.
+        if source.get("headers_from_env"):
+            continue
+        row = metadata.get(identifier)
+        try:
+            if not isinstance(row, dict) or row["fingerprint"] != digest([str(directory), source]):
+                continue
+            if datetime.fromisoformat(row["expires_at"]) <= instant:
+                continue
+            recorded = {
+                name: record for name, record in tools.items()
+                if isinstance(record, dict) and record.get("source_id") == identifier
+            }
+            reusable[identifier] = {"version": 1, "tools": recorded, "observed_at": row["observed_at"],
+                                    "expires_at": row["expires_at"]}
+        except (KeyError, TypeError, ValueError):
+            continue
+    return reusable
+
+
 def refresh_configured_inventory(configuration, cache):
-    """Resolve a trusted launcher's stdio sources and share the resulting short-lived snapshot."""
+    """Resolve a trusted launcher's sources and share the resulting short-lived snapshot."""
     def cached(config_hash):
         try:
             prior = _read_document(cache)
             expires_at = datetime.fromisoformat(prior["expires_at"])
             if prior["source_config_hash"] == config_hash and expires_at > datetime.now(UTC):
-                return prior
+                return {**prior, "observation_metrics": {
+                    "source_refreshes": 0, "list_requests": 0,
+                    "source_reuses": len(prior.get("source_observations", {})),
+                }}
         except (OSError, ValueError, KeyError, TypeError):
             pass
         return None
@@ -183,14 +347,15 @@ def refresh_configured_inventory(configuration, cache):
                 raise ValueError("sources changed while waiting for inventory")
             if prior := cached(config_hash):
                 return prior
+            reusable = _reusable_sources(cache, configuration.parent, sources) if binding_batch_enabled() else None
             try:
                 asyncio.get_running_loop()
             except RuntimeError:
-                observed = asyncio.run(_observe_sources(sources, configuration.parent))
+                observed = asyncio.run(_observe_sources(sources, configuration.parent, reused=reusable))
             else:
                 with ThreadPoolExecutor(max_workers=1) as pool:
                     observed = pool.submit(lambda: asyncio.run(
-                        _observe_sources(sources, configuration.parent))).result()
+                        _observe_sources(sources, configuration.parent, reused=reusable))).result()
             observed["source_config_hash"] = config_hash
             if digest(read_source_configuration(configuration)) != config_hash:
                 raise ValueError("sources changed during observation")

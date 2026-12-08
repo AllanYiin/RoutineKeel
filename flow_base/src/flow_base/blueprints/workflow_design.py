@@ -46,7 +46,7 @@ STUDIO_WRITES = {
 
 def _tool_inventory(snapshot):
     tools, observed = snapshot
-    fields = ("source_id", "server", "version", "provider_tool", "input_schema", "output_schema",
+    fields = ("source_id", "server", "version", "provider_tool", "host_transport", "input_schema", "output_schema",
               "available", "allowed", "permissions", "side_effect", "receipt_id")
     return {
         "tool_observation": observed,
@@ -132,7 +132,7 @@ def _host_contract(workspace):
             "revise": "Revise a blocked finalization in the same work; use reopen_draft=true for user feedback.",
             "history": "Use limit and after_revision for a compact revision index. Reuse through_revision across pages. Read one saved snapshot with revision.",
             "resolve": "work_id, finalization_revision, action, and required scoped evidence. Use refresh_environment after repairing a tool or adapter prerequisite.",
-            "preview_install": "work_id for the finalized release and its installation scope",
+            "preview_install": "work_id for a finalized release or a pending build to continue as a first installation",
             "install": "work_id, expected_revision, request_id, preview scope_hash, and actual installation approval",
             "rollback_update": "work_id, expected_revision, request_id, active update scope_hash, and actual rollback approval",
             "preview_rollback": "installed workflow_id and optional target_version reachable through update receipts",
@@ -254,7 +254,7 @@ def _save(store, current, changes, request_id, request_hash, *, handoff=None, re
     }, request_id, request_hash, handoff=handoff, receipt_slot=receipt_slot)
 
 
-def _save_approval(store, state, approval, request_id, request_hash, *, field):
+def _save_approval(store, state, approval, request_id, request_hash, *, field, changes=None):
     evidence = {"scope_hash": approval["scope_hash"], "user_reply_sha256": digest(approval["user_text"])}
     if "projection_sha256" in approval:
         evidence["projection_sha256"] = approval["projection_sha256"]
@@ -262,13 +262,15 @@ def _save_approval(store, state, approval, request_id, request_hash, *, field):
         evidence["host_approval"] = proof
     if field == "installation_approval":
         evidence.update(build_id=state["finalized"]["build_id"], package_sha256=approval["archive_sha256"])
+    if field == "installation_intent_approval":
+        evidence.update(workspace=approval["workspace"], source_id=approval["source_id"], intent="install")
     scope, intent = store.begin_handoff(
         state["work_id"], request_id, request_hash, stage="design." + field, evidence=evidence,
     )
     parents = [intent]
     if state.get("handoff_receipt_id"):
         parents.append(state["handoff_receipt_id"])
-    return _save(store, state, {field: approval}, request_id, request_hash,
+    return _save(store, state, {**(changes or {}), field: approval}, request_id, request_hash,
                  handoff=(scope, parents, evidence), receipt_slot=field)
 
 
@@ -474,7 +476,7 @@ def _view(service, store, state, completion=None, *, observing=False):
         key: completion[key] for key in (
             "status", "revision", "gaps", "binding_plan", "binding_progress", "case_review",
             "case_strategy", "trial_progress", "installation", "update", "adapter_development", "host_dispatch",
-            "basic_verification",
+            "basic_verification", "capability_observation", "binding_environment",
         ) if key in completion
     }
     candidate = completion.get("candidate") or {}
@@ -507,6 +509,9 @@ def _view(service, store, state, completion=None, *, observing=False):
         )
     if state["status"] == "finalizing" and evidence.get("trial_progress", {}).get("worker_alive") is False:
         view["next_action"] = "advance"
+    if (state["status"] == "finalizing" and state.get("installation_intent_approval")
+            and completion.get("intent") == "build"):
+        view["next_action"] = "advance"
     if state["status"] in {"finalizing", "finalized"}:
         if evidence["status"] == "installed" and state["status"] == "finalized":
             version = state["finalized"]
@@ -531,6 +536,21 @@ def _view(service, store, state, completion=None, *, observing=False):
 
 
 def _preview_install(service, state):
+    if state["status"] == "finalizing" and state["intent"] == "build":
+        completion = CompletionStore(service.workspace.runtime).observe(state["completion_id"])
+        require(completion and completion["draft_id"] == state["source_id"]
+                and completion["intent"] == "build" and completion["status"] in {"needs_input", "ready_for_trial"},
+                "請沿原工作取得可續作的候選補強狀態。")
+        require(completion["workflow_id"] not in service.workspace.discover(read_only=True),
+                "此操作只接受尚未安裝過的工作流。")
+        scope = {
+            "mode": "first_install_intent", "workspace": str(service.workspace.root),
+            "reference": state["version_reference"], "source_id": state["source_id"],
+            "finalization_revision": completion["revision"], "installed": None,
+        }
+        return {"work_id": state["work_id"], "revision": state["revision"], **scope,
+                "scope_hash": digest([state["work_id"], scope])}
+
     require(state["status"] == "finalized" and not state.get("rollback"), "請先指定要安裝的定稿版本。")
     version = state["finalized"]
     current = service.workspace.discover(read_only=True).get(version["workflow_id"])
@@ -550,10 +570,32 @@ def _request_install(service, store, state, body, request_id, request_hash):
     require(set(body) == {"scope_hash", "user_text"} and isinstance(body["user_text"], str)
             and 0 < len(body["user_text"].strip()) <= 4000, "請提交這次安裝的實際核准。")
     answer = body["user_text"].strip().rstrip("。！.!").strip().casefold()
-    require(answer in {"是", "yes", "安裝", "確認安裝", "同意安裝", "請安裝", "是，安裝", "install this version"},
+    first_install = preview.get("mode") == "first_install_intent"
+    accepted = {"是", "yes", "安裝", "確認安裝", "同意安裝", "請安裝", "是，安裝", "install this version"}
+    if first_install:
+        accepted.update({"完成安裝", "請完成安裝"})
+        named_request = re.fullmatch(r"(?:請|幫我|請幫我)(?:將|把)(.{1,200}?)(?:完成安裝|安裝完畢)", answer)
+        if named_request and state.get("project_id"):
+            projects = studio_request(service.workspace.root, "list", {})
+            name = named_request[1].strip()
+            matches = {project["project_id"] for project in projects if name == project["name"].casefold()}
+            alias = re.fullmatch(r"(.{3,198}?)(?:這|那)[支隻個]", name)
+            if not matches and alias:
+                matches = {project["project_id"] for project in projects if alias[1] in project["name"].casefold()}
+            if matches == {state["project_id"]}:
+                accepted.add(answer)
+    require(answer in accepted,
             "請提供使用者明確同意安裝此版本的實際答覆。")
     if body["scope_hash"] != preview["scope_hash"]:
         raise FlowError("REVISION_CONFLICT", "安裝範圍已變更，請重新預覽。")
+    if first_install:
+        approval = {
+            **body, **{key: preview[key] for key in ("workspace", "reference", "source_id", "finalization_revision")},
+            **_design_host_approval(service, state, "install", request_hash, body["user_text"]),
+        }
+        state = _save_approval(store, state, approval, request_id, request_hash,
+                               field="installation_intent_approval", changes={"intent": "install"})
+        return _view(service, store, state, _continue_install_intent(service, store, state))
     if preview["installed"] and preview["installed"]["version"] != state["finalized"]["version"]:
         from ..evolution.proposals import from_design
 
@@ -566,11 +608,27 @@ def _request_install(service, store, state, body, request_id, request_hash):
     return _view(service, store, state, install_workflow_design(service, store, state))
 
 
+def _continue_install_intent(service, store, state):
+    from .completion import completion as drive_completion
+
+    current = store.read(state["completion_id"], read_only=True)
+    if current["intent"] == "install":
+        return service.blueprint_completion("status", state["completion_id"])
+    approval_id = state["approval_receipts"]["installation_intent_approval"]
+    return drive_completion(service, "submit", state["completion_id"], {
+        "action": "continue_as_install", "request_id": digest([approval_id, current["revision"]]),
+        "expected_revision": current["revision"],
+    }, origin={"workflow_design_id": state["work_id"], "installation_intent_receipt_id": approval_id})
+
+
 def _operate_completion(service, state, work_id, operation, request_id):
     store = CompletionStore(service.workspace.runtime)
     completion = store.find(state["completion_id"])
     if completion is None or completion["draft_id"] != state["source_id"]:
         return _start_completion(service, state) if operation in {"advance", "resume"} else None
+    if (operation in {"advance", "resume"} and state.get("installation_intent_approval")
+            and completion["intent"] == "build"):
+        return _continue_install_intent(service, store, state)
     if operation == "advance":
         if completion["status"] == "install_blocked" or (
             completion["status"] == "needs_input" and completion.get("trial", {}).get("phase") == "install"
@@ -893,6 +951,7 @@ def _plan_draft_tools(service, state, body):
     from ..graph.capabilities import capability_observation
 
     proposal = dict(state["proposal"])
+    proposal.setdefault("delivery_intent", state["intent"])
     snapshot = capability_observation(service.workspace.root, refresh=False) if preview_only else (
         capability_observation(service.workspace.root)
     )
@@ -1066,6 +1125,9 @@ def workflow_design(service, operation, work_id=None, payload=None):
         if state is not None:
             replay = store.replay(work_id, request_id, request_hash)
             if replay is not None:
+                if (operation == "install" and state["status"] == "finalizing"
+                        and state.get("installation_intent_approval")):
+                    return _view(service, store, state, _continue_install_intent(service, store, state))
                 return _view(service, store, state) if operation in {
                     "submit_for_finalization", "import_share", "import_workflow", "confirm_import_bindings", "install",
                 } else _public(replay)

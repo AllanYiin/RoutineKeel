@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import sys
 import zipfile
+from copy import copy
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -150,7 +151,7 @@ def test_release_manifest_fails_early_when_public_assets_drift(release_copy, cha
                     elif change == 'requirements_digest':
                         del manifest['files'][manifest['requirements']]
                     content = json.dumps(manifest).encode()
-                changed.writestr(item, content)
+                changed.writestr(copy(item), content)
             if change == 'bundled_workflow':
                 changed.writestr('RoutineKeel/examples/workflows/unexpected.zip', b'unexpected')
             if change == 'duplicate_zip_member':

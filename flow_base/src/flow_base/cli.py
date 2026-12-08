@@ -181,7 +181,7 @@ def parser():
     c = commands.add_parser('workflow-task', help='取得工作流待辦、回傳結果或退回重做')
     c.add_argument('session_id')
     c.add_argument('operation', choices=[
-        'next', 'status', 'authorize', 'decline', 'claim', 'stream_delta', 'complete',
+        'next', 'status', 'authorize', 'preview_authorizations', 'authorize_batch', 'decline', 'claim', 'stream_delta', 'complete',
         'reconcile', 'revise', 'retry', 'cancel', 'preview_rebind', 'activate_rebind',
     ], nargs='?', default='next')
     c.add_argument('--payload', type=Path)
@@ -503,7 +503,7 @@ def _workflow_payload(args, default=None):
     return read_json(args.payload) if args.payload else default
 
 
-def main(argv=None, *, user_turn_source=None):
+def main(argv=None, *, user_turn_source=None, codex_host_tools=None):
     arguments = sys.argv[1:] if argv is None else list(argv)
     index = 0
     if arguments and arguments[0] == '--workspace':
@@ -571,7 +571,7 @@ def main(argv=None, *, user_turn_source=None):
             from .adapters.mcp_stdio import run_stdio
             try:
                 run_stdio(workspace.root, user_turn_source=user_turn_source, workflow_tools=args.workflow_tools,
-                          named_workflow_tools=args.named_workflow_tools)
+                          named_workflow_tools=args.named_workflow_tools, codex_host_tools=codex_host_tools)
                 return 0
             except FlowError as exc:
                 print(f'{exc.code}: {exc}', file=sys.stderr)

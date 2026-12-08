@@ -57,6 +57,27 @@ def approval(view):
     }
 
 
+def test_external_batch_approval_binds_all_current_payloads_and_replays_without_dispatch(tmp_path, desktop_test_catalog):
+    graph = external_graph(desktop_test_catalog)
+    graph["nodes"].append({**graph["nodes"][0], "id": "second"})
+    graph["outputs"]["second"] = "artifact://second/result"
+    runtime, plan, bindings = setup(tmp_path, graph)
+    view = GraphSession.begin(runtime, plan, {"inputs": {"text": "fixture only"}}, tmp_path, bindings)
+    session = GraphSession(runtime, view["session_id"])
+    preview = session.interact("preview_authorizations", {})
+    assert len(preview["tasks"]) == 2 and preview["revision"] == view["revision"]
+    request = {"revision": preview["revision"], "scope_hash": preview["scope_hash"],
+               "request_id": "approve-batch", "user_text": "同意這批兩項指定工具使用列出的測試資料"}
+    with pytest.raises(FlowError, match="實際對話核准"):
+        session.interact("authorize_batch", {**request, "scope_hash": "wrong"})
+    assert session.interact("status", {})["revision"] == view["revision"]
+    approved = session.interact("authorize_batch", request)
+    assert all(item["kind"] == "external" and not item["claimed"] for item in approved["pending_tasks"])
+    for node in ("copy", "second"):
+        assert approved["nodes"][node]["decision"]["batch_scope_hash"] == preview["scope_hash"]
+    assert session.interact("authorize_batch", request)["revision"] == approved["revision"]
+
+
 def test_scoped_chat_approval_claim_disconnect_and_independent_receipt(
     tmp_path, desktop_test_catalog
 ):

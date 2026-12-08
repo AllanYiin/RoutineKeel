@@ -206,7 +206,8 @@ class SessionReader:
 class SessionMonitor:
     """Pin a source once, capture a baseline, and freeze a terminal snapshot."""
     def __init__(self, file=None, session_id=None, home=None):
-        file = file or os.environ.get('FLOW_BASE_CODEX_SESSION_FILE')
+        if session_id is None:
+            file = file or os.environ.get('FLOW_BASE_CODEX_SESSION_FILE')
         session_id = session_id or os.environ.get('FLOW_BASE_CODEX_THREAD_ID') or os.environ.get('CODEX_THREAD_ID')
         self.path, self.selection = select_file(file, session_id, home=home)
         self.reader = SessionReader(self.path, session_id) if self.path else None

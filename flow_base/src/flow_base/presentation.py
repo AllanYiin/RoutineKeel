@@ -59,7 +59,7 @@ def append_console(path, rendered, *, max_bytes=4_000_000, max_segments=4):
 
 
 class Reporter:
-    def __init__(self, title, flow_id, run_id, logdir, total_steps, runtime=None):
+    def __init__(self, title, flow_id, run_id, logdir, total_steps, runtime=None, *, codex_thread_id=None):
         self.title, self.flow_id, self.run_id = title, flow_id, run_id
         self.logdir, self.total_steps = Path(logdir), total_steps
         self.started = self.stage_started = time.monotonic()
@@ -70,7 +70,8 @@ class Reporter:
         self.finished = False
         from .codex_tokens import SessionMonitor
         from .usage import UsageMeter
-        self.usage = UsageMeter(host=SessionMonitor())
+        monitor = SessionMonitor(session_id=codex_thread_id) if codex_thread_id else SessionMonitor()
+        self.usage = UsageMeter(host=monitor)
         self.completed_steps = 0
         from .observability.events import EventRecorder
         self.event_recorder = EventRecorder(runtime, run_id, self.logdir)

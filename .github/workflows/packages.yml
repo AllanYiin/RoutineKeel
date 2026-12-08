@@ -63,17 +63,18 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           PR_BRANCH: ${{ github.head_ref }}
+          PR_CREATED_AT: ${{ github.event.pull_request.created_at }}
         shell: bash
         run: |
           set -euo pipefail
           runs=$(gh api --method GET --paginate "repos/$GITHUB_REPOSITORY/actions/workflows/packages.yml/runs" \
             -f event=pull_request -f branch="$PR_BRANCH" -F per_page=100 \
-            --jq '.workflow_runs[] | {id, pull_requests: [.pull_requests[].number]}')
-          ids=$(jq -sr --argjson pr "$PR_NUMBER" --argjson current "$GITHUB_RUN_ID" \
-            'map(select(.id <= $current and (.pull_requests | index($pr) != null))) | sort_by(.id) | .[].id' <<< "$runs")
+            --jq '.workflow_runs[] | {id, created_at, pull_requests: [.pull_requests[].number]}')
+          ids=$(jq -sr --argjson pr "$PR_NUMBER" --argjson current "$GITHUB_RUN_ID" --arg opened "$PR_CREATED_AT" \
+            'map(select(.id <= $current and .created_at >= $opened and (.pull_requests | index($pr) != null))) | sort_by(.id) | .[].id' <<< "$runs")
           for id in $ids; do
             found=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id/artifacts?name=sampled-regression-windows" \
-              --jq '.artifacts | any(.name == "sampled-regression-windows")')
+              --jq '.artifacts | any(.name == "sampled-regression-windows" and .expired == false)')
             if [[ "$found" == true ]]; then
               target="$RUNNER_TEMP/recorded-regression-$id"
               gh run download "$id" --repo "$GITHUB_REPOSITORY" --name sampled-regression-windows --dir "$target"

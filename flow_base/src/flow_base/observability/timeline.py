@@ -10,6 +10,7 @@ from ..outputs import reject_links
 from ..runtime import FlowError, canonical, digest
 from ..storage.readonly import read_state
 from ..workflow_sources import directory as source_directory
+from .installation_timing import installation_timing
 from .timeline_events import (
     event,
     receipt_event,
@@ -257,6 +258,7 @@ def workflow_timeline(workspace, *, work_id=None, execution_id=None, run_id=None
                      for row in (runtime or {}).get('runs', [])],
             'installations': [{'status': item['status'], 'entity_refs': item['entity_refs']}
                               for item in files if item['source'] == 'files.installation' and item['status'] != 'intent'],
+            **({'installation_timing': installation_timing(selectable.values(), work_id)} if work_id else {}),
             'quality': [{key: row[key] for key in ('id', 'result_status')}
                         for row in (runtime or {}).get('assessments', [])],
         },

@@ -82,6 +82,16 @@ def prepare_missing_adapters(service, state, checkpoint, *, retry=False):
     configuration = configuration.resolve()
     jobs = {}
     planned = []
+    preparations = {}
+
+    def current_preparation(op_id, recipe):
+        if op_id not in preparations:
+            try:
+                preparations[op_id] = read_preparation(workspace.runtime, recipe)
+            except FlowError:
+                preparations[op_id] = None
+        return preparations[op_id]
+
     for gap in state["gaps"]:
         node = gap["location"]
         choice = state.get("binding_selections", {}).get(node, {})
@@ -113,11 +123,8 @@ def prepare_missing_adapters(service, state, checkpoint, *, retry=False):
         for op_id, recipe in sorted(candidates.items()):
             verified = results.get(node, {}).get("verified_operations", {})
             if op_id in verified:
-                try:
-                    if read_preparation(workspace.runtime, recipe) == verified[op_id]:
-                        continue
-                except FlowError:
-                    pass
+                if current_preparation(op_id, recipe) == verified[op_id]:
+                    continue
                 verified = {key: receipt for key, receipt in verified.items() if key != op_id}
             results[node] = {
                 "operation_id": op_id,
@@ -126,21 +133,18 @@ def prepare_missing_adapters(service, state, checkpoint, *, retry=False):
                 "verified_operations": verified,
             }
             operation = BindingOperation("prepare", op_id)
-            jobs[operation.id] = (
+            jobs.setdefault(operation.id, (
                 operation, partial(_prepare_authorized, workspace, configuration, catalog[recipe.tool], recipe, state["offline"]),
                 lambda _receipt: True,
-            )
+            ))
             planned.append((node, op_id, recipe, operation.id))
     if jobs:
         store = BindingOperations(workspace.runtime, state["work_id"])
         checkpoint({**state, "status": "preparing", "preparations": dict(results)})
         store.register([job[0] for job in jobs.values()])
-        for _node, _op_id, recipe, operation_id in planned:
-            try:
-                previous = read_preparation(workspace.runtime, recipe)
-            except FlowError:
-                previous = None
-            if previous is None:
+        checks = {operation_id: (op_id, recipe) for _node, op_id, recipe, operation_id in planned}
+        for operation_id, (op_id, recipe) in checks.items():
+            if current_preparation(op_id, recipe) is None:
                 store.invalidate(operation_id)
         prepared = store.run(list(jobs.values()), retry_failed=retry)
         for node, op_id, recipe, operation_id in planned:

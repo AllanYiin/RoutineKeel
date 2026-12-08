@@ -102,6 +102,78 @@ def test_managed_dispatch_requires_current_case_preflight_and_preserves_queue_re
     assert failure.value.code == "CONVERSATION_PREVIEW_REQUIRED"
 
 
+@pytest.mark.parametrize('has_own_rollout', [True, False])
+def test_native_queue_uses_its_own_codex_receipt(workspace, monkeypatch, has_own_rollout):
+    from flow_base.core.queue import QueueStore
+    from flow_base.execution.queue_worker import run_queue_worker
+
+    codex_home = workspace / "codex-home"
+    rollouts = codex_home / "sessions"
+    rollouts.mkdir(parents=True)
+
+    def write_rollout(thread_id, input_tokens):
+        path = rollouts / f"rollout-fixture-{thread_id}.jsonl"
+        messages = [
+            {"type": "session_meta", "payload": {"id": thread_id}},
+            {"type": "token_usage_record", "payload": {
+                "thread_id": thread_id, "response_id": "receipt",
+                "thread_token_usage": {"input_tokens": input_tokens, "output_tokens": 4},
+            }},
+        ]
+        path.write_text("".join(json.dumps(message) + "\n" for message in messages), encoding="utf-8")
+        return path
+
+    ambient = write_rollout("outer-thread", 300)
+    if has_own_rollout:
+        write_rollout("owning-thread", 24)
+    monkeypatch.setenv("CODEX_HOME", str(codex_home))
+    monkeypatch.setenv("FLOW_BASE_CODEX_SESSION_FILE", str(ambient))
+    monkeypatch.setenv("CODEX_THREAD_ID", "outer-thread")
+    monkeypatch.setenv("FLOW_BASE_CODEX_THREAD_ID", "outer-thread")
+
+    tracker = CodexUserTurns("owning-thread")
+    tracker.observe({"method": "turn/started", "params": {
+        "threadId": "owning-thread", "turn": {"id": "turn-1"},
+    }})
+    tracker.observe({"method": "item/completed", "params": {
+        "threadId": "owning-thread", "turnId": "turn-1",
+        "item": {"type": "userMessage", "id": "event-owning",
+                 "content": [{"type": "text", "text": "執行唯讀流程"}]},
+    }})
+    service = WorkflowService(workspace, user_turn_source=tracker)
+    case = open_case(service, workflow_id="fixture_copy")["case_id"]
+    source = workspace / "thread-input.txt"
+    source.write_text("test fixture", encoding="utf-8")
+    request = {"task": "fixture_copy", "source": source, "case_id": case}
+    plan = service.plan_workflow(request)
+    payload = {**request, "expected_spec_hash": plan.execution_spec_hash, "idempotency_key": "native"}
+    queued = service.submit_workflow(payload)
+    store = QueueStore(service.workspace.runtime)
+    assert store.conversation_case(queued.execution_id)["codex_thread_id"] == "owning-thread"
+
+    run_queue_worker(workspace, once=True, poll_interval=0.1, idle_timeout=3)
+    status = service.get_workflow_status(queued.execution_id)
+    assert status["status"] == "succeeded"
+    report = next(service.workspace.runtime.logs.glob(f"*/{status['run_id']}/report.json"))
+    host = json.loads(report.read_bytes())["token_usage"]["host_agent_usage"]
+    if has_own_rollout:
+        assert host["session_id"] == "owning-thread"
+        assert host["usage"]["input_tokens"] == 24
+        assert host["selection"] == "thread_id"
+    else:
+        assert host["status"] == "unavailable"
+        assert host.get("session_id") is None
+        assert host.get("usage") is None
+
+    legacy = WorkflowService(workspace, user_turn_source=lambda: UserTurn(
+        "owning-thread", "event-owning", "執行唯讀流程",
+    ))
+    old_payload = {**payload, "idempotency_key": "legacy"}
+    old = legacy.submit_workflow(old_payload)
+    assert "codex_thread_id" not in store.conversation_case(old.execution_id)
+    assert service.submit_workflow(old_payload) == old
+
+
 def test_cli_no_model_provided_user_event_and_mcp_trusted_injection(tmp_path, capfd):
     from mcp import Client, StdioServerParameters
 
