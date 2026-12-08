@@ -141,9 +141,9 @@ async def dispatch_mcp(service, session_id, task_id, *, connection=None, scope_h
     if claim_error is not None:
         raise claim_error
     view = _reconcile(service, session_id, task_id)
-    if billing is not None and record.get("async_result") and view.get("code") == "RECONCILE_REQUIRED":
-        if read_submission(workspace, task["idempotency_key"], task["scope_hash"]):
-            return {**view, "next_action": "poll_original_submission"}
+    if (billing is not None and record.get("async_result") and view.get("code") == "RECONCILE_REQUIRED"
+            and read_submission(workspace, task["idempotency_key"], task["scope_hash"])):
+        return {**view, "next_action": "poll_original_submission"}
     return view
 
 
@@ -213,9 +213,10 @@ def _result_path(value):
 
 def _result_field(value, path):
     for part in path:
-        if isinstance(value, dict) and isinstance(part, str) and part in value:
-            value = value[part]
-        elif isinstance(value, list) and type(part) is int and part < len(value):
+        if (
+            (isinstance(value, dict) and isinstance(part, str) and part in value)
+            or (isinstance(value, list) and type(part) is int and part < len(value))
+        ):
             value = value[part]
         else:
             raise KeyError(part)

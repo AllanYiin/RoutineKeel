@@ -41,9 +41,10 @@ def installation_timing(events, work_id):
         build = _parent(handoffs, install, "blueprint.build", "committed") if install else None
         build_start = _parent(handoffs, build, "blueprint.build", "intent") if build else None
         periods = [_period("build_and_verification", build_start, build), _period("installation", install, finish)]
-        if len(committed) == 1 and len(requests) == 1 and build_start and requests[0]["occurred_at"]:
-            if build_start["occurred_at"] and requests[0]["occurred_at"] <= build_start["occurred_at"]:
-                periods.append(_period("recorded_install_request_to_receipt", requests[0], finish))
+        if (len(committed) == 1 and len(requests) == 1 and build_start and requests[0]["occurred_at"]
+                and build_start["occurred_at"]
+                and requests[0]["occurred_at"] <= build_start["occurred_at"]):
+            periods.append(_period("recorded_install_request_to_receipt", requests[0], finish))
         if measured := [period for period in periods if period is not None]:
             timing.append({"build_id": finish["entity_refs"]["build_id"], "installation_evidence": finish["evidence_ref"],
                            "periods": measured})

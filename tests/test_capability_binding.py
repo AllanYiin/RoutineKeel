@@ -113,9 +113,8 @@ def test_host_observation_distinguishes_no_configuration_stale_and_failed_source
 
 def test_remote_source_isolates_authorization_without_exposing_credentials(tmp_path, monkeypatch):
     import httpx2
-    from mcp.shared import _httpx_utils
-
     from flow_base.graph.capabilities import capability_observation
+    from mcp.shared import _httpx_utils
 
     workspace = tmp_path / "workspace"
     workspace.mkdir()
