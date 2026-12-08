@@ -152,7 +152,7 @@ class CodexAppServer:
             result = await self.handle_request(
                 packet["method"], packet.get("params", {})
             )
-        except Exception:
+        except Exception:  # noqa: BLE001 -- JSON-RPC 邊界需將未預期錯誤轉為標準錯誤回應
             response["error"] = {
                 "code": -32603,
                 "message": "RoutineKeel request failed",

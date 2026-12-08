@@ -9,10 +9,19 @@ from ..blueprints.sessions import Assets, refs
 from ..blueprints.source import require
 from ..graph.capabilities import live_tool
 from ..graph.external import read_submission, record_observation, record_submission
-from ..graph.pricing import is_dispatch_profile_digest, quote_settled, require_current_price
+from ..graph.pricing import (
+    is_dispatch_profile_digest,
+    quote_settled,
+    require_current_price,
+)
 from ..graph.session import checked_value
 from ..runtime import FlowError, digest
-from .host_dispatch import _reconcile, dispatch_remaining, pending_dispatch, record_expired_dispatch
+from .host_dispatch import (
+    _reconcile,
+    dispatch_remaining,
+    pending_dispatch,
+    record_expired_dispatch,
+)
 
 
 @dataclass(frozen=True)
