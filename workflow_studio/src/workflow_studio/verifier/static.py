@@ -98,8 +98,11 @@ def verify_static(studio, build, policy):
                 if name not in wheel.namelist():
                     raise StudioError("TEST_FAILED", "模型候選缺少結構化輸出的受控驗證程式。")
                 verify_template("model_output_runtime.py", wheel.read(name))
-            elif any(n.kind == "llm" and (n.parameters.get("semantic_step") or n.parameters.get("output_schema"))
-                     for n in ir.nodes):
+            elif any(
+                n.kind == "llm"
+                and (n.parameters.get("semantic_step") or n.parameters.get("output_schema"))
+                for n in ir.nodes
+            ):
                 raise StudioError("TEST_FAILED", "此語意步驟需要支援新版契約的模型模板。")
         if generated:
             allowed.add(prefix + "program_runtime.py")

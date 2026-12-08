@@ -17,7 +17,11 @@ from .production_provenance import (
     requires_design_review,
 )
 from .records import check_source_import
-from .runtime_environment import basic_verification, binding_environment, runtime_mismatch
+from .runtime_environment import (
+    basic_verification,
+    binding_environment,
+    runtime_mismatch,
+)
 
 
 def verify_pattern_admission(graph, workspace):

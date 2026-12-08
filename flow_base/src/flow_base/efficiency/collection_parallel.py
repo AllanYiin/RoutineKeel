@@ -8,8 +8,8 @@ import sys
 from pathlib import Path
 
 from .. import __version__
-from ..outputs import reject_links
 from ..graph.collection_policy import collection_enabled, effective_slots
+from ..outputs import reject_links
 from ..runtime import FlowError, digest, read_json, sha256
 
 _ORDERS = (["base", "candidate"], ["candidate", "base"])

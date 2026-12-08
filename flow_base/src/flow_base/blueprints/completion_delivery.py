@@ -191,9 +191,12 @@ def _candidate(service, state):
     if read.is_file():
         candidate = read_json(read)
         if candidate["status"] == "verified":
-            if scope := (state.get("origin") or {}).get("collection_rewrite_scope"):
-                if candidate.get("evidence", {}).get("collection_rewrite", {}).get("scope_sha256") != scope:
-                    raise FlowError("REVISION_CONFLICT", "現有試做缺少同一集合改寫的收據。")
+            if (
+                (scope := (state.get("origin") or {}).get("collection_rewrite_scope"))
+                and candidate.get("evidence", {}).get("collection_rewrite", {}).get("scope_sha256")
+                != scope
+            ):
+                raise FlowError("REVISION_CONFLICT", "現有試做缺少同一集合改寫的收據。")
             installer.checked_candidate(
                 service.workspace, directory, candidate["install_hash"], repair_evidence=True
             )

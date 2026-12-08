@@ -35,7 +35,12 @@ _STEP_CONTROL = {
     "join": ("依已宣告策略匯合", {"匯合策略": "policy"}),
     "foreach": (
         "逐項處理並彙整結果",
-        {"數量上限": "max_items", "資源上限": "limits", "單項失敗": "on_item_failure", "集合執行": "execution"},
+        {
+            "數量上限": "max_items",
+            "資源上限": "limits",
+            "單項失敗": "on_item_failure",
+            "集合執行": "execution",
+        },
     ),
     "repeat_until": (
         "重複更新，達標後輸出",
@@ -179,7 +184,9 @@ def inventory(model):
                 node.items if node.kind == "foreach" else node.initial.source
             )
             if node.kind == "foreach" and node.execution is not None:
-                steps[path]["collection_execution"] = node.execution.model_dump(mode="json", exclude_none=True)
+                steps[path]["collection_execution"] = node.execution.model_dump(
+                    mode="json", exclude_none=True
+                )
     for group in ("evaluators", "invariants"):
         for index, rule in enumerate(model.quality_contract.get(group, [])):
             if isinstance(rule, dict):
@@ -352,10 +359,16 @@ def review_sections(proposal):
                 ),
                 "人工校閱": decisions["review"],
                 "失敗或中斷後的處理": decisions["recovery"],
-                **({"集合處理": "已按原輸入順序逐項處理，等待試做核對成果與錯項。"}
-                   if proposal.get("collection_rewrite") else {}),
-                **({"集合處理": "資料或規則尚不能核對，保留原流程。"}
-                   if proposal.get("collection_rewrite_declined") else {}),
+                **(
+                    {"集合處理": "已按原輸入順序逐項處理，等待試做核對成果與錯項。"}
+                    if proposal.get("collection_rewrite")
+                    else {}
+                ),
+                **(
+                    {"集合處理": "資料或規則尚不能核對，保留原流程。"}
+                    if proposal.get("collection_rewrite_declined")
+                    else {}
+                ),
                 **(
                     {
                         "底座通用步驟與資料契約": final.get("base_steps", {}),

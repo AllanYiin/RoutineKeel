@@ -1,12 +1,13 @@
 import json
 from collections import Counter
 from datetime import datetime
-from itertools import combinations
+from itertools import combinations, pairwise
 from pathlib import Path
 from threading import Barrier, Event, Lock, Thread
 
 import pytest
-from flow_base.graph import collection_run, session as graph_session
+from flow_base.graph import collection_run
+from flow_base.graph import session as graph_session
 from flow_base.graph.collection_inputs import count_items, item_at
 from flow_base.graph.session import GraphSession, graph_progress_page
 from flow_base.runtime import FlowError, atomic_json, digest, read_json
@@ -177,7 +178,7 @@ def test_collection_limit_applies_to_automatic_retry_starts(tmp_path, monkeypatc
     starts = [row for row in state["audit"] if row["event"] == "iteration_started"]
     assert len({row["attempt_id"] for row in starts}) == 3
     times = [datetime.fromisoformat(row["timestamp_utc"]) for row in starts]
-    assert all((b - a).total_seconds() >= 0.199 for a, b in zip(times, times[1:]))
+    assert all((b - a).total_seconds() >= 0.199 for a, b in pairwise(times))
     assert state["nodes"]["loop"]["loop"]["spent"]["work"] == 3
 
 
@@ -413,7 +414,7 @@ def test_branch_runs_all_named_children_and_retries_only_the_selected_failure(
             row["branch_alias"] for row in starts if row["iteration_id"] == item["id"]
         ] == ["uppercase", "copy"]
     stamps = [datetime.fromisoformat(row["timestamp_utc"]) for row in starts]
-    assert all((b - a).total_seconds() >= 0.199 for a, b in zip(stamps, stamps[1:]))
+    assert all((b - a).total_seconds() >= 0.199 for a, b in pairwise(stamps))
     state["nodes"]["loop"]["loop"]["next_eligible_at"] = collection_run.time() + 0.5
     atomic_json(graph.path, state)
     recovered = graph.interact(

@@ -43,11 +43,14 @@ def worker(action, suite, output):
         if partial.is_file():
             paths = json.loads(partial.read_text(encoding="utf-8"))[suite]
             if not paths or any(
-                not path.startswith("tests/") or not path.endswith(".py")
+                not path.startswith("tests/")
+                or not path.endswith(".py")
                 or not (ROOT / path).resolve().is_relative_to(ROOT / "tests")
                 for path in paths
             ):
-                raise ValueError("Partial collection requires existing test modules in the repository.")
+                raise ValueError(
+                    "Partial collection requires existing test modules in the repository."
+                )
         elif suite == "flow_base" and (output / WORKFLOW_REQUIREMENTS).is_file():
             paths = [*paths, "workflows"]
 
@@ -105,6 +108,11 @@ def run_worker(action, suite, output, *, no_sync):
     environment.pop("PYTEST_ADDOPTS", None)
     environment.setdefault("PYTHONUTF8", "1")
     environment.setdefault("PYTHONDONTWRITEBYTECODE", "1")
+    if suite == "flow_base":
+        source_paths = [str(ROOT / "workflow_studio" / "src")]
+        if environment.get("PYTHONPATH"):
+            source_paths.append(environment["PYTHONPATH"])
+        environment["PYTHONPATH"] = os.pathsep.join(source_paths)
     options = ["--no-sync"] if no_sync else []
     requirements = output / WORKFLOW_REQUIREMENTS
     if suite == "flow_base" and requirements.is_file():
@@ -146,8 +154,14 @@ def main():
         required=True,
         help="New directory for the sample and reports",
     )
-    parser.add_argument(
+    selection = parser.add_mutually_exclusive_group()
+    selection.add_argument(
         "--seed", type=int, help="Use a recorded seed to repeat the sample"
+    )
+    selection.add_argument(
+        "--replay-file",
+        type=Path,
+        help="Verify and repeat the 50 cases recorded in sample.json",
     )
     parser.add_argument(
         "--no-sync",
@@ -176,7 +190,14 @@ def main():
             cwd=ROOT,
             check=True,
         )
-    seed = args.seed if args.seed is not None else secrets.randbits(64)
+    previous = (
+        json.loads(args.replay_file.read_text(encoding="utf-8"))
+        if args.replay_file is not None
+        else None
+    )
+    seed = previous["seed"] if previous is not None else args.seed
+    if seed is None:
+        seed = secrets.randbits(64)
     pools = {}
     for suite in SUITES:
         code = run_worker("_collect", suite, output, no_sync=args.no_sync)
@@ -205,6 +226,10 @@ def main():
         "selected": [{"suite": suite, "node_id": case} for suite, case in selected],
         "exit_codes": {},
     }
+    if previous is not None and report["selected"] != previous["selected"]:
+        parser.error(
+            "The recorded sample no longer matches this collection. No tests ran."
+        )
     receipt = output / "sample.json"
     write_json(receipt, report)
     print(

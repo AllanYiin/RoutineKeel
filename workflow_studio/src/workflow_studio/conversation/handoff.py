@@ -59,7 +59,12 @@ def _result(studio, action, project_id, ref, db):
             "preview": source.manifest,
         }
     state = _snapshot(db, project_id, ref["revision"])
-    if action in {"prepare_workflow_draft", "prepare_n8n_draft", "prepare_paradoxism_draft", "prepare_workflow_submission"}:
+    if action in {
+        "prepare_workflow_draft",
+        "prepare_n8n_draft",
+        "prepare_paradoxism_draft",
+        "prepare_workflow_submission",
+    }:
         return state["blueprint_proposal"]
     if action == "confirm_workflow_submission":
         from .blueprints import submission_result

@@ -272,12 +272,21 @@ def test_clean_catalog_then_user_workflow_execution_and_cache(extracted):
 @pytest.mark.parametrize('private_studio', [False, True], ids=['product', 'legacy-test-package'])
 def test_packaged_runtime_has_the_mandatory_validator(extracted, private_studio):
     if private_studio:
-        private, = (RELEASE.parent / 'components').glob('workflow-studio-*.zip')
         folder = extracted.parent / 'workflow_studio/runtime'
-        with zipfile.ZipFile(private) as archive:
-            for name in archive.namelist():
-                if name.startswith('workflow_studio/runtime/') and name.endswith('.whl'):
-                    archive.extract(name, extracted.parent)
+        legacy_archives = list((RELEASE.parent / 'components').glob('workflow-studio-*.zip'))
+        if legacy_archives:
+            private, = legacy_archives
+            with zipfile.ZipFile(private) as archive:
+                for name in archive.namelist():
+                    if name.startswith('workflow_studio/runtime/') and name.endswith('.whl'):
+                        archive.extract(name, extracted.parent)
+        else:
+            # Integrated CI publishes only the product archive. Use its actual wheels
+            # to exercise the earlier nested runtime layout.
+            folder.mkdir(parents=True)
+            for component in ('flow_base', 'routinekeel_contracts'):
+                wheel, = (extracted / 'flow_base').glob(f'{component}-*.whl')
+                shutil.copyfile(wheel, folder / wheel.name)
     else:
         folder = extracted / 'flow_base'
     base_wheel, = folder.glob('flow_base-*.whl')
