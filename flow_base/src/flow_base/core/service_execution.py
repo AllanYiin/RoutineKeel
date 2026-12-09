@@ -28,6 +28,12 @@ def _binding_drift_only(plan):
                             for item in blockers)
 
 
+def _require_workflow_activation(plan):
+    blockers = plan.get('blocked') or []
+    if any(item.get('code') == 'WORKFLOW_NOT_READY' for item in blockers):
+        raise FlowError('WORKFLOW_NOT_READY', '流程已安裝，等待必要能力通過驗證。', blockers=blockers)
+
+
 def prepare_workflow(service, task_id, *, overrides=None, offline=False):
     task = service.workspace.task(task_id)
     adapter = task.load(service.workspace.runtime)
@@ -129,6 +135,7 @@ def start_workflow(service, request):
     if case:
         raise FlowError("CONVERSATION_QUEUE_REQUIRED", "正式對話案件請使用持久化提交入口")
     planned = service.plan_workflow(PlanRequest(**request.model_dump(exclude={'idempotency_key', 'expected_spec_hash'})))
+    _require_workflow_activation(planned.plan)
     if planned.plan.get('blocked') and not _binding_drift_only(planned.plan):
         raise FlowError('PREFLIGHT_BLOCKED', '請先處理計畫中的阻礙', blockers=planned.plan['blocked'])
     if planned.execution_spec_hash is None:
@@ -164,6 +171,7 @@ def _submit_workflow(service, request, *, planned_result=None, workflow_tool=Non
     case = check_request_case(service, request, dispatch=True)
     planned = planned_result if planned_result is not None else service.plan_workflow(PlanRequest(**request.model_dump(
         exclude={'idempotency_key', 'expected_spec_hash'})))
+    _require_workflow_activation(planned.plan)
     if (planned.plan.get('blocked') or not planned.plan.get('ready_to_prepare')) and (
         case or not _binding_drift_only(planned.plan)
     ):
@@ -226,12 +234,16 @@ def _run_workflow_sync(service, request):
 
 def run_registered_workflow(service, request):
     """Internal invocation after the entry point's submission or continuation authorization."""
+    from ..blueprints.adapter import PendingBlueprintAdapter
     from ..engine import run_workflow
 
     source = service._path(request.source, allow_external=request.allow_external_paths)
     output = service._path(request.output, allow_external=request.allow_external_paths)
     task = service.workspace.task(request.task)
     workflow = task.configuration(service.workspace.runtime, request.overrides)
+    adapter = task.load(service.workspace.runtime)
+    if isinstance(adapter, PendingBlueprintAdapter):
+        adapter.require_activation(service.workspace.runtime)
     return run_workflow(service.workspace.runtime, task, workflow, source, output, offline=request.offline)
 
 

@@ -5,7 +5,7 @@ import shutil
 from ..contracts import Workflow
 from ..engine import Adapter as BaseAdapter
 from ..outputs import reject_links
-from ..runtime import atomic_copy, atomic_json, digest, read_json
+from ..runtime import FlowError, atomic_copy, atomic_json, digest, read_json
 from .recipe import local_operations
 from .sessions import Assets, Session, refs
 from .source import require
@@ -14,6 +14,12 @@ ADAPTER_SOURCE = b"""from pathlib import Path
 from flow_base.blueprints.adapter import BlueprintAdapter
 
 class Adapter(BlueprintAdapter):
+    package = Path(__file__).parent
+"""
+PENDING_ADAPTER_SOURCE = b"""from pathlib import Path
+from flow_base.blueprints.adapter import PendingBlueprintAdapter
+
+class Adapter(PendingBlueprintAdapter):
     package = Path(__file__).parent
 """
 
@@ -28,10 +34,10 @@ def workflow_module(workflow_id):
 class BlueprintAdapter(BaseAdapter):
     package = None
 
-    def __init__(self, package=None):
+    def __init__(self, package=None, *, plan=None):
         if package is not None:
             self.package = package
-        self.plan_data = read_json(self.package / "plan.json")
+        self.plan_data = read_json(self.package / "plan.json") if plan is None else plan
         self.handlers = {"blueprint.advance": self.run_step}
 
     def configuration(self, overrides):
@@ -170,3 +176,43 @@ class BlueprintAdapter(BaseAdapter):
                 if delivery:
                     report["result_delivery"] = delivery
         return report
+
+
+class PendingBlueprintAdapter(BlueprintAdapter):
+    """Discover the installed version while keeping every execution entry closed."""
+
+    def _delegate(self, runtime):
+        from .activation import read_activation
+
+        plan = read_activation(runtime, self.plan_data)
+        return BlueprintAdapter(self.package, plan=plan) if plan is not None else None
+
+    def verify(self, runtime, workflow):
+        delegate = self._delegate(runtime)
+        if delegate is not None:
+            return delegate.verify(runtime, workflow)
+        return {"ok": False, "profile": "core", "missing": ["workflow_activation"], "code": "WORKFLOW_NOT_READY"}
+
+    def plan(self, runtime, workflow, source=None, output=None):
+        delegate = self._delegate(runtime)
+        if delegate is not None:
+            return delegate.plan(runtime, workflow, source, output)
+        plan = BaseAdapter.plan(self, runtime, workflow, source, output)
+        plan["blocked"].append({"code": "WORKFLOW_NOT_READY", "missing": ["workflow_activation"]})
+        plan["ready_to_prepare"] = False
+        return plan
+
+    def require_activation(self, runtime):
+        if self._delegate(runtime) is None:
+            raise FlowError("WORKFLOW_NOT_READY", "流程已安裝，等待必要能力通過驗證。")
+
+    def pre_run(self, runtime, workflow, source, offline):
+        self.require_activation(runtime)
+
+    def run_step(self, ctx, step, dependencies, target):
+        delegate = self._delegate(ctx.runtime)
+        if delegate is None:
+            raise FlowError("WORKFLOW_NOT_READY", "流程已安裝，等待必要能力通過驗證。")
+        result = delegate.run_step(ctx, step, dependencies, target)
+        self.assets = delegate.assets
+        return result

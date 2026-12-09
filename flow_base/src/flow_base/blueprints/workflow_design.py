@@ -2,15 +2,17 @@
 
 import base64
 import hashlib
+import json
 import re
 import sys
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
+from contextlib import closing
 
 from routinekeel_contracts.approval import is_finalization_approval
 
 from ..runtime import FlowError, digest
 from ..studio import design_preflight, studio_request
-from . import installer
+from . import finalization_worker, installer
 from .completion_store import CompletionStore
 from .finalized_versions import (
     get_version,
@@ -125,6 +127,8 @@ def _host_contract(workspace):
                 "the process, choices and delivery scope for one actual approval."
             ),
             "review_section": "read by work_id, section, offset and optional pinned revision before showing its hash",
+            "review_bundle": "Read once by work_id and optional revision. It includes the complete final diagram, "
+                             "review summary, section details and the matching submission fields.",
             "review_diagram": "Read a pinned semantic diagram page or request format=mermaid for its full source.",
             "answer": "question_id, scope_hash, value, and actual user_text",
             "submit_for_finalization": "Use submit_for_finalization_example with current review values and the actual reply.",
@@ -237,7 +241,8 @@ def _host_contract(workspace):
             },
         },
         "submission_instructions": (
-            "Display final_diagram in a Mermaid block and show all current sections before submitting their SHA-256 values. "
+            "Use review_bundle to present the complete diagram, summary and expandable section details in one review. "
+            "Submit the returned diagram and section fingerprints. "
             "Collect the actual reply after showing this final review, including the local delivery scope. "
             "Use decision=approve with a true yes_no answer or decision=decline with a false yes_no answer. "
             "Put question_id and scope_hash only inside answers entries. Include actual replies to pending choice questions "
@@ -264,7 +269,7 @@ def _save_approval(store, state, approval, request_id, request_hash, *, field, c
         evidence.update(build_id=state["finalized"]["build_id"], package_sha256=approval["archive_sha256"])
     if field == "installation_intent_approval":
         evidence.update(workspace=approval["workspace"], source_id=approval["source_id"], intent="install")
-    scope, intent = store.begin_handoff(
+    scope, intent, _ = store.begin_handoff(
         state["work_id"], request_id, request_hash, stage="design." + field, evidence=evidence,
     )
     parents = [intent]
@@ -286,11 +291,12 @@ def _design_host_approval(service, state, operation, request_hash, user_text):
     return {"host_approval": proof}
 
 
-def _studio_handoff(service, store, work_id, request_id, request_hash, operation, params):
+def _studio_handoff(service, store, work_id, request_id, request_hash, operation, params, *, accepted_at=None):
     require("_handoff" not in params, "交接收據由底座保存。")
-    scope, intent = store.begin_handoff(
+    scope, intent, accepted_at = store.begin_handoff(
         work_id, request_id, request_hash, stage="design.studio",
         evidence={"operation": operation, "studio_request_sha256": digest([operation, params])},
+        accepted_at=accepted_at,
     )
     context = {key: scope[key] for key in ("work_id", "operation_key", "input_sha256")}
     result = studio_request(service.workspace.root, operation, {**params, "_handoff": {
@@ -305,6 +311,8 @@ def _studio_handoff(service, store, work_id, request_id, request_hash, operation
             or not re.fullmatch(r"[a-f0-9]{64}", str(receipt.get("studio_revision_sha256")))):
         raise FlowError("HANDOFF_RESULT_UNAVAILABLE", "Studio 交接收據的專案或版次不符。")
     evidence = {key: receipt[key] for key in ("project_id", "studio_revision_id", "studio_revision_sha256")}
+    if accepted_at is not None:
+        evidence["accepted_at"] = accepted_at
     parents = [intent]
     if receipt.get("status") == "committed":
         if (receipt.get("schema_version") != 1 or receipt.get("stage") != "studio." + operation
@@ -321,10 +329,43 @@ def _studio_handoff(service, store, work_id, request_id, request_hash, operation
     return result, receipt["studio_revision"], (scope, parents, evidence)
 
 
+def _finalization_attempt(state, request_id, accepted_at):
+    return {
+        "request_id": request_id,
+        "approved_revision": state["revision"],
+        "scope_hash": state["proposal"]["review_hash"],
+        "accepted_at": accepted_at,
+        "deadline_at": (
+            datetime.fromisoformat(accepted_at) + timedelta(minutes=10)
+        ).isoformat(),
+    }
+
+def _finalization_timing(state, installation=None, *, now=None):
+    attempt = state.get("finalization_attempt")
+    if attempt is None:
+        return {}
+    result = {
+        **attempt,
+        "approval_receipt_id": (state["approval_receipts"].get("finalization_submission")
+                                or state["approval_receipts"]["finalization"]),
+    }
+    deadline = datetime.fromisoformat(attempt["deadline_at"])
+    installed_at = ((installation or {}).get("handoff_receipt") or {}).get("created_at")
+    if installed_at is not None:
+        result["installed_at"] = installed_at
+        result["deadline_missed"] = datetime.fromisoformat(installed_at) > deadline
+    else:
+        result["deadline_missed"] = (now or datetime.now(UTC)) >= deadline
+    if result["deadline_missed"]:
+        result["deadline_reason"] = "INSTALLATION_DEADLINE_MISSED"
+    return {"finalization_attempt": result}
+
+
 def _public(state):
     public = {key: value for key, value in state.items()
               if key not in {"source_id", "completion_request", "completion_id", "handoff_receipt_id",
-                             "approval_receipts", "delivery_review"}}
+                              "approval_receipts", "delivery_review", "finalization_job", "async_finalization",
+                              "finalization_job_error", "finalization_host_dispatch", "pending_installation"}}
     if "finalized" in public:
         public["finalized"] = {key: value for key, value in public["finalized"].items() if key != "draft_id"}
     proposal = state.get("proposal")
@@ -347,6 +388,9 @@ def _public(state):
             "tool_selection" if state.get("draft_confirmation") else "draft_review_required"
         )
         public["proposal"] = {**proposal, **diagram_fields}
+        if is_final_review:
+            public["review_bundle"] = {"operation": "review_bundle", "work_id": state["work_id"],
+                                       "payload": {"revision": state["revision"]}}
     if state.get("presentation") == "conversation":
         if preparing:
             sections = {}
@@ -395,6 +439,39 @@ def _observed_revision(store, state, revision):
     return snapshot
 
 
+def _review_bundle(state):
+    proposal = state.get("proposal") or {}
+    final = proposal.get("design_review") or {}
+    sections = proposal.get("review_sections") or {}
+    require(final.get("final_diagram") and sections and proposal.get("review_hash"), "此版尚無可校閱的工作流定稿。")
+    work_id, revision = state["work_id"], state["revision"]
+    diagram = final["final_diagram"]
+    scope = json.loads(sections["scope"]["display_text"])
+    acceptance = json.loads(sections["acceptance"]["display_text"])
+    process = json.loads(sections["process"]["display_text"])
+    implementation = json.loads(sections["implementation"]["display_text"])
+    return {
+        "work_id": work_id, "revision": revision, "mermaid_markdown": f"```mermaid\n{diagram}\n```",
+        "summary": {
+            "scope": scope,
+            "recovery": process.get("失敗或中斷後的處理"),
+            "human_review": process.get("人工校閱"),
+            "tools_and_permissions": implementation.get("工具配置及權限"),
+            "resource_and_cost": acceptance.get("資源與費用"),
+            "quality_and_cases": acceptance.get("品質契約及驗收案例"),
+        },
+        "sections": {
+            name: {**details, "read_operation": "review_section",
+                   "arguments": {"work_id": work_id, "payload": {"revision": revision, "section": name}}}
+            for name, details in sections.items()
+        },
+        "questions": state.get("questions", []), "answers": state.get("answers", {}),
+        "submission": {"expected_revision": revision, "proposal_id": proposal["proposal_id"],
+                       "review_hash": proposal["review_hash"], "shown_diagram_sha256": diagram_hash(diagram),
+                       "shown_sections": {name: details["sha256"] for name, details in sections.items()}},
+    }
+
+
 def _read_history(store, state, body):
     if body.keys() == {"revision"}:
         return _public(_observed_revision(store, state, body["revision"]))
@@ -417,6 +494,10 @@ def _start_completion(service, state):
 
     reserve(service.workspace, state["version_reference"], state["work_id"])
     origin = {"workflow_design_id": state["work_id"], "confirmed_choices": state["confirmed_choices"]}
+    if state.get("async_finalization"):
+        origin["foreach_binding"] = True
+    if pending := state.get("pending_installation"):
+        origin["pending_installation_receipt_id"] = pending["handoff_receipt"]["receipt_id"]
     if scope := seal_rewrite(service, state):
         origin["collection_rewrite_scope"] = scope
     if finalization_receipt := state.get("approval_receipts", {}).get("finalization"):
@@ -424,7 +505,8 @@ def _start_completion(service, state):
     previous = CompletionStore(service.workspace.runtime).observe(state["completion_id"])
     if previous is not None and previous["draft_id"] == state["source_id"]:
         return service.blueprint_completion("status", state["completion_id"])
-    from_design(service, state)
+    if not pending:
+        from_design(service, state)
     if previous is not None:
         preview = service.blueprint_completion("preview_revision", state["completion_id"], {
             "draft_id": state["source_id"],
@@ -441,8 +523,222 @@ def _start_completion(service, state):
     }, origin=origin)
 
 
+def _studio_submission(service, store, state, body, recorded, choices, host_approval, request_id, request_hash):
+    work_id = state["work_id"]
+    approved, studio_revision, handoff = _studio_handoff(
+        service, store, work_id, request_id, request_hash, "confirm_workflow_submission",
+        {**body, "project_id": state["project_id"], "expected_revision": state["studio_revision"],
+         "request_id": request_id},
+        accepted_at=(state.get("finalization_attempt") or {}).get("accepted_at"),
+    )
+    if host_approval:
+        scope, parents, evidence = handoff
+        handoff = (scope, parents, {**evidence, **host_approval})
+    if accepted := state.get("approval_receipts", {}).get("finalization_submission"):
+        scope, parents, evidence = handoff
+        handoff = (scope, [*parents, accepted], evidence)
+    if approved["status"] == "declined":
+        return {"status": "drafting", "proposal": None, "studio_revision": studio_revision,
+                "questions": [], "answers": recorded}, handoff
+    source_id = installer.recover_embedded_draft(
+        service.workspace, base64.b64decode(approved["archive_data"], validate=True), approved["sha256"],
+        graph_hash=approved.get("graph_sha256"),
+    )
+    completion_request = f"workflow-finalization:{work_id}"
+    workflow = state["proposal"]["graph"]["workflow"]
+    return {
+        "status": "finalizing", "source_id": source_id,
+        "completion_request": completion_request,
+        "completion_id": "completion_" + digest(completion_request)[:32],
+        "version_reference": f"{workflow['id']}@{workflow['version']}",
+        "studio_revision": studio_revision,
+        "answers": recorded, "confirmed_choices": choices,
+        "confirmation_text": body["user_text"],
+    }, handoff
+
+
+def _queue_finalization_job(store, state, operation, payload, request_id, request_hash, **changes):
+    require(not state.get("finalization_job"), "請先完成或取消目前的定稿作業。")
+    job = {"id": digest([operation, request_hash]), "operation": operation, "payload": payload,
+           "request_id": request_id, "request_hash": request_hash, "launches": 0}
+    return _save(store, state, {"finalization_job": job, **changes}, request_id, request_hash)
+
+
+def _launch_finalization(service, store, state):
+    job = state["finalization_job"]
+    if finalization_worker.alive(job):
+        return state
+    # The accepted work is durable even if the local process cannot start.
+    try:
+        process = finalization_worker.launch(service.workspace, state["work_id"], job["id"])
+        progress = {**job, **process, "launches": job["launches"] + 1, "failure": None}
+    except (FlowError, OSError) as exc:
+        progress = {**job, "pid": None, "started_at": None, "launches": job["launches"] + 1,
+                    "failure": {"code": getattr(exc, "code", "FINALIZATION_WORKER_UNAVAILABLE"),
+                                "message": "本機定稿程序啟動失敗。"}}
+    return _save(store, state, {"finalization_job": progress},
+                 f"internal:finalization-launch:{job['id']}:{progress['launches']}", job["request_hash"])
+
+
+def _accept_finalization(service, store, state, body, recorded, choices, host_approval,
+                         request_id, request_hash, received_at):
+    work_id = state["work_id"]
+    evidence = {"scope_hash": state["proposal"]["review_hash"],
+                "user_reply_sha256": digest(body["user_text"]), **host_approval}
+    scope, parent, accepted_at = store.begin_handoff(
+        work_id, request_id, request_hash, stage="design.finalization_submission", evidence=evidence,
+        accepted_at=received_at,
+    )
+    job = {"id": digest(["submit", request_hash]), "operation": "submit", "request_id": request_id,
+           "request_hash": request_hash, "launches": 0,
+           "payload": {"body": body, "recorded": recorded, "choices": choices, "host_approval": host_approval}}
+    state = _save(store, state, {
+        "status": "finalizing", "async_finalization": True, "finalization_job": job, "source_id": None,
+        "finalization_job_error": None, "finalization_host_dispatch": None, "answers": recorded,
+        "confirmation_text": body["user_text"],
+        "finalization_attempt": _finalization_attempt(state, request_id, accepted_at),
+    }, request_id, request_hash, handoff=(scope, [parent], {**evidence, "accepted_at": accepted_at}),
+        receipt_slot="finalization_submission")
+    return _view(service, store, _launch_finalization(service, store, state), observing=True)
+
+
+def _legacy_pending_scope(store, state, request_id):
+    """Use the archived approval when an older first-install job is resumed."""
+    approval = state.get("approval_receipts", {}).get("finalization")
+    if (state.get("async_finalization") or state["status"] != "finalizing" or state["intent"] != "install"
+            or state.get("base_version") or not state.get("source_id") or not approval):
+        return {}
+    completion = store.observe(state["completion_id"])
+    if (not completion or completion["draft_id"] != state["source_id"] or completion["status"] != "needs_input"
+            or (completion.get("origin") or {}).get("workflow_design_id") != state["work_id"]
+            or (completion.get("case_strategy") or {}).get("mode") != "observe_runtime"):
+        return {}
+    with closing(store.runtime.connect()) as db:
+        recorded = db.execute(
+            "SELECT created_at FROM handoff_receipts WHERE receipt_id=? AND work_id=? AND status='committed'",
+            (approval, state["work_id"]),
+        ).fetchone()
+    if recorded is None:
+        return {}
+    attempt = _finalization_attempt(state, request_id, recorded["created_at"])
+    return {"async_finalization": True, "finalization_attempt": {**attempt, "timing_source": "legacy_committed_approval"}}
+
+
+def _publish_completion(service, store, state, completion):
+    if state.get("pending_installation") and (completion.get("installation") or {}).get("readiness", {}).get("status") != "ready":
+        return state
+    if (state["status"] != "finalizing" or completion["draft_id"] != state.get("source_id")
+            or completion["status"] not in {"verified", "installed", "needs_update", "install_blocked"}
+            and not (completion["status"] == "needs_input" and completion.get("trial", {}).get("phase") == "install"
+                     and completion.get("candidate", {}).get("status") == "verified")):
+        return state
+    version = publish(service.workspace, completion, state["work_id"],
+                      check_live=completion["status"] not in {"install_blocked", "needs_input"})
+    return _save(store, state, {"status": "finalized", "finalized": version},
+                 f"internal:version:{version['build_id']}", digest(version))
+
+
+def publish_async_finalization(service, completion):
+    work_id = (completion.get("origin") or {}).get("workflow_design_id")
+    if not work_id:
+        return
+    store = CompletionStore(service.workspace.runtime)
+    state = store.observe(work_id)
+    if state and state.get("async_finalization") and state["status"] == "finalizing":
+        with service.workspace.runtime.state_lock("workflow-design:" + work_id, timeout=10):
+            current = store.read(work_id, read_only=True)
+            _publish_completion(service, store, current, completion)
+
+
+def run_finalization_job(service, work_id, job_id):
+    runtime = service.workspace.runtime
+    store = CompletionStore(runtime)
+    design_lock = "workflow-design:" + work_id
+
+    def current_job():
+        state = store.read(work_id, read_only=True)
+        job = state.get("finalization_job") or {}
+        if job.get("id") == job_id and state["status"] in {"finalizing", "finalized"}:
+            return state, job
+        return None, None
+
+    with runtime.state_lock("workflow-finalization-job:" + work_id, timeout=0):
+        with runtime.state_lock(design_lock, timeout=10):
+            state, job = current_job()
+        if job is None:
+            return
+        try:
+            if job["operation"] == "submit" and not state.get("source_id"):
+                changes, handoff = _studio_submission(
+                    service, store, state, **job["payload"], request_id=job["request_id"], request_hash=job["request_hash"],
+                )
+                require(changes["status"] == "finalizing", "Studio 未接受已核對的定稿答覆。")
+                with runtime.state_lock(design_lock, timeout=10):
+                    state, job = current_job()
+                    if job is None:
+                        return
+                    state = _save(store, state, changes, f"internal:finalization-source:{job_id}",
+                                  job["request_hash"], handoff=handoff, receipt_slot="finalization")
+            if job["operation"] in {"submit", "advance"} and state["status"] == "finalizing":
+                from .pending_install import attach_pending_receipt, install_pending, pending_candidate
+
+                reserve(service.workspace, state["version_reference"], work_id)
+                candidate = pending_candidate(service, state)
+                if candidate is not None:
+                    with runtime.state_lock(design_lock, timeout=10):
+                        state, job = current_job()
+                        if job is None:
+                            return
+                        installation = install_pending(service, state, candidate)
+                        state = _save(store, state, {"pending_installation": installation},
+                                      f"internal:pending-install:{candidate['build_id']}", job["request_hash"])
+                if state.get("pending_installation"):
+                    attach_pending_receipt(runtime, state)
+            if job["operation"] == "resolve":
+                payload = job["payload"]
+                result = service.blueprint_completion(payload["operation"], state["completion_id"], payload["body"])
+            else:
+                result = _operate_completion(service, state, work_id, "advance", job["request_id"])
+            with runtime.state_lock(design_lock, timeout=10):
+                state, job = current_job()
+                if job is not None:
+                    latest = store.observe(state["completion_id"])
+                    if latest:
+                        state = _publish_completion(service, store, state, latest)
+                    _save(store, state, {"finalization_job": None, "finalization_job_error": None,
+                                         "finalization_host_dispatch": (result or {}).get("host_dispatch")},
+                          f"internal:finalization-result:{job_id}", job["request_hash"])
+        except (FlowError, OSError, ValueError) as exc:
+            from ..diagnostics import redact
+
+            with runtime.state_lock(design_lock, timeout=10):
+                state, job = current_job()
+                if job is not None:
+                    failure = {"code": getattr(exc, "code", type(exc).__name__), "message": redact(str(exc))[:1000]}
+                    changes = {"finalization_job": {**job, "pid": None, "started_at": None, "failure": failure}}
+                    if job["operation"] == "resolve" and failure["code"] != "BUSY":
+                        changes = {"finalization_job": None, "finalization_job_error": failure}
+                    _save(store, state, changes,
+                          f"internal:finalization-error:{job_id}:{job['launches']}", job["request_hash"])
+
+
 def _view(service, store, state, completion=None, *, observing=False):
     view = _public(state)
+    pending = state.get("pending_installation")
+    view.update(_finalization_timing(state, pending))
+    if (job := state.get("finalization_job")) and state["status"] in {"finalizing", "finalized"}:
+        active = finalization_worker.alive(job)
+        view["finalization_progress"] = {"operation": job["operation"], "status": "running" if active else "queued"}
+        view["finalization"] = {"status": "preparing" if active else "queued", "revision": 0}
+        if failure := job.get("failure"):
+            view["finalization_progress"].update(status="blocked", **failure)
+        if not active and state["status"] in {"finalizing", "finalized"}:
+            view["next_action"] = "advance"
+    elif failure := state.get("finalization_job_error"):
+        view["finalization_progress"] = {"status": "blocked", **failure}
+    if pending and state["status"] == "finalizing":
+        view["design_stage"] = "installed_awaiting_binding"
+        view.setdefault("finalization", {"status": "preparing", "revision": 0})["installation"] = pending
     if state["status"] == "needs_binding_confirmation":
         return {**view, "next_action": "preview_import_bindings"}
     if state.get("imported_archive_sha256") and not state.get("confirmation_text"):
@@ -453,9 +749,11 @@ def _view(service, store, state, completion=None, *, observing=False):
         if completion is None:
             completion = service.blueprint_completion("status", state["completion_id"])
     except FlowError as exc:
-        if store.observe(state["completion_id"]) is not None:
-            raise
-        return {**view, "next_action": "advance", "message": str(exc)}
+        if store.observe(state["completion_id"]) is None:
+            if job and finalization_worker.alive(job):
+                return view
+            return {**view, "next_action": "advance", "message": str(exc)}
+        completion = service.blueprint_completion("status", state["completion_id"])
     if completion["draft_id"] != state["source_id"]:
         return {**view, "next_action": "advance"}
     install_blocked = completion["status"] == "install_blocked" or (
@@ -465,13 +763,17 @@ def _view(service, store, state, completion=None, *, observing=False):
     if state["status"] == "finalizing" and (
         install_blocked or completion["status"] in {"verified", "installed", "needs_update"}
     ):
-        if observing:
+        if state.get("async_finalization"):
+            if not state.get("finalization_job"):
+                view["next_action"] = "advance"
+        elif observing:
             with service.workspace.runtime.state_lock("workflow-design:" + state["work_id"], timeout=10):
                 return _view(service, store, store.read(state["work_id"], read_only=True))
-        version = publish(service.workspace, completion, state["work_id"], check_live=not install_blocked)
-        state = _save(store, state, {"status": "finalized", "finalized": version},
-                      f"internal:version:{version['build_id']}", digest(version))
-        view = _public(state)
+        else:
+            state = _publish_completion(service, store, state, completion)
+            view = _public(state)
+    installation = completion.get("installation")
+    view.update(_finalization_timing(state, installation if (installation or {}).get("handoff_receipt") else pending))
     evidence = {
         key: completion[key] for key in (
             "status", "revision", "gaps", "binding_plan", "binding_progress", "case_review",
@@ -479,6 +781,18 @@ def _view(service, store, state, completion=None, *, observing=False):
             "basic_verification", "capability_observation", "binding_environment",
         ) if key in completion
     }
+    if dispatch := state.get("finalization_host_dispatch"):
+        evidence["host_dispatch"] = dispatch
+    if pending and (evidence.get("installation") or {}).get("readiness", {}).get("status") != "ready":
+        if evidence.get("installation"):
+            evidence["activation"] = evidence["installation"]
+        evidence["installation"] = pending
+    if job and finalization_worker.alive(job) and evidence["status"] == "needs_input":
+        evidence["status"] = "preparing"
+    elif state.get("async_finalization") and evidence["status"] == "needs_input" and any(
+        item["status"] == "pending" for item in evidence.get("binding_progress", [])
+    ):
+        view["next_action"] = "advance"
     candidate = completion.get("candidate") or {}
     if rewrite := (candidate.get("evidence") or {}).get("collection_rewrite"):
         from ..efficiency.collection_parallel import trial_recommendation
@@ -522,6 +836,13 @@ def _view(service, store, state, completion=None, *, observing=False):
             )
         elif evidence["status"] == "rolled_back":
             view["design_stage"] = "installation_inactive"
+        elif pending and state["status"] == "finalizing":
+            still_binding = any(
+                gap["kind"] == "capability" and gap["code"] not in {"BINDING_NEEDS_QUALIFICATION", "WAITING_FOR_OTHER_BINDINGS"}
+                for gap in evidence.get("gaps", [])
+            )
+            view["design_stage"] = ("installed_awaiting_binding" if still_binding
+                                    else "installed_awaiting_verification")
         elif install_blocked:
             view["design_stage"] = "installation_blocked"
         elif completion["status"] == "needs_update":
@@ -998,6 +1319,7 @@ def _resume_existing_work(service, store, operation, work_id, body):
 
 def workflow_design(service, operation, work_id=None, payload=None):
     """Operate through the same contract for CLI and MCP hosts."""
+    received_at = datetime.now(UTC).isoformat() if operation == "submit_for_finalization" else None
     require(isinstance(operation, str), "設計操作名稱無效。")
     require(payload is None or isinstance(payload, dict), "設計請求須為物件。")
     body = dict(payload or {})
@@ -1028,7 +1350,7 @@ def workflow_design(service, operation, work_id=None, payload=None):
 
         return manage_purge(service, operation, work_id, body)
     if (runtime.home / "workflow_purge_pending.json").is_file():
-        require(operation in {"history", "questions", "review_section", "review_diagram", "preview_share", "preview_install",
+        require(operation in {"history", "questions", "review_section", "review_diagram", "review_bundle", "preview_share", "preview_install",
                               "preview_import_bindings", "import_source_status"}, "請先接續尚未完成的工作流清除。")
     if operation in SOURCE_IMPORT_OPERATIONS:
         require(work_id is None, "請用來源匯入識別碼查詢。")
@@ -1042,7 +1364,7 @@ def workflow_design(service, operation, work_id=None, payload=None):
         return _resume_existing_work(service, store, operation, work_id, body)
     request_id = body.pop("request_id", None)
     expected = body.pop("expected_revision", None)
-    observing = operation in {"status", "questions", "history", "review_section", "review_diagram", "preview_share", "preview_install",
+    observing = operation in {"status", "questions", "history", "review_section", "review_diagram", "review_bundle", "preview_share", "preview_install",
                              "preview_import_bindings", "plan_tools"}
     require(observing or (
         isinstance(request_id, str) and request_id.strip() and len(request_id) <= 96
@@ -1063,6 +1385,13 @@ def workflow_design(service, operation, work_id=None, payload=None):
         state = store.observe(work_id)
         require(state is not None, "找不到這項工作流設計。")
         return _read_history(store, state, body)
+    if operation == "review_bundle":
+        require(set(body) <= {"revision"}, "定稿校閱只接受原工作及版次。")
+        state = store.observe(work_id)
+        require(state is not None, "找不到這項工作流設計。")
+        if "revision" in body:
+            state = _observed_revision(store, state, body["revision"])
+        return _review_bundle(state)
     if operation == "review_diagram":
         require(set(body) <= {"view", "revision", "cursor", "limit", "format"}, "流程圖校閱查詢參數不符。")
         state = store.observe(work_id)
@@ -1125,6 +1454,8 @@ def workflow_design(service, operation, work_id=None, payload=None):
         if state is not None:
             replay = store.replay(work_id, request_id, request_hash)
             if replay is not None:
+                if state.get("async_finalization") and operation in {"submit_for_finalization", "resolve", "advance"}:
+                    return _view(service, store, state, observing=True)
                 if (operation == "install" and state["status"] == "finalizing"
                         and state.get("installation_intent_approval")):
                     return _view(service, store, state, _continue_install_intent(service, store, state))
@@ -1265,35 +1596,20 @@ def workflow_design(service, operation, work_id=None, payload=None):
                 require(all(row["key"] in recorded or row.get("required") is False for row in questions),
                         "請在送交定稿前完成本版工具及驗收方式的選擇。")
             host_approval = _design_host_approval(service, state, operation, request_hash, body["user_text"])
-            approved, studio_revision, handoff = _studio_handoff(
-                service, store, work_id, request_id, request_hash, "confirm_workflow_submission",
-                {**body, "project_id": state["project_id"], "expected_revision": state["studio_revision"],
-                 "request_id": request_id},
-            )
-            if host_approval:
-                scope, parents, evidence = handoff
-                handoff = (scope, parents, {**evidence, **host_approval})
-            if approved["status"] == "declined":
-                return _public(_save(store, state, {
-                    "status": "drafting", "proposal": None, "studio_revision": studio_revision,
-                    "questions": [], "answers": recorded,
-                }, request_id, request_hash, handoff=handoff))
-            source_id = installer.recover_embedded_draft(
-                service.workspace, base64.b64decode(approved["archive_data"], validate=True), approved["sha256"],
-                graph_hash=approved.get("graph_sha256"),
-            )
-            completion_request = f"workflow-finalization:{work_id}"
-            workflow = state["proposal"]["graph"]["workflow"]
             choices = confirmed_choices(questions, recorded)
-            state = _save(store, state, {
-                "status": "finalizing", "source_id": source_id,
-                "completion_request": completion_request,
-                "completion_id": "completion_" + digest(completion_request)[:32],
-                "version_reference": f"{workflow['id']}@{workflow['version']}",
-                "studio_revision": studio_revision,
-                "answers": recorded, "confirmed_choices": choices,
-                "confirmation_text": body["user_text"],
-            }, request_id, request_hash, handoff=handoff, receipt_slot="finalization")
+            first_install = (
+                body["decision"] == "approve" and state["intent"] == "install" and not state.get("base_version")
+            )
+            if first_install:
+                return _accept_finalization(
+                    service, store, state, body, recorded, choices, host_approval, request_id, request_hash, received_at,
+                )
+            changes, handoff = _studio_submission(
+                service, store, state, body, recorded, choices, host_approval, request_id, request_hash,
+            )
+            if changes["status"] == "drafting":
+                return _public(_save(store, state, changes, request_id, request_hash, handoff=handoff))
+            state = _save(store, state, changes, request_id, request_hash, handoff=handoff, receipt_slot="finalization")
             return _view(service, store, state, _start_completion(service, state))
         if operation == "resolve":
             require(state.get("source_id") and isinstance(body.get("action"), str), "請指定工作定稿的補件動作。")
@@ -1304,14 +1620,33 @@ def workflow_design(service, operation, work_id=None, payload=None):
                 require(set(body) == {"action", "gap_id", "scope_hash"}, "環境重驗只接受目前缺口與範圍。")
                 body.pop("action")
                 completion_operation = "recheck"
-            result = service.blueprint_completion(completion_operation, state["completion_id"], {
+            continuation = {
                 **body, "request_id": digest([work_id, request_id]), "expected_revision": revision,
-            })
+            }
+            if state.get("async_finalization"):
+                completion = store.read(state["completion_id"], read_only=True)
+                if completion["revision"] != revision:
+                    raise FlowError("REVISION_CONFLICT", "補件版次已過期，請先查詢目前狀態。")
+                if completion_operation == "recheck":
+                    if not any(gap["id"] == body["gap_id"] and gap["scope_hash"] == body["scope_hash"]
+                               for gap in completion.get("gaps", [])):
+                        raise FlowError("REVISION_CONFLICT", "補件範圍已變更。")
+                state = _queue_finalization_job(
+                    store, state, "resolve", {"operation": completion_operation, "body": continuation},
+                    request_id, request_hash, finalization_job_error=None, finalization_host_dispatch=None,
+                )
+                return _view(service, store, _launch_finalization(service, store, state), observing=True)
+            result = service.blueprint_completion(completion_operation, state["completion_id"], continuation)
             return _view(service, store, state, result)
         if operation == "advance":
-            require(state.get("source_id") and state["status"] in {"finalizing", "finalized"},
+            require((state.get("source_id") or state.get("finalization_job")) and state["status"] in {"finalizing", "finalized"},
                     "請先送交工作流定稿或恢復目前工作。")
             require(not body, "定稿續作只接受工作識別碼、請求與版次。")
+            legacy = _legacy_pending_scope(store, state, request_id)
+            if state.get("async_finalization") or legacy:
+                if not state.get("finalization_job"):
+                    state = _queue_finalization_job(store, state, "advance", {}, request_id, request_hash, **legacy)
+                return _view(service, store, _launch_finalization(service, store, state), observing=True)
             result = _operate_completion(service, state, work_id, operation, request_id)
             return _view(service, store, state, result)
         raise FlowError("INVALID_CONFIGURATION", "未支援的工作流設計操作。")

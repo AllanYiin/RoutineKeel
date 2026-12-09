@@ -322,14 +322,14 @@ def _preflight(service, state, *, advance_search=False):
         updated["skill_source_findings"] = report.get("skill_source_findings", [])
         review = case_review(rows, gaps, deferred=deferred)
         review["scope_hash"] = digest([state["work_id"], key, [row["intent"] for row in rows]])
-        if state["intent"] == "install" and any(row["intent"] is not None for row in rows):
+        if state["intent"] == "install" and (any(row["intent"] is not None for row in rows)
+                                             or (state.get("origin") or {}).get("pending_installation_receipt_id")):
             review["strategies"] = [
                 {"id": "synthetic_trial", "label": "先用合成案例試做再安裝"},
             ]
             review["selected_strategy"] = state.get("case_strategy", {}).get("mode")
             review["requires_selection"] = review["selected_strategy"] is None
-            installed = service.workspace.discover(read_only=True)
-            if state["workflow_id"] not in installed:
+            if _is_first_install(service, state):
                 review["strategies"].append(
                     {"id": "observe_runtime", "label": "先安裝，於實際執行時驗收"}
                 )
@@ -532,7 +532,7 @@ def _qualify(service, state, checkpoint, *, retry=False):
             case_supplies=state.get("adapter_case_supplies"),
             toolchain_plans=toolchain_plans,
             selected_local_writes=selected_local_writes,
-            operation_store=BindingOperations(service.workspace.runtime, state["work_id"]),
+            operation_store=BindingOperations.for_work(service.workspace.runtime, state),
             retry_failed=retry,
         )
     except FlowError as exc:
@@ -575,6 +575,12 @@ def _start(service, payload, work_id, *, origin=None):
     return _receive_source(service, state, archive, key, use_initial_review=True)
 
 
+def _is_first_install(service, state):
+    return bool((state.get("origin") or {}).get("pending_installation_receipt_id")) or (
+        state["workflow_id"] not in service.workspace.discover(read_only=True)
+    )
+
+
 def _receive_source(service, state, archive, key, *, use_initial_review=False):
     try:
         if archive:
@@ -600,9 +606,7 @@ def _receive_source(service, state, archive, key, *, use_initial_review=False):
             and origin.get("workflow_design_id") and origin.get("finalization_receipt_id")
             and all(answer["key"] != "case_strategy" for answer in origin["confirmed_choices"])):
         intents = [row["intent"] for row in case_rows(source["graph"], state)]
-        if any(intent is not None for intent in intents) and state["workflow_id"] not in service.workspace.discover(
-            read_only=True
-        ):
+        if (any(intent is not None for intent in intents) or origin.get("pending_installation_receipt_id")) and _is_first_install(service, state):
             state["case_strategy"] = {
                 "mode": "observe_runtime", "scope_hash": digest([state["work_id"], key, intents]),
                 "approval_receipt_id": origin["finalization_receipt_id"], "source": "first_install_default",
@@ -619,7 +623,7 @@ def _apply_workflow_choices(service, current, origin, *, reuse_review=False):
     default_approval = intent_approval or (origin.get("finalization_receipt_id") if reuse_review else None)
     if (default_approval and current["intent"] == "install"
             and review.get("scope_hash") and review.get("default_strategy") != "synthetic_trial"
-            and current["workflow_id"] not in service.workspace.discover(read_only=True)
+            and _is_first_install(service, current)
             and not current.get("case_strategy") and current.get("trial", {}).get("outcome") != "failed"
             and all(answer["key"] != "case_strategy" for answer in origin["confirmed_choices"])):
         current = _preflight(service, {
@@ -1199,10 +1203,10 @@ def completion(service, operation, work_id=None, payload=None, *, origin=None):
             from .completion_delivery import trial_progress
 
             return {**current, "trial_progress": trial_progress(service, current)}
-        if current.get("binding_request"):
+        if current.get("binding_request") or (current.get("origin") or {}).get("foreach_binding"):
             from .binding_operations import BindingOperations
 
-            progress = BindingOperations(runtime, work_id).results()
+            progress = BindingOperations.for_work(runtime, current).results(limit=32)
             return {**current, "binding_progress": [
                 {key: row[key] for key in ("operation_id", "kind", "status", "generation")}
                 for row in progress
@@ -1239,6 +1243,10 @@ def _drive_completion(service, operation, work_id, payload, request_id, request_
             return replay
         current = store.observe(work_id) if operation == "start" else store.read(work_id, read_only=True)
         in_progress = (current or {}).get("binding_request") or {}
+        if in_progress and (current.get("origin") or {}).get("foreach_binding") and operation not in {"pause", "cancel"}:
+            from .binding_operations import BindingOperations
+
+            BindingOperations.for_work(runtime, current).reclaim_interrupted()
         if in_progress.get("request_id") == request_id:
             if in_progress.get("request_hash") != request_hash:
                 raise FlowError("REVISION_CONFLICT", "同一補強請求識別碼已用於其他內容。")

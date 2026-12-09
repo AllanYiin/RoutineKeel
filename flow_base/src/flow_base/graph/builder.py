@@ -86,7 +86,7 @@ def preflight_graph(graph, workspace, *, offline=False, planning_search=None, to
 
 
 def build_graph(source, requested, cases, workspace, *, attachments=None, coverage=None, offline=False,
-                deferred_acceptance=None):
+                deferred_acceptance=None, pending_bindings=False):
     from .collection_policy import collection_build_paused
 
     graph = source["graph"]
@@ -101,6 +101,15 @@ def build_graph(source, requested, cases, workspace, *, attachments=None, covera
         raise FlowError(gap["code"], gap["reason"], expected_python=gap["expected_python"],
                         actual_python=gap["actual_python"])
     verify_pattern_admission(graph, workspace)
+    if pending_bindings:
+        from routinekeel_contracts.pattern_composition import graph_task_paths
+
+        shape, _ = validate_blueprint(graph)
+        pending = {node: {"provider": "awaiting_binding"} for node in graph_task_paths(shape)}
+        plan = {"format": 2, "workflow": graph["workflow"]["id"], "version": graph["workflow"]["version"],
+                "source_hash": source["source_hash"], "graph_hash": digest(graph), "graph": graph,
+                "bindings_hash": digest(pending), "pending_bindings": True}
+        return plan, graph, {"bindings": pending}, []
     resolved = resolve_graph(
         graph, workspace, offline=offline, require_model_measurement=deferred_acceptance is None
     )

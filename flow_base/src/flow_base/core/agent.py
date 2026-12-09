@@ -5,14 +5,14 @@ import zipfile
 from contextlib import closing
 
 from ..outputs import reject_links
-from ..runtime import FlowError, read_json, sha256
+from ..runtime import FlowError, digest, read_json, sha256
 
 
 def action(tool, **arguments):
     return {"tool": tool, "arguments": arguments}
 
 
-def describe(task):
+def describe(task, *, runtime=None):
     m = task.manifest
     info = {
         "intent": m.description or m.title,
@@ -44,6 +44,20 @@ def describe(task):
                 info["named_outputs"] = plan["final_outputs"]
                 return info
             bindings = metadata("tool-signatures.json")["bindings"]
+        if plan.get("pending_bindings"):
+            from ..blueprints.activation import read_activation
+
+            execution = read_activation(runtime, plan) if runtime is not None else None
+            if execution is None:
+                return {**info, "inputs": plan["graph"]["inputs"], "named_outputs": plan["graph"]["outputs"],
+                        "readiness": {"status": "awaiting_binding", "nodes": sorted(bindings)}, "next_actions": []}
+            path = runtime.home / "blueprint_bindings" / (digest(execution) + ".json")
+            reject_links(path)
+            bindings = read_json(path)
+            if digest(bindings) != execution["bindings_hash"]:
+                raise FlowError("WORKFLOW_NOT_READY", "必要能力的執行指紋已變更。")
+            info["readiness"] = {"status": "activated"}
+            plan = execution
         graph = plan["graph"]
         tools = [
             {

@@ -28,7 +28,7 @@ def list_workflows(service):
     from .agent import describe
     tasks=service.workspace.discover()
     return [{**t.manifest.model_dump(exclude={'sha256','package','defaults','rules'}),'flow_id':t.flow_id,
-             'folder':t.folder.name,'invocation':describe(t)} for t in tasks.values()]
+             'folder':t.folder.name,'invocation':describe(t, runtime=service.workspace.runtime)} for t in tasks.values()]
 
 
 def evidence_bundle(service, operation, *, run_id=None, format='json', omit=(), destination=None,
@@ -55,7 +55,8 @@ def evidence_bundle(service, operation, *, run_id=None, format='json', omit=(), 
 def describe_workflow(service, workflow_id):
     from .agent import describe
     task = service.workspace.task(workflow_id)
-    return {'contract_version': service.contract_version, 'flow_id': task.flow_id,'invocation':describe(task),
+    return {'contract_version': service.contract_version, 'flow_id': task.flow_id,
+            'invocation':describe(task, runtime=service.workspace.runtime),
             'id': task.manifest.id, 'title': task.manifest.title,
             'version': task.manifest.version, 'description': task.manifest.description,
             'actions': list(task.manifest.actions), 'outputs': dict(task.manifest.outputs),

@@ -80,7 +80,8 @@ def _source(ws, draft_id):
 
 
 @binding_inventory()
-def _plan(ws, graph, draft_id, selections, *, offline=False, case_supplies=None, toolchain_plans=None):
+def _plan(ws, graph, draft_id, selections, *, offline=False, case_supplies=None, toolchain_plans=None,
+          share_observation=False, allow_partial=False):
     from .capabilities import capability_observation
 
     rules = graph_requirements(graph)
@@ -94,7 +95,7 @@ def _plan(ws, graph, draft_id, selections, *, offline=False, case_supplies=None,
         raise FlowError("INVALID_CONFIGURATION", "請指定藍圖中各必要能力的目標 Adapter。")
     choices = {}
     providers = production_provider_rules({"quality_contract": graph.quality_contract})
-    observation = capability_observation(ws.root, refresh=not offline) if binding_batch_enabled() else None
+    observation = capability_observation(ws.root, refresh=not offline) if share_observation or binding_batch_enabled() else None
     for key, adapter in sorted(selections.items()):
         decision, candidates = resolve_requirement(
             key, tasks[key], rules[key], ws.root, offline=offline, observation=observation,
@@ -104,6 +105,8 @@ def _plan(ws, graph, draft_id, selections, *, offline=False, case_supplies=None,
         )
         choice = candidates.get(adapter) if isinstance(adapter, str) else None
         if not choice or not choice[0]["allowed"] or choice[1] is None:
+            if allow_partial:
+                continue
             raise FlowError(decision["code"], "選擇的 Adapter 未觀測到或現時無權使用。")
         choices[key] = choice
     suites = graph.quality_contract.get("adapter_cases", {})
@@ -249,7 +252,20 @@ def validate_adapter_cases(ws, draft_id, key, raw_cases):
         ) from exc
 
 
-def _measure(node, binding, raw_cases, limit_ms=None, *, workspace=None):
+def _isolated_probe(argv, raw, workspace, *, managed):
+    env = worker_environment()
+    if not managed:
+        result = subprocess.run(argv, input=raw, capture_output=True, cwd=workspace, env=env, timeout=90, check=False)
+        return result.returncode, result.stdout
+
+    from ..execution.process import exchange_in_job
+
+    env.setdefault("OMP_NUM_THREADS", "2")
+    env.setdefault("OPENBLAS_NUM_THREADS", "2")
+    return exchange_in_job(argv, raw, cwd=workspace, env=env, timeout=300)
+
+
+def _measure(node, binding, raw_cases, limit_ms=None, *, workspace=None, managed=False):
     try:
         cases = _adapter_cases(node, raw_cases)
     except (ValidationError, TypeError, ValueError):
@@ -267,17 +283,12 @@ def _measure(node, binding, raw_cases, limit_ms=None, *, workspace=None):
     try:
         if len(raw) > 2 * 1024**2:
             raise ValueError("suite exceeds limit")
-        result = subprocess.run(
+        exit_code, output = _isolated_probe(
             [sys.executable, "-I", "-m", "flow_base.graph.adapter_probe"],
-            input=raw,
-            capture_output=True,
-            cwd=workspace,
-            env=worker_environment(),
-            timeout=90,
-            check=False,
+            raw, workspace, managed=managed,
         )
-        evidence = json.loads(result.stdout)
-        if result.returncode or not isinstance(evidence, dict):
+        evidence = json.loads(output)
+        if exit_code or not isinstance(evidence, dict):
             raise ValueError("probe failed")
         return evidence["conformance"], evidence["behavior"]
     except subprocess.TimeoutExpired:
@@ -452,9 +463,13 @@ def qualify_bindings(ws, draft_id, selections, review):
     return _finish(ws, graph, proposal, rules, choices, reports)
 
 
-def _report(ws, proposal, key, candidate, transport, node, rule, cases, evidence):
+def _report(ws, proposal, key, candidate, transport, node, rule, cases, evidence, *, managed=False):
     if candidate["locus"] == "local_runtime" and not transport["network"]:
-        conformance, behavior = _measure(node, transport, cases, rule.constraints.max_latency_ms, workspace=ws.root)
+        if managed:
+            conformance, behavior = _measure(node, transport, cases, rule.constraints.max_latency_ms,
+                                             workspace=ws.root, managed=True)
+        else:
+            conformance, behavior = _measure(node, transport, cases, rule.constraints.max_latency_ms, workspace=ws.root)
     else:
         try:
             host_cases = _adapter_cases(node, cases)
@@ -499,9 +514,10 @@ def complete_bindings(ws, draft_id, selections, attempted, *, offline=False, cas
                       toolchain_plans=None, selected_local_writes=(), operation_store=None, retry_failed=False):
     """Probe safe local candidates or consume previously authorized host observations."""
     graph = _source(ws, draft_id)
+    foreach = bool(operation_store and operation_store.foreach)
     proposal, tasks, rules, choices, cases = _plan(
         ws, graph, draft_id, selections, offline=offline, case_supplies=case_supplies,
-        toolchain_plans=toolchain_plans,
+        toolchain_plans=toolchain_plans, share_observation=foreach, allow_partial=foreach,
     )
     from functools import partial
 
@@ -527,9 +543,15 @@ def complete_bindings(ws, draft_id, selections, attempted, *, offline=False, cas
                 if operation_store is None:
                     report = measure()
                 else:
+                    if operation_store.foreach:
+                        measure = partial(measure, managed=True)
+                    resource = "binding-local-write" if local_write else None
+                    if operation_store.foreach and not resource and candidate.get("model_version"):
+                        device = (transport.get("resources") or {}).get("gpu_device")
+                        resource = f"binding-gpu:{device}" if isinstance(device, str) and device else "binding-model-default"
                     operation = BindingOperation(
                         "qualify", scope["request_hash"],
-                        resource_key="binding-local-write" if local_write else None,
+                        resource_key=resource,
                     )
                     jobs.append((operation, measure, lambda item: item["verdict"] == "PASS"))
                     planned[key] = operation.id
@@ -547,6 +569,9 @@ def complete_bindings(ws, draft_id, selections, attempted, *, offline=False, cas
                 continue
             error = report.get("operation_error")
             if error is not None:
+                if operation_store.foreach:
+                    outcomes[key]["operation_error"] = error
+                    continue
                 raise FlowError(error["code"], error["message"], **error["details"])
             reports[key] = outcomes[key]["report"] = report
     if operation_store is None:
@@ -555,11 +580,13 @@ def complete_bindings(ws, draft_id, selections, attempted, *, offline=False, cas
         with operation_store.runtime.lock("blueprint-completion:" + operation_store.work_id, timeout=10):
             if operation_store.work_stopped():
                 raise FlowError("REVISION_CONFLICT", "補強工作已更新，請先重新讀取狀態。")
-            result = _finish(ws, graph, proposal, rules, choices, reports, offline=offline, case_supplies=case_supplies)
+            result = _finish(ws, graph, proposal, rules, choices, reports, offline=offline, case_supplies=case_supplies,
+                             share_observation=operation_store.foreach)
     return {**result, "outcomes": outcomes}
 
 
-def _finish(ws, graph, proposal, rules, choices, reports, *, offline=False, case_supplies=None):
+def _finish(ws, graph, proposal, rules, choices, reports, *, offline=False, case_supplies=None,
+            share_observation=False):
     bindings = {}
     for node_id, report in reports.items():
         if report["verdict"] == "PASS":
@@ -588,7 +615,7 @@ def _finish(ws, graph, proposal, rules, choices, reports, *, offline=False, case
             node: pair[0]["toolchain_plan"] for node, pair in choices.items() if pair[0].get("toolchain_plan")
         }
         confirmation = _plan(ws, graph, draft_id, selections, offline=offline, case_supplies=case_supplies,
-                             toolchain_plans=selected_plans)[0]
+                             toolchain_plans=selected_plans, share_observation=share_observation)[0]
         if confirmation["request_hash"] != proposal["request_hash"]:
             raise FlowError("BINDING_STALE", "試做期間 Adapter、權限或環境已更新。")
         selected = EnvironmentLock(

@@ -7,7 +7,7 @@ import zipfile
 from routinekeel_contracts.errors import StudioError
 from routinekeel_contracts.package import verify_package
 
-from ..blueprints.adapter import ADAPTER_SOURCE, workflow_module
+from ..blueprints.adapter import ADAPTER_SOURCE, PENDING_ADAPTER_SOURCE, workflow_module
 from ..runtime import FlowError, digest, sha256
 from ..workspace import Workspace
 from .source import inspect_graph
@@ -34,9 +34,10 @@ def installed_graph(workspace, workflow_ref, *, include_source=False):
             if len(entries) > 3000 or size > 32 * 1024**2:
                 raise FlowError("TASK_INTEGRITY", "已安裝流程包超過圖形讀取限制。")
             verify_package(task.folder)
-            if wheel.read(f"{module}/adapter.py") != ADAPTER_SOURCE:
-                raise FlowError("TASK_INTEGRITY", "已安裝流程包沒有受控的 Graph Adapter。")
             plan = json.loads(wheel.read(f"{module}/plan.json"))
+            adapter_source = PENDING_ADAPTER_SOURCE if plan.get("pending_bindings") is True else ADAPTER_SOURCE
+            if wheel.read(f"{module}/adapter.py") != adapter_source:
+                raise FlowError("TASK_INTEGRITY", "已安裝流程包沒有受控的 Graph Adapter。")
             source = wheel.read(f"{module}/source.blueprint")
             bindings = json.loads(wheel.read(f"{module}/tool-signatures.json"))["bindings"]
             if (
