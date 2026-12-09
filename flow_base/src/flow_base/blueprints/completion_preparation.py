@@ -1,6 +1,12 @@
 """Use trusted preparation recipes for otherwise compatible missing adapters."""
 
+import json
+import os
+import subprocess
+import sys
+from contextlib import redirect_stdout
 from functools import partial
+from pathlib import Path
 
 from pydantic import ValidationError
 from routinekeel_contracts.bindings import ImplementationAdapter
@@ -20,8 +26,11 @@ from ..graph.preparation import (
     read_preparation,
 )
 from ..graph.toolchain_plan import observed_tools, search_toolchains
-from ..runtime import FlowError
+from ..runtime import FlowError, canonical
 from .binding_operations import BindingOperation, BindingOperations
+
+_GRANT_FIELDS = ("portable", "preparation", "destination", "receipt_id", "version", "inputs", "outputs",
+                 "network", "side_effect", "permissions", "platforms", "resources")
 
 
 def preparation_candidates(task, rule, rejections, catalog, offline):
@@ -53,14 +62,40 @@ def _prepare_authorized(workspace, configuration, approved, recipe, offline):
     if (observation["status"] != "current" or current_path is None
             or current_path.resolve() != configuration or record.get("allowed") is not True
             or record.get("preparation_allowed") is not True
-            or any(record.get(key) != approved.get(key) for key in (
-                "portable", "preparation", "destination", "receipt_id", "version", "inputs", "outputs",
-                "network", "side_effect", "permissions", "platforms", "resources",
-            ))):
+            or any(record.get(key) != approved.get(key) for key in _GRANT_FIELDS)):
         raise FlowError("PREPARATION_AUTHORIZATION_CHANGED", "安裝配方、來源或授權已變更，請沿原工作重查。")
     download_allowed = approved.get("download_allowed") is True and record.get("download_allowed") is True
     return prepare_recipe(workspace.runtime, recipe, configuration.parent,
                           download_allowed=download_allowed, offline=offline)
+
+
+def _prepare_in_job(workspace, configuration, approved, recipe, offline):
+    from ..execution.process import exchange_in_job, worker_environment
+
+    fields = (*_GRANT_FIELDS, "download_allowed")
+    payload = canonical({"configuration": str(configuration), "approved": {key: approved.get(key) for key in fields},
+                         "recipe": recipe.model_dump(mode="json"), "offline": offline}).encode()
+    if len(payload) > 2 * 1024**2:
+        raise FlowError("TOOLCHAIN_PREPARATION_BLOCKED", "隔離程序的配方資料超出大小限制。")
+    env = worker_environment()
+    for name in ("ROUTINEKEEL_HOST_CATALOG", "ROUTINEKEEL_HOST_SOURCES"):
+        if value := os.environ.get(name):
+            env[name] = value
+    try:
+        code, raw = exchange_in_job([sys.executable, "-I", "-X", "utf8", "-m", __name__, str(workspace.root)], payload,
+                                    cwd=workspace.root, env=env, timeout=900)
+        reply = json.loads(raw)
+    except subprocess.TimeoutExpired as exc:
+        raise FlowError("TOOLCHAIN_PREPARATION_TIMEOUT", "此能力的背景準備已達時間上限。") from exc
+    except (OSError, ValueError) as exc:
+        raise FlowError("TOOLCHAIN_PREPARATION_BLOCKED", "能力準備的隔離程序未回覆。") from exc
+    if not isinstance(reply, dict):
+        raise FlowError("TOOLCHAIN_PREPARATION_BLOCKED", "能力準備未取得可用的操作收據。")
+    if error := reply.get("error"):
+        raise FlowError(error["code"], error["message"], **error["details"])
+    if code != 0 or not isinstance(reply.get("result"), dict):
+        raise FlowError("TOOLCHAIN_PREPARATION_BLOCKED", "能力準備未取得可用的操作收據。")
+    return reply["result"]
 
 
 def prepare_missing_adapters(service, state, checkpoint, *, retry=False):
@@ -77,6 +112,8 @@ def prepare_missing_adapters(service, state, checkpoint, *, retry=False):
         return state
     configuration = host_inventory_path(workspace.root)
     results = dict(state.get("preparations", {}))
+    store = BindingOperations.for_work(workspace.runtime, state)
+    prepare = _prepare_in_job if store.foreach else _prepare_authorized
     if configuration is None:
         return state
     configuration = configuration.resolve()
@@ -134,12 +171,11 @@ def prepare_missing_adapters(service, state, checkpoint, *, retry=False):
             }
             operation = BindingOperation("prepare", op_id)
             jobs.setdefault(operation.id, (
-                operation, partial(_prepare_authorized, workspace, configuration, catalog[recipe.tool], recipe, state["offline"]),
+                operation, partial(prepare, workspace, configuration, catalog[recipe.tool], recipe, state["offline"]),
                 lambda _receipt: True,
             ))
             planned.append((node, op_id, recipe, operation.id))
     if jobs:
-        store = BindingOperations(workspace.runtime, state["work_id"])
         checkpoint({**state, "status": "preparing", "preparations": dict(results)})
         store.register([job[0] for job in jobs.values()])
         checks = {operation_id: (op_id, recipe) for _node, op_id, recipe, operation_id in planned}
@@ -198,3 +234,25 @@ def _prerequisites(task, rule, workspace, catalog, offline):
         selected = {preparation_id(recipe): recipe for recipe in recipes}
         candidates[tuple(sorted(selected))] = selected
     return next(iter(candidates.values())) if len(candidates) == 1 else {}
+
+
+def _run_preparation_worker():
+    from ..workspace import Workspace
+
+    try:
+        request = json.loads(sys.stdin.buffer.read(2 * 1024**2 + 1))
+        approved = request["approved"]
+        adapter = ImplementationAdapter.model_validate(approved["portable"])
+        recipe = adapter_recipe(approved, adapter)
+        if recipe is None or recipe.model_dump(mode="json") != request["recipe"]:
+            raise FlowError("PREPARATION_AUTHORIZATION_CHANGED", "隔離程序的配方與原授權不符。")
+        with redirect_stdout(sys.stderr):
+            result = _prepare_authorized(Workspace(sys.argv[1]), Path(request["configuration"]), approved,
+                                         recipe, request["offline"] is not False)
+        print(canonical({"result": result}))
+    except FlowError as exc:
+        print(canonical(exc.as_dict()))
+
+
+if __name__ == "__main__":
+    _run_preparation_worker()

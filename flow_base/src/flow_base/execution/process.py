@@ -291,6 +291,25 @@ class WindowsJob:
             self.handle = None
 
 
+def exchange_in_job(argv, payload, *, cwd, env, timeout):
+    """Run a bounded local JSON exchange; terminate Windows descendants on timeout."""
+    if os.name != "nt":
+        result = subprocess.run(argv, input=payload, capture_output=True, cwd=cwd, env=env, timeout=timeout, check=False)
+        return result.returncode, result.stdout
+    with subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                          cwd=cwd, env=env, creationflags=subprocess.CREATE_NO_WINDOW) as process:
+        job = WindowsJob(process)
+        try:
+            stdout, _ = process.communicate(payload, timeout=timeout)
+            return process.returncode, stdout
+        except subprocess.TimeoutExpired:
+            if not job.terminate() and process.poll() is None:
+                process.kill()
+            raise
+        finally:
+            job.close()
+
+
 def _same_worker(pid, started_at):
     if not pid or started_at is None:
         return False
