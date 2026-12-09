@@ -50,6 +50,14 @@ def _events(previous, state):
     events = []
     if state["work_id"].startswith("design_") and state["status"] != previous.get("status"):
         events.append({"type": "design_status", "status": state["status"]})
+    job = state.get("finalization_job") or {}
+    previous_job = previous.get("finalization_job") or {}
+    if job.get("id") != previous_job.get("id"):
+        tracked_job = job or previous_job
+        events.append({"type": "finalization_job_queued" if job else "finalization_job_finished",
+                       "job_id": tracked_job["id"], "operation": tracked_job["operation"]})
+    if job.get("failure") and job.get("failure") != previous_job.get("failure"):
+        events.append({"type": "finalization_job_blocked", "job_id": job["id"], "code": job["failure"]["code"]})
     for gap in state.get("gaps", []):
         if gap["scope_hash"] not in known:
             events.append(
@@ -191,17 +199,34 @@ class CompletionStore:
             raise FlowError("REVISION_CONFLICT", "同一補強請求識別碼已用於其他內容。")
         return json.loads(row["body"]) if row else None
 
-    def begin_handoff(self, work_id, request_id, request_hash, *, stage, evidence):
+    def begin_handoff(
+        self, work_id, request_id, request_hash, *, stage, evidence, accepted_at=None
+    ):
         self.runtime.initialize(recover_runs=False)
         scope = {
-            "issuer": "runtime", "stage": stage,
-            "operation_key": digest([work_id, request_id]), "input_sha256": request_hash,
+            "issuer": "runtime",
+            "stage": stage,
+            "operation_key": digest([work_id, request_id]),
+            "input_sha256": request_hash,
             "work_id": work_id,
         }
         with closing(self.runtime.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
+            if accepted_at is not None:
+                previous = db.execute(
+                    "SELECT created_at,evidence_json FROM handoff_receipts "
+                    "WHERE issuer=? AND stage=? AND operation_key=? AND status='intent'",
+                    (scope["issuer"], scope["stage"], scope["operation_key"]),
+                ).fetchone()
+                if previous is None:
+                    evidence = {**evidence, "accepted_at": accepted_at}
+                else:
+                    recorded = json.loads(previous["evidence_json"]).get("accepted_at")
+                    accepted_at = recorded or previous["created_at"]
+                    if recorded is not None:
+                        evidence = {**evidence, "accepted_at": recorded}
             intent = append_receipt(db, **scope, status="intent", evidence=evidence)
-        return scope, intent
+        return scope, intent, accepted_at
 
     def save(self, state, request_id, request_hash, *, handoff=None, receipt_slot=None):
         with closing(self.runtime.connect()) as db, db:

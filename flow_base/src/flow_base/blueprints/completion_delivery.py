@@ -263,12 +263,22 @@ def _install(service, store, state, candidate):
         parents = [identifier for identifier in (parent, state.get("build_receipt_id")) if identifier]
         approval = ({"work_id": origin.get("workflow_design_id") or state["work_id"], "receipt_ids": parents}
                     if parents else None)
-        result = service.install_workflow(
-            draft_id=state["draft_id"],
-            build_id=candidate["build_id"],
-            install_hash=candidate["install_hash"],
-            _approval=approval,
-        )
+        design_id = origin.get("workflow_design_id")
+        design = store.observe(design_id) if design_id and origin.get("foreach_binding") else None
+        if pending_id := origin.get("pending_installation_receipt_id"):
+            from .pending_install import activate_pending
+            from .source import require
+
+            require(design and design.get("pending_installation", {}).get("handoff_receipt", {}).get("receipt_id") == pending_id,
+                    "找不到執行資格對應的原安裝回執。")
+            result = activate_pending(service, design, candidate)
+        else:
+            result = service.install_workflow(
+                draft_id=state["draft_id"],
+                build_id=candidate["build_id"],
+                install_hash=candidate["install_hash"],
+                _approval=approval,
+            )
         if result["status"] == "update_required":
             from .completion_update import update_details
 
@@ -390,6 +400,19 @@ def _fail(service, store, state, exc, **details):
     _record(store, state, **state_changes)
 
 
+def _design_allows_delivery(store, state):
+    origin = state.get("origin") or {}
+    design_id = origin.get("workflow_design_id")
+    if not design_id:
+        return True
+    design = store.observe(design_id)
+    if not design:
+        return not origin.get("foreach_binding")
+    return not design.get("async_finalization") or (
+        design["status"] in {"finalizing", "finalized"} and design.get("source_id") == state["draft_id"]
+    )
+
+
 def run_trial(service, work_id, build_id):
     runtime = service.workspace.runtime
     store = CompletionStore(runtime)
@@ -400,6 +423,7 @@ def run_trial(service, work_id, build_id):
             if (
                 state.get("trial", {}).get("build_id") != build_id
                 or state["status"] not in RUNNING
+                or not _design_allows_delivery(store, state)
             ):
                 return
         try:
@@ -413,13 +437,20 @@ def run_trial(service, work_id, build_id):
                 ):
                     _fail(service, store, current, exc)
             return
+        delivered = None
         with runtime.lock(lock, timeout=30):
             current = store.read(work_id)
             if (
                 current["status"] in RUNNING
                 and current["trial"]["build_id"] == build_id
+                and _design_allows_delivery(store, current)
             ):
                 _deliver(service, store, current, candidate)
+                delivered = store.read(work_id, read_only=True)
+        if delivered is not None:
+            from .workflow_design import publish_async_finalization
+
+            publish_async_finalization(service, delivered)
 
 
 def main():

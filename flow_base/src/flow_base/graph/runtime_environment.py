@@ -159,7 +159,8 @@ def basic_verification(workspace, graph, resolved, environment):
             )
         tools.append({
             "node": node, "kind": kind, "tool": binding.get("tool"),
-            "version": binding.get("version"), "status": "contract_observed",
+            "version": binding.get("version"),
+            "status": "awaiting_binding" if provider == "awaiting_binding" else "contract_observed",
             "binding_sha256": digest(binding),
             **({"model": {key: model[key] for key in ("model", "digest", "device", "quantization_level", "size_bytes")
                           if key in model}} if model else {}),

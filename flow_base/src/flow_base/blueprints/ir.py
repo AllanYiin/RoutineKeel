@@ -47,13 +47,16 @@ def check_with_studio(ir, registry, package=None, *, package_bytes=None):
             registry = json.loads(members[prefix + "tool-signatures.json"])
             check_registry(registry)
         if is_graph:
-            from .adapter import ADAPTER_SOURCE
+            from .adapter import ADAPTER_SOURCE, PENDING_ADAPTER_SOURCE
 
             plan = json.loads(members[prefix + "plan.json"])
+            pending = plan.get("pending_bindings") is True
+            adapter = PENDING_ADAPTER_SOURCE if pending else ADAPTER_SOURCE
             if (plan.get("format") != 2 or plan.get("graph") != ir or plan.get("graph_hash") != digest(ir)
                     or plan.get("bindings_hash") != digest(registry["bindings"])
                     or plan.get("source_hash") != hashlib.sha256(members[prefix + "source.blueprint"]).hexdigest()
-                    or members[prefix + "adapter.py"] != ADAPTER_SOURCE):
+                    or members[prefix + "adapter.py"] != adapter
+                    or pending and any(value != {"provider": "awaiting_binding"} for value in registry["bindings"].values())):
                 raise StudioError("CONTRACT_MISMATCH", "安裝包與已驗證藍圖、綁定或受控執行器不同")
     except StudioError as exc:
         return {"policy_version": POLICY_VERSION, "status": "FAIL", "reason": exc.code}
