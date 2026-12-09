@@ -262,8 +262,8 @@ class Task:
         if m.id and m.python_module.startswith('rk_bp_'):
             from .blueprints.adapter import (
                 ADAPTER_SOURCE,
-                BlueprintAdapter,
                 PENDING_ADAPTER_SOURCE,
+                BlueprintAdapter,
                 PendingBlueprintAdapter,
                 workflow_module,
             )

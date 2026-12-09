@@ -5,8 +5,8 @@ import hashlib
 import json
 import re
 import sys
-from datetime import UTC, datetime, timedelta
 from contextlib import closing
+from datetime import UTC, datetime, timedelta
 
 from routinekeel_contracts.approval import is_finalization_approval
 
@@ -680,7 +680,11 @@ def run_finalization_job(service, work_id, job_id):
                     state = _save(store, state, changes, f"internal:finalization-source:{job_id}",
                                   job["request_hash"], handoff=handoff, receipt_slot="finalization")
             if job["operation"] in {"submit", "advance"} and state["status"] == "finalizing":
-                from .pending_install import attach_pending_receipt, install_pending, pending_candidate
+                from .pending_install import (
+                    attach_pending_receipt,
+                    install_pending,
+                    pending_candidate,
+                )
 
                 reserve(service.workspace, state["version_reference"], work_id)
                 candidate = pending_candidate(service, state)
@@ -1627,10 +1631,11 @@ def workflow_design(service, operation, work_id=None, payload=None):
                 completion = store.read(state["completion_id"], read_only=True)
                 if completion["revision"] != revision:
                     raise FlowError("REVISION_CONFLICT", "補件版次已過期，請先查詢目前狀態。")
-                if completion_operation == "recheck":
-                    if not any(gap["id"] == body["gap_id"] and gap["scope_hash"] == body["scope_hash"]
-                               for gap in completion.get("gaps", [])):
-                        raise FlowError("REVISION_CONFLICT", "補件範圍已變更。")
+                if completion_operation == "recheck" and not any(
+                    gap["id"] == body["gap_id"] and gap["scope_hash"] == body["scope_hash"]
+                    for gap in completion.get("gaps", [])
+                ):
+                    raise FlowError("REVISION_CONFLICT", "補件範圍已變更。")
                 state = _queue_finalization_job(
                     store, state, "resolve", {"operation": completion_operation, "body": continuation},
                     request_id, request_hash, finalization_job_error=None, finalization_host_dispatch=None,

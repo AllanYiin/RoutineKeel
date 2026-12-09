@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "workflow-studio"
-version = "0.6.1"
+version = "0.6.2"
 description = "Local design-time workflow compiler for RoutineKeel"
 requires-python = ">=3.11,<3.14"
 readme = "README.md"

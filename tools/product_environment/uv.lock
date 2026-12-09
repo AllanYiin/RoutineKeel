@@ -126,7 +126,7 @@ wheels = [
 
 [[package]]
 name = "flow-base"
-version = "0.6.1"
+version = "0.6.2"
 source = { directory = "../../flow_base" }
 dependencies = [
     { name = "annotated-types" },
@@ -621,7 +621,7 @@ wheels = [
 
 [[package]]
 name = "workflow-studio"
-version = "0.6.1"
+version = "0.6.2"
 source = { directory = "../../workflow_studio" }
 dependencies = [
     { name = "filelock" },
