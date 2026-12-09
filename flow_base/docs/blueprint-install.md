@@ -1,6 +1,6 @@
 # 建置、驗證與安裝工作流版本
 
-底座依使用者已確認的工作流版本和工具綁定建置 `workflow.zip`，再於臨時工作區驗證套件。依已確認的案例策略進行隔離試做，或在允許的首次安裝案例中記錄待實跑驗收。安裝前再核對同一份候選包和對應收據。
+底座依使用者已確認的工作流版本建置 `workflow.zip`，在臨時工作區驗證套件。Studio 首次安裝可先提交含待補強能力的版本，之後沿同案補齊綁定及驗收。明確選擇先合成試做時沿該策略處理。安裝前核對同一份候選包和對應收據。
 
 ## 匯入前的唯讀預檢
 
@@ -98,7 +98,9 @@ Studio 將完整技能 ZIP 隨工作流來源的 `skills/<id>/` 保存。新建�
 先用 `case_review` 在對話逐項顯示文字案例、預期與狀態，新流程預選 `case_review.default_strategy` 的 `observe_runtime`。把使用者實際選擇經 `submit` 的 `choose_case_strategy` 送回，帶入 `case_review.scope_hash`、`user_text`、`expected_revision`、`request_id` 及下列 `mode`。
 
 - `synthetic_trial`。宿主先產生合成素材、具名輸入及獨立預期值。以 `propose_cases` 提交 `proposals`，每筆附 `gap_id`、`scope_hash` 與 `case`。展示實際案例後，用 `confirm_cases` 提交實際回覆及當版案例範圍，再由底座試做。原驗收覆蓋與實測結果須通過才安裝。
-- `observe_runtime`。一般 Studio 首次安裝的預設。底座在安裝流程內完成最小綁定、IR、wheel RECORD、隔離載入與安裝前重驗，收據保留 `basic_verification`。既有 `case_acceptance.status="pending_real_runs"` 表示案例待觀察。另查 `capability_acceptance` 的已驗證節點及待補件。正式執行通過品質驗收且已交付的成果才逐項補證。已發現失敗的必要案例須處理後才能安裝。
+- `observe_runtime`。一般 Studio 首次安裝的預設。底座完成 IR、wheel RECORD、隔離載入及執行擋點檢查後，可先安裝含待補強能力的版本，收據保留 `basic_verification` 和 `readiness`。同版能力以有界 `foreach` 在背景準備與驗證。待補強或待驗證的版本無法正式派送。資格通過後保存獨立啟用收據，沿用原安裝回執及套件。`case_acceptance.status="pending_real_runs"` 表示案例待觀察，正式執行通過品質驗收且成功交付後補證。
+
+新案送交時，`finalization_attempt` 保存受理回執、起算與 600 秒期限。用 `status` 核對 `finalization.installation` 及 `design_stage`。`installed_awaiting_binding` 和 `installed_awaiting_verification` 均表示有安裝回執，`ready_to_run` 表示可正式執行。若已送交的舊案已選 `observe_runtime` 且等待能力補強，使用 `advance` 沿同案採用待補強安裝路徑，保留舊核准時間和相符的個別驗證證據。逾期的原案完成後仍記錄逾期及實際安裝時間。
 
 如果尚未安裝的原工作已用 `build` 送交，之後使用者明確要求安裝，沿原 `work_id` 執行 `preview_install`。看到 `mode="first_install_intent"` 時，用同一個 `install` 操作提交預覽範圍、實際回覆與目前版次。底座保存原送交及安裝意圖回執，將正在補強的原工作改走首次安裝。未複驗的文字案例可在 `observe_runtime` 留待正式執行，已失敗的必要試做仍須修復。中斷時使用同一請求重送，或依 `next_action=advance` 接續。
 

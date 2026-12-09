@@ -47,6 +47,8 @@ python tools/verify_product_release.py --release dist/candidate-rk-0.5.0-rc1/rel
 
 驗收會校驗 ZIP、確認空快取的缺件收據、準備及重啟共用環境，並檢查 CLI 說明、MCP 工具清單與舊命令的接續提示。它也檢查草案是否要求本版確認、改版後舊確認是否失效，以及 Studio 逐段串流與中斷狀態。升級、重送及回復使用測試草案、Run、事件與成果來驗證，包含過期升級範圍及錯誤回復範圍的拒絕收據。
 
+驗證 Studio 首次安裝時，沿同一 `work_id` 核對 `finalization_attempt.accepted_at` 與 `finalization.installation.handoff_receipt.created_at`。已安裝待補強的版本應有真實安裝回執，必要能力未就緒時正式派送應回 `WORKFLOW_NOT_READY`。另查啟用收據和實際 Run 成果。Windows 隔離回歸用簡短的工作目錄，重驗沿用原 50 案清單。 [首次安裝驗收](specs/workflow-finalization-latency/verification.md)
+
 可用 `--seed-cache` 指定本機已備妥的相依快取，測試離線準備。整包啟用自檢會透過 CLI 建立草案，並由 MCP 讀回。輸出保留各步日誌與 `receipt.json`。
 
 既有工作區升級前，先停寫並備份底座的 `state.sqlite3`、Studio 的 `studio.sqlite3`、工作流來源、已安裝流程和成果。用整包根目錄啟動器取得升級預覽，依預覽的範圍雜湊套用。需要回復時用升級識別碼取得狀態和回復範圍雜湊。已安裝工作流自己的套件更新仍沿用該次更新收據。[命令與範例](../flow_base/docs/user-guide.md)
