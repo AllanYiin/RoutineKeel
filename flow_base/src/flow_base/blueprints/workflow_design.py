@@ -2,6 +2,7 @@
 
 import base64
 import hashlib
+import json
 import re
 import sys
 from datetime import UTC, datetime, timedelta
@@ -126,6 +127,8 @@ def _host_contract(workspace):
                 "the process, choices and delivery scope for one actual approval."
             ),
             "review_section": "read by work_id, section, offset and optional pinned revision before showing its hash",
+            "review_bundle": "Read once by work_id and optional revision. It includes the complete final diagram, "
+                             "review summary, section details and the matching submission fields.",
             "review_diagram": "Read a pinned semantic diagram page or request format=mermaid for its full source.",
             "answer": "question_id, scope_hash, value, and actual user_text",
             "submit_for_finalization": "Use submit_for_finalization_example with current review values and the actual reply.",
@@ -238,7 +241,8 @@ def _host_contract(workspace):
             },
         },
         "submission_instructions": (
-            "Display final_diagram in a Mermaid block and show all current sections before submitting their SHA-256 values. "
+            "Use review_bundle to present the complete diagram, summary and expandable section details in one review. "
+            "Submit the returned diagram and section fingerprints. "
             "Collect the actual reply after showing this final review, including the local delivery scope. "
             "Use decision=approve with a true yes_no answer or decision=decline with a false yes_no answer. "
             "Put question_id and scope_hash only inside answers entries. Include actual replies to pending choice questions "
@@ -384,6 +388,9 @@ def _public(state):
             "tool_selection" if state.get("draft_confirmation") else "draft_review_required"
         )
         public["proposal"] = {**proposal, **diagram_fields}
+        if is_final_review:
+            public["review_bundle"] = {"operation": "review_bundle", "work_id": state["work_id"],
+                                       "payload": {"revision": state["revision"]}}
     if state.get("presentation") == "conversation":
         if preparing:
             sections = {}
@@ -430,6 +437,39 @@ def _observed_revision(store, state, revision):
     snapshot = store.observe_revision(state["work_id"], revision)
     require(snapshot is not None, "找不到這個設計版本。")
     return snapshot
+
+
+def _review_bundle(state):
+    proposal = state.get("proposal") or {}
+    final = proposal.get("design_review") or {}
+    sections = proposal.get("review_sections") or {}
+    require(final.get("final_diagram") and sections and proposal.get("review_hash"), "此版尚無可校閱的工作流定稿。")
+    work_id, revision = state["work_id"], state["revision"]
+    diagram = final["final_diagram"]
+    scope = json.loads(sections["scope"]["display_text"])
+    acceptance = json.loads(sections["acceptance"]["display_text"])
+    process = json.loads(sections["process"]["display_text"])
+    implementation = json.loads(sections["implementation"]["display_text"])
+    return {
+        "work_id": work_id, "revision": revision, "mermaid_markdown": f"```mermaid\n{diagram}\n```",
+        "summary": {
+            "scope": scope,
+            "recovery": process.get("失敗或中斷後的處理"),
+            "human_review": process.get("人工校閱"),
+            "tools_and_permissions": implementation.get("工具配置及權限"),
+            "resource_and_cost": acceptance.get("資源與費用"),
+            "quality_and_cases": acceptance.get("品質契約及驗收案例"),
+        },
+        "sections": {
+            name: {**details, "read_operation": "review_section",
+                   "arguments": {"work_id": work_id, "payload": {"revision": revision, "section": name}}}
+            for name, details in sections.items()
+        },
+        "questions": state.get("questions", []), "answers": state.get("answers", {}),
+        "submission": {"expected_revision": revision, "proposal_id": proposal["proposal_id"],
+                       "review_hash": proposal["review_hash"], "shown_diagram_sha256": diagram_hash(diagram),
+                       "shown_sections": {name: details["sha256"] for name, details in sections.items()}},
+    }
 
 
 def _read_history(store, state, body):
@@ -1310,7 +1350,7 @@ def workflow_design(service, operation, work_id=None, payload=None):
 
         return manage_purge(service, operation, work_id, body)
     if (runtime.home / "workflow_purge_pending.json").is_file():
-        require(operation in {"history", "questions", "review_section", "review_diagram", "preview_share", "preview_install",
+        require(operation in {"history", "questions", "review_section", "review_diagram", "review_bundle", "preview_share", "preview_install",
                               "preview_import_bindings", "import_source_status"}, "請先接續尚未完成的工作流清除。")
     if operation in SOURCE_IMPORT_OPERATIONS:
         require(work_id is None, "請用來源匯入識別碼查詢。")
@@ -1324,7 +1364,7 @@ def workflow_design(service, operation, work_id=None, payload=None):
         return _resume_existing_work(service, store, operation, work_id, body)
     request_id = body.pop("request_id", None)
     expected = body.pop("expected_revision", None)
-    observing = operation in {"status", "questions", "history", "review_section", "review_diagram", "preview_share", "preview_install",
+    observing = operation in {"status", "questions", "history", "review_section", "review_diagram", "review_bundle", "preview_share", "preview_install",
                              "preview_import_bindings", "plan_tools"}
     require(observing or (
         isinstance(request_id, str) and request_id.strip() and len(request_id) <= 96
@@ -1345,6 +1385,13 @@ def workflow_design(service, operation, work_id=None, payload=None):
         state = store.observe(work_id)
         require(state is not None, "找不到這項工作流設計。")
         return _read_history(store, state, body)
+    if operation == "review_bundle":
+        require(set(body) <= {"revision"}, "定稿校閱只接受原工作及版次。")
+        state = store.observe(work_id)
+        require(state is not None, "找不到這項工作流設計。")
+        if "revision" in body:
+            state = _observed_revision(store, state, body["revision"])
+        return _review_bundle(state)
     if operation == "review_diagram":
         require(set(body) <= {"view", "revision", "cursor", "limit", "format"}, "流程圖校閱查詢參數不符。")
         state = store.observe(work_id)

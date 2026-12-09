@@ -28,9 +28,11 @@
 2. 需求足以起草時，沿用 `start.task` 與對話中已提供的資訊，直接準備流程。只有尚缺且會改變交付、品質或授權的資訊才用 `questions` 查題，從宿主選擇題、是非題或文字方塊收下實際答覆。宿主缺少對應元件時，接受同一則對話中的選項名稱、是非答覆或文字。
 3. 首次 `prepare` 前，主動逐步擬好前置條件、具名輸入輸出、分支、失敗復原與驗收細節。首稿和每次收到工作流修改建議時，載入內建 `mermaid` 技能，在原 `work_id` 上保存當版完整圖。使用者要求重新校閱流程時，用 `reopen_draft: true` 更新受影響的部分。
 4. 用 `plan_tools` 搭配 `preview_only=true` 唯讀盤點本機工具、技能及已保存的清冊。只有需要提早決定流程取捨，才先展示當版圖和章節並用 `confirm_draft` 保存實際答覆。補充技能可沿原 `work_id` 使用 `attach`。需要工具派送、安裝相依、付費或資料外送時，依實際授權接續。
-5. 一般設計用 `review` 搭配 `combined_confirmation=true`。同一輪展示當版 `proposal.mermaid_markdown` 和所有 `review_sections`，包括交付及安裝範圍、能力綁定、例外處理及驗收。較長章節用 `review_section` 按當版 `revision` 續讀。將使用者尚未決定且影響交付的選項集中在送交確認。首次安裝的可選驗收方式預設於實跑補驗，有明確選擇時才另帶該答案。依 `submit_for_finalization_example` 轉交同版圖、章節指紋及實際回覆。已有對應答覆時沿用，後續只補問變更的決定。工具或案例選擇置於 `answers`，肯定用 `decision=approve`，拒絕用 `decision=decline`。
+5. 一般設計用 `review` 搭配 `combined_confirmation=true`。用 `review_bundle` 一次取回固定版次的完整 Mermaid、摘要、選擇、章節詳情及 `submission` 送交欄位。同一輪展示流程圖、交付範圍、工具權限、費用、復原及驗收，讓使用者可展開各章節。既有 `review_section` 和 `review_diagram` 仍可依版次查細節。首次安裝的可選驗收方式預設於實跑補驗，有明確選擇時才另帶該答案。使用已呈現的同版指紋和實際回覆送交。工具或案例選擇置於 `answers`，肯定用 `decision=approve`，拒絕用 `decision=decline`。
 6. 用 `status` 取回實際進度。需要補件時以 `resolve` 沿原工作提交具名證據。補齊 Adapter 或工具環境後，可用 `refresh_environment` 續作。顯示 `next_action=advance` 時，使用目前版次和新請求 ID 繼續原工作。安裝或新版採用完成，且 `design_stage=ready_to_run` 時，回報設計交付完成。使用者交付執行主題與輸入後，用 `plan_workflow` 和 `submit_workflow` 啟動執行。佇列 Worker 沿用底座的 `queue-worker`。
    若原工作以 `build` 送交，使用者現在要求首次安裝，先沿同一 `work_id` 呼叫 `preview_install`。`mode=first_install_intent` 時，將使用者實際安裝指示及該版範圍交給 `install`。底座接續原補強，沿用相符工具決定與證據。當版可採用 `observe_runtime` 時，以安裝後的正式成果補齊品質覆蓋。
+
+   首次安裝看 `finalization_attempt` 的受理收據、`accepted_at` 和 `deadline_at`。已安裝待補強／待驗證時，`finalization.installation` 有安裝回執，`design_stage` 為 `installed_awaiting_binding` 或 `installed_awaiting_verification`。補件沿原 `work_id` 排程，確認 `ready_to_run` 後再開始正式執行。`deadline_missed` 只依原截止及真實安裝回執判定，重送和中斷不重設期限。
    若待辦指定 Codex 宿主，由擁有原聊天與工具連線的整合端提供 `CodexHostTools` 和原生使用者事件。沿工作回傳的 `dispatch_codex_task` 操作使用現有宿主工具，回填符合具名輸出的實際結果。已送出且待查的任務沿同一供應商識別查詢。[受管工具接線](../../flow_base/docs/blueprint-install.md#六種綁定的驗證與執行)
 7. 分享時用 `preview_share` 讀取內容、目的位置和範圍指紋，再由 `export_share` 送交實際確認及技能清單。接收端用 `import_share` 匯入可攜工作流版本，沿同一工作完成本機工具校閱與重新驗證。
 
