@@ -251,16 +251,35 @@ pub(crate) fn inspect(
     } else {
         preferred_python
     };
-    let python = match module.dependency {
-        Dependency::BuiltIn => BindingChoice::Unneeded,
-        Dependency::Documa => venv::choose(
-            python_candidates,
-            preferred,
-            Consumer::Documa,
-            native.is_some(),
-        ),
-        Dependency::Devnote => venv::choose(python_candidates, preferred, Consumer::Devnote, false),
+    let current = read_module(&target);
+    let consumer = match module.dependency {
+        Dependency::BuiltIn => None,
+        Dependency::Documa => Some(Consumer::Documa),
+        Dependency::Devnote => Some(Consumer::Devnote),
     };
+    let installed_binding = consumer.and_then(|consumer| {
+        let Ok(Some(bytes)) = &current else {
+            return None;
+        };
+        python_candidates.iter().find_map(|candidate| {
+            let binding = venv::choose(
+                python_candidates,
+                Some(&candidate.binding.root),
+                consumer,
+                native.is_some(),
+            );
+            (binding.binding().is_some() && *bytes == module.payload(env, &binding))
+                .then_some(binding)
+        })
+    });
+    let python = installed_binding.unwrap_or_else(|| {
+        consumer.map_or(BindingChoice::Unneeded, |consumer| {
+            venv::choose(python_candidates, preferred, consumer, native.is_some())
+        })
+    });
+    let kept_binding = preferred
+        .zip(python.binding())
+        .is_some_and(|(selected, bound)| !crate::environment::paths_equal(selected, &bound.root));
     let unmet = python.issue().or_else(|| {
         if matches!(module.dependency, Dependency::Documa) && python.binding().is_some() {
             None
@@ -309,7 +328,7 @@ pub(crate) fn inspect(
         }
     }
 
-    match read_module(&target) {
+    match current {
         Ok(Some(bytes)) if bytes == payload => result(
             FeatureState::Enabled,
             Some(fingerprint(&bytes)),
@@ -318,6 +337,8 @@ pub(crate) fn inspect(
             native
                 .as_ref()
                 .map(|_| "同時找到宿主原有入口，可以撤下 Pack 包裝以避免重複載入。")
+                .or(kept_binding
+                    .then_some("保留已安裝的綁定；可先撤下此 Pack Skill，再選擇新的 venv。"))
                 .or(unmet),
         ),
         Ok(Some(_)) => result(

@@ -715,7 +715,8 @@ mod tests {
             claude_python_venv: Some(selected.clone()),
             ..Default::default()
         };
-        let inventory = Inventory::from_probe(env, request, |_, _, _| Some("2.1.252".into()));
+        let inventory =
+            Inventory::from_probe(env.clone(), request, |_, _, _| Some("2.1.252".into()));
         let plan =
             prepare_changes(&inventory, &inventory.snapshot.snapshot_id, &[selection]).unwrap();
         assert_eq!(
@@ -726,14 +727,31 @@ mod tests {
                 .root,
             selected
         );
+        let store = TransactionStore::new(root.join("transactions"));
+        assert_eq!(
+            store.apply(&plan.files).unwrap().state,
+            TransactionState::Applied
+        );
+        let reopened = inspect_fixture(env);
+        let feature = reopened.snapshot.hosts[1]
+            .features
+            .iter()
+            .find(|feature| feature.id == FeatureId::DocumaEvidence)
+            .unwrap();
+        assert_eq!(feature.state, FeatureState::Enabled);
+        assert_eq!(feature.python_binding.as_ref().unwrap().root, selected);
+        assert!(
+            prepare_changes(&reopened, &reopened.snapshot.snapshot_id, &[selection])
+                .unwrap()
+                .files
+                .is_empty()
+        );
         fs::write(
             selected.join("pyvenv.cfg"),
             "home = changed-after-preview\n",
         )
         .unwrap();
-        assert!(
-            prepare_changes(&inventory, &inventory.snapshot.snapshot_id, &[selection]).is_err()
-        );
+        assert!(prepare_changes(&reopened, &reopened.snapshot.snapshot_id, &[selection]).is_err());
     }
 
     #[test]
@@ -745,22 +763,46 @@ mod tests {
         let registered_python = fixture_documa_venv(&registered);
         let claude_python = fixture_documa_venv(&env.claude_home.join(".venv"));
         let codex_python = fixture_documa_venv(&env.codex_home.join(".venv"));
-        fs::write(env.claude_home.join(".mcp.json"), serde_json::json!({
-            "mcpServers": { "documa": { "command": &registered_python } }
-        }).to_string()).unwrap();
+        fs::write(
+            env.claude_home.join(".mcp.json"),
+            serde_json::json!({
+                "mcpServers": { "documa": { "command": &registered_python } }
+            })
+            .to_string(),
+        )
+        .unwrap();
         let project = root.join("project");
         fs::create_dir(&project).unwrap();
         fs::write(project.join("DEVNOTE.md"), "# Snapshot").unwrap();
-        let request = DetectionRequest { project: Some(project), ..DetectionRequest::default() };
+        let request = DetectionRequest {
+            project: Some(project),
+            ..DetectionRequest::default()
+        };
         let inventory = Inventory::from_probe(env, request, |_, _, _| Some("2.1.252".into()));
         for (host_id, feature_id, interpreter) in [
-            (HostId::ClaudeCode, FeatureId::DocumaEvidence, registered_python),
+            (
+                HostId::ClaudeCode,
+                FeatureId::DocumaEvidence,
+                registered_python,
+            ),
             (HostId::ClaudeCode, FeatureId::DevnoteHandoff, claude_python),
             (HostId::Codex, FeatureId::DevnoteHandoff, codex_python),
         ] {
-            let selection = FeatureChoice { host_id, feature_id, enabled: true };
-            let plan = prepare_changes(&inventory, &inventory.snapshot.snapshot_id, &[selection]).unwrap();
-            assert_eq!(plan.preview.changes[0].python_binding.as_ref().unwrap().interpreter, interpreter);
+            let selection = FeatureChoice {
+                host_id,
+                feature_id,
+                enabled: true,
+            };
+            let plan =
+                prepare_changes(&inventory, &inventory.snapshot.snapshot_id, &[selection]).unwrap();
+            assert_eq!(
+                plan.preview.changes[0]
+                    .python_binding
+                    .as_ref()
+                    .unwrap()
+                    .interpreter,
+                interpreter
+            );
         }
     }
 }
