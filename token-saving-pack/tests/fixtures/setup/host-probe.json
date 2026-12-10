@@ -1,0 +1,4 @@
+[
+  { "hostId": "codex", "state": "detected", "version": "0.147.0" },
+  { "hostId": "claude_code", "state": "missing", "version": null }
+]

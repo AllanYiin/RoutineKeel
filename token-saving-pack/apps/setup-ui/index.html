@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="zh-Hant-TW">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="icon" type="image/png" href="../../crates/setup-shell/icons/icon.png" />
+    <title>Token Saving Pack 設定精靈</title>
+  </head>
+  <body>
+    <div class="wizard">
+      <header class="brand">
+        <span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span></span>
+        <span>Token Saving Pack</span>
+        <button id="history" class="history-button" type="button" hidden>安裝紀錄</button>
+        <button id="usage" class="history-button" type="button" hidden>用量</button>
+      </header>
+      <nav class="steps" aria-label="安裝步驟">
+        <ol>
+          <li aria-current="step"><span>偵測環境</span></li>
+          <li><span>選擇功能</span></li>
+          <li><span>預覽變更</span></li>
+          <li><span>安裝結果</span></li>
+        </ol>
+      </nav>
+      <main id="main">
+        <h1 id="heading" tabindex="-1">偵測工作環境</h1>
+        <p id="intro" class="intro">確認這台電腦上可設定的助理，再預覽要套用的變更。</p>
+        <div id="content"></div>
+        <details id="settings" class="scan-settings">
+          <summary>指定專案或安裝位置</summary>
+          <label>專案目錄<input id="project" type="text" spellcheck="false" /></label>
+          <label class="scope-choice"><input id="project-skills" type="checkbox" /> 將選取的 Skills 只部署至此專案</label>
+          <label>Codex 執行檔<input id="codex-executable" type="text" spellcheck="false" /></label>
+          <label>Claude Code 執行檔<input id="claude-executable" type="text" spellcheck="false" /></label>
+        </details>
+        <p id="message" class="message" role="status"></p>
+      </main>
+      <footer class="actions">
+        <button id="secondary" type="button" class="secondary" hidden></button>
+        <button id="scan" type="button">掃描環境</button>
+      </footer>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

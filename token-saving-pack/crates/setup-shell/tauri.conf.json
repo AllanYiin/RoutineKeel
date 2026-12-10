@@ -1,0 +1,38 @@
+{
+  "$schema": "../../node_modules/@tauri-apps/cli/config.schema.json",
+  "productName": "Token Saving Pack",
+  "version": "0.1.0",
+  "identifier": "app.tokensavingpack.setup",
+  "build": {
+    "beforeDevCommand": { "script": "npm run dev", "cwd": "../.." },
+    "beforeBuildCommand": { "script": "npm run build", "cwd": "../.." },
+    "devUrl": "http://127.0.0.1:1420",
+    "frontendDist": "../../apps/setup-ui/dist"
+  },
+  "app": {
+    "windows": [{
+      "label": "main",
+      "title": "Token Saving Pack 設定精靈",
+      "width": 820,
+      "height": 590,
+      "minWidth": 480,
+      "minHeight": 430
+    }],
+    "security": {
+      "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost; img-src 'self' data:; style-src 'self'; object-src 'none'; frame-src 'none'; base-uri 'none'",
+      "devCsp": "default-src 'self'; connect-src ipc: http://ipc.localhost ws://127.0.0.1:1420; img-src 'self' data:; style-src 'self' 'unsafe-inline'; object-src 'none'; frame-src 'none'; base-uri 'none'"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis", "dmg", "deb"],
+    "category": "Utility",
+    "shortDescription": "Set up token-saving features for Codex and Claude Code",
+    "icon": ["icons/icon.png", "icons/icon.ico", "icons/icon.icns"],
+    "windows": {
+      "webviewInstallMode": { "type": "skip" },
+      "nsis": { "installMode": "currentUser" }
+    },
+    "macOS": { "minimumSystemVersion": "14.0" }
+  }
+}

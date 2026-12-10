@@ -1,0 +1,96 @@
+:root {
+  color-scheme: light;
+  font-family: "Microsoft JhengHei", "PingFang TC", "Noto Sans CJK TC", system-ui, sans-serif;
+  color: #17304a;
+  background: #f8fafc;
+  font-synthesis: none;
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+body { margin: 0; }
+button { font: inherit; }
+.wizard { min-height: 100dvh; display: grid; grid-template-rows: auto auto 1fr auto; }
+.brand, .steps, main, .actions { padding-inline: clamp(1rem, 5vw, 3rem); }
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  min-height: 3.6rem;
+  font-size: 0.95rem;
+  font-weight: 700;
+  border-bottom: 1px solid #dce5ef;
+  background: white;
+}
+
+.brand-mark {
+  display: inline-flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 0.2rem;
+  align-items: flex-start;
+  width: 1.65rem;
+  height: 1.65rem;
+  padding: 0.29rem;
+  border-radius: 0.38rem;
+  background: #155aa8;
+}
+
+.brand-mark span { width: 100%; height: 0.12rem; border-radius: 1rem; background: white; }
+.brand-mark span:nth-child(2) { width: 73%; }
+.brand-mark span:nth-child(3) { width: 46%; }
+.steps { background: #eef4fb; border-bottom: 1px solid #dce5ef; }
+.steps ol { display: grid; grid-template-columns: repeat(4, 1fr); list-style: none; margin: 0; padding: 0; }
+.steps li { color: #526b85; padding-block: 0.8rem; border-block-end: 2px solid transparent; font-size: 0.87rem; }
+.steps li[aria-current] { color: #155aa8; border-block-end-color: #155aa8; font-weight: 700; }
+main { padding-block: clamp(1rem, 5vh, 2.8rem); }
+h1 { font-size: clamp(1.55rem, 4vw, 2.05rem); line-height: 1.25; margin: 0 0 0.55rem; }
+.intro, .message { color: #435e78; line-height: 1.65; }
+.intro { margin: 0 0 1.25rem; }
+.hosts { list-style: none; margin: 0; padding: 0; border: 1px solid #c9d7e5; border-radius: 0.65rem; background: white; }
+.host { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.5rem 1.2rem; padding: 0.85rem 1rem; }
+.host + .host { border-top: 1px solid #dce5ef; }
+.host-status { font-size: 0.86rem; color: #435e78; background: #eef4fb; padding: 0.22rem 0.58rem; border-radius: 1rem; }
+.host-status[data-state="detected"] { color: #165742; background: #e2f2ea; }
+.message { margin: 0.8rem 0 0; min-height: 1.7em; }
+.actions { display: flex; justify-content: flex-end; border-top: 1px solid #dce5ef; background: white; padding-block: 0.8rem; }
+
+button {
+  min-height: 2.65rem;
+  padding: 0.5rem 1rem;
+  border: 1px solid transparent;
+  border-radius: 0.44rem;
+  background: #155aa8;
+  color: white;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+button:disabled { cursor: wait; opacity: 0.72; }
+button:focus-visible { outline: 3px solid #155aa8; outline-offset: 3px; }
+
+.actions { gap: 0.7rem; }
+.secondary { color: #155aa8; border-color: #a9c2dd; background: white; }
+.host { align-items: flex-start; }
+.host-facts { display: grid; flex: 1 1 15rem; min-width: 0; gap: 0.32rem; }
+.host-facts a { color: #155aa8; font-size: 0.86rem; }
+.item-note, .path { font-size: 0.85rem; line-height: 1.5; }
+.item-note { margin: 0; color: #435e78; }
+.path { overflow-wrap: anywhere; }
+.host select { width: min(100%, 27rem); }
+.feature { display: grid; grid-template-columns: auto 1fr; cursor: pointer; }
+.feature input { accent-color: #155aa8; inline-size: 1rem; block-size: 1rem; }
+.scan-settings { margin-top: 0.9rem; font-size: 0.88rem; }
+.scan-settings label { display: grid; gap: 0.3rem; margin-top: 0.6rem; }
+.scan-settings input { font: inherit; padding: 0.4rem; width: 100%; border: 1px solid #a9c2dd; border-radius: 0.3rem; }
+.plan-item { inline-size: 100%; }
+.plan-item[open] summary { margin-bottom: 0.65rem; }
+.plan-empty { padding: 1rem; background: #e8f1fb; border-radius: 0.5rem; }
+summary { cursor: pointer; }
+a:focus-visible, input:focus-visible, summary:focus-visible, select:focus-visible { outline: 2px solid #155aa8; outline-offset: 3px; }
+.history-button { margin-inline-start: auto; color: #155aa8; background: white; border-color: #a9c2dd; }
+.receipt-row .secondary { align-self: center; }
+.usage-form { display: grid; gap: 0.7rem; margin-bottom: 1rem; }
+.usage-form input, .usage-form select { min-width: 0; }
+.scan-settings .scope-choice { display: flex; align-items: center; gap: 0.45rem; }
+.scan-settings .scope-choice input { width: auto; }

@@ -1,0 +1,15 @@
+[workspace]
+members = ["crates/pack-core", "crates/host-adapters", "crates/setup-shell"]
+default-members = ["crates/pack-core", "crates/host-adapters"]
+resolver = "2"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace.dependencies]
+pack-core = { path = "crates/pack-core" }
+host-adapters = { path = "crates/host-adapters" }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"

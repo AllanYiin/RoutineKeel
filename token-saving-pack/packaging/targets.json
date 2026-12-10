@@ -1,0 +1,5 @@
+{
+  "windows": { "bundles": ["nsis"], "targets": ["x86_64-pc-windows-msvc"], "minimum": "Windows 11" },
+  "macos": { "bundles": ["dmg"], "targets": ["universal-apple-darwin"], "minimum": "macOS 14" },
+  "linux": { "bundles": ["deb"], "targets": ["x86_64-unknown-linux-gnu"], "minimum": "Debian 12 / Ubuntu 24.04" }
+}

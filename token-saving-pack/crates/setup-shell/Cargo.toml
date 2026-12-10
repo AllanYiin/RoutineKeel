@@ -1,0 +1,18 @@
+[package]
+name = "token-saving-pack"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+description = "Token Saving Pack setup for Codex and Claude Code"
+
+[features]
+desktop-fixture = ["host-adapters/desktop-fixture"]
+
+[build-dependencies]
+tauri-build = "2.8.0"
+
+[dependencies]
+tauri = "2.13.0"
+pack-core.workspace = true
+host-adapters.workspace = true
+serde.workspace = true

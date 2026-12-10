@@ -1,0 +1,22 @@
+{
+  "name": "token-saving-pack",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22.12.0" },
+  "scripts": {
+    "dev": "vite apps/setup-ui --host 127.0.0.1 --port 1420 --strictPort",
+    "build": "tsc -p apps/setup-ui/tsconfig.json --noEmit && vite build apps/setup-ui",
+    "tauri": "cd crates/setup-shell && tauri",
+    "build:installer": "node packaging/build.mjs",
+    "test": "node --test tests/ui/*.test.mjs"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "2.13.0"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "2.13.0",
+    "typescript": "7.0.2",
+    "vite": "8.4.2"
+  }
+}

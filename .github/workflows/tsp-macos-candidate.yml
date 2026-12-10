@@ -1,0 +1,49 @@
+name: Token Saving Pack macOS candidate
+
+on:
+  push:
+    branches: [ 'tsp/macos-candidate-0.1.0' ]
+    paths:
+      - '.github/workflows/tsp-macos-candidate.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  bundle-macos:
+    runs-on: macos-15
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: token-saving-pack
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: token-saving-pack/package-lock.json
+      - run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - run: npm ci
+      - run: npm test
+      - run: cargo test --locked
+      - run: npm run build:installer
+      - name: Verify universal application and runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          mount="$(mktemp -d)"
+          images=(artifacts/macos/*.dmg)
+          test ${#images[@]} -eq 1
+          hdiutil attach -readonly -nobrowse -mountpoint "$mount" "${images[0]}"
+          trap 'hdiutil detach "$mount"' EXIT
+          lipo -verify_arch arm64 x86_64 "$mount/Token Saving Pack.app/Contents/MacOS/token-saving-pack"
+          lipo -verify_arch arm64 x86_64 "$mount/Token Saving Pack.app/Contents/Resources/runtime/tsp"
+          "$mount/Token Saving Pack.app/Contents/Resources/runtime/tsp" --version
+      - uses: actions/upload-artifact@v4
+        with:
+          name: token-saving-pack-macos
+          path: token-saving-pack/artifacts/macos/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
