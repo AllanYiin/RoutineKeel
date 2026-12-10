@@ -1,6 +1,8 @@
 use std::path::{Path, PathBuf};
 
-use pack_core::{FeatureId, FeatureStatus, HostId, HostState, HostStatus, SetupSnapshot};
+use pack_core::{
+    FeatureChoice, FeatureId, FeatureStatus, HostId, HostState, HostStatus, SetupSnapshot,
+};
 
 use crate::{
     environment::{Environment, probe_version},
@@ -170,6 +172,17 @@ impl Inventory {
             .project
             .as_deref()
             .map_or_else(Vec::new, modules::project_targets)
+    }
+
+    pub(crate) fn module_upgrades(&self) -> impl Iterator<Item = FeatureChoice> + '_ {
+        self.modules
+            .iter()
+            .filter(|(_, module)| module.needs_update())
+            .map(|(host, module)| FeatureChoice {
+                host_id: *host,
+                feature_id: module.status.id,
+                enabled: true,
+            })
     }
 
     pub(crate) fn module(
@@ -646,8 +659,18 @@ mod tests {
             enabled: true,
         };
         let inventory = inspect_fixture(env.clone());
-        let plan =
-            prepare_changes(&inventory, &inventory.snapshot.snapshot_id, &[selection]).unwrap();
+        let disabling = prepare_changes(
+            &inventory,
+            &inventory.snapshot.snapshot_id,
+            &[FeatureChoice {
+                enabled: false,
+                ..selection
+            }],
+        )
+        .unwrap();
+        assert_eq!(disabling.files.len(), 1);
+        assert!(disabling.files[0].replacement.is_none());
+        let plan = prepare_changes(&inventory, &inventory.snapshot.snapshot_id, &[]).unwrap();
         assert_eq!(plan.files.len(), 1);
         assert_eq!(plan.files[0].path, target);
         assert!(plan.files[0].expected.is_some());

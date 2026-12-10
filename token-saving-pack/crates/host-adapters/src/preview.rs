@@ -1,4 +1,4 @@
-use pack_core::transaction::{FileChange, directories_to_create, fingerprint};
+use pack_core::transaction::{FileChange, directories_to_create};
 use pack_core::{ChangePlan, ChangePreview, FeatureChoice, FeatureState, HostId};
 
 use crate::{
@@ -31,14 +31,19 @@ pub fn prepare_changes(
     let mut changes = Vec::new();
     let mut files: Vec<FileChange> = Vec::new();
     let mut checked = Vec::new();
-    for choice in choices {
+    let upgrades = inventory.module_upgrades().filter(|upgrade| {
+        !choices.iter().any(|choice| {
+            choice.host_id == upgrade.host_id && choice.feature_id == upgrade.feature_id
+        })
+    });
+    for choice in choices.iter().copied().chain(upgrades) {
         let key = (choice.host_id, choice.feature_id);
         if checked.contains(&key) {
             return Err("同一個功能出現在多筆選擇中。");
         }
         checked.push(key);
         let Some(limit) = NativeLimit::for_feature(choice.feature_id) else {
-            if let Some((file, change)) = prepare_module(inventory, choice)? {
+            if let Some((file, change)) = prepare_module(inventory, &choice)? {
                 files.push(file);
                 changes.push(change);
             }
@@ -128,11 +133,7 @@ fn prepare_module(
         return Err("模組或依賴狀態已變更，請重新掃描。");
     }
     let installed = latest.status.state == FeatureState::Enabled;
-    let upgrade = choice.enabled
-        && installed
-        && latest
-            .fingerprint
-            .is_some_and(|old| old != fingerprint(&latest.payload));
+    let upgrade = choice.enabled && latest.needs_update();
     if choice.enabled == installed && !upgrade {
         return Ok(None);
     }

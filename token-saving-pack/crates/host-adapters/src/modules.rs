@@ -60,6 +60,16 @@ pub(crate) struct ModuleRead {
     python: BindingChoice,
 }
 
+impl ModuleRead {
+    pub(crate) fn needs_update(&self) -> bool {
+        self.status.state == FeatureState::Enabled
+            && !self.status.managed
+            && self
+                .fingerprint
+                .is_some_and(|old| old != fingerprint(&self.payload))
+    }
+}
+
 impl Module {
     fn relative_path(&self) -> PathBuf {
         Path::new(self.name).join("SKILL.md")
