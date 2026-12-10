@@ -136,6 +136,12 @@ fn prepare_module(
     }
     let create_directories =
         directories_to_create(&latest.target).map_err(|_| "無法驗證模組路徑。")?;
+    let key = latest
+        .target
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("SKILL.md")
+        .to_owned();
     Ok(Some((
         FileChange {
             path: latest.target.clone(),
@@ -147,7 +153,7 @@ fn prepare_module(
             host_id: choice.host_id,
             feature_id: choice.feature_id,
             path: latest.target,
-            key: "SKILL.md".into(),
+            key,
             previous: installed.then_some(1),
             next: choice.enabled.then_some(1),
             new_file: !installed,

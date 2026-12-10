@@ -10,6 +10,11 @@ use std::{
 use pack_core::usage::{UsageSource, read_usage};
 use tempfile::NamedTempFile;
 
+#[path = "runtime/devnote.rs"]
+mod devnote;
+#[path = "runtime/web_fetch.rs"]
+mod web_fetch;
+
 const STDOUT_LIMIT: u64 = 8192;
 const STDERR_LIMIT: u64 = 4096;
 const READ_LIMIT: u64 = 16 * 1024 * 1024;
@@ -32,6 +37,15 @@ fn dispatch(arguments: &[OsString]) -> io::Result<u8> {
             Ok(0)
         }
         [run, tool, remaining @ ..] if run == "run" && tool == "git" => run_git(remaining),
+        [command] if command == "web-fetch" => web_fetch::run(),
+        [command, action, root] if command == "devnote" && action == "prepare" => {
+            devnote::prepare(Path::new(root))?;
+            Ok(0)
+        }
+        [command, action, root, candidate] if command == "devnote" && action == "apply" => {
+            devnote::apply(Path::new(root), Path::new(candidate))?;
+            Ok(0)
+        }
         [read, path, first, last] if read == "read" => {
             read_lines(Path::new(path), parse_line(first)?, parse_line(last)?)?;
             Ok(0)
@@ -49,7 +63,7 @@ fn dispatch(arguments: &[OsString]) -> io::Result<u8> {
             Ok(0)
         }
         _ => Err(invalid(
-            "usage: tsp run git {status|diff} ... | tsp read FILE FIRST LAST",
+            "usage: tsp run git {status|diff} ... | tsp read FILE FIRST LAST | tsp usage {codex|claude} FILE | tsp web-fetch < TOPIC | tsp devnote {prepare ROOT|apply ROOT CANDIDATE}",
         )),
     }
 }

@@ -72,11 +72,13 @@ pub enum FeatureId {
     ProjectIntake,
     LocalEvidence,
     WebEvidence,
+    WebFetch,
     ConversationHandoff,
     DocumaEvidence,
     DocumaCodegraph,
     DocumaSkillLoader,
     DevnoteHandoff,
+    DevnoteFormat,
     CodeMode,
     PromptCacheControl,
 }

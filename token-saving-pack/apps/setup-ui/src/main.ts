@@ -6,7 +6,7 @@ type HostState = "detected" | "missing" | "unknown";
 type FeatureState = "enabled" | "not_configured" | "unknown";
 type FeatureId = "output_budget" | "compaction_budget" | "project_intake" | "local_evidence" | "web_evidence"
   | "conversation_handoff" | "documa_evidence" | "documa_codegraph" | "documa_skill_loader" | "devnote_handoff"
-  | "code_mode" | "prompt_cache_control";
+  | "web_fetch" | "devnote_format" | "code_mode" | "prompt_cache_control";
 type PythonBinding = { root: string; interpreter: string; source: string };
 type FeatureStatus = {
   id: FeatureId;
@@ -98,11 +98,13 @@ const MODULE_NAMES: Record<Exclude<FeatureId, "output_budget">, string> = {
   project_intake: "接手專案與按需閱讀",
   local_evidence: "精準讀檔與 Git 輸出摘要",
   web_evidence: "網頁取證",
+  web_fetch: "網頁查詢子代理",
   conversation_handoff: "長對話交接",
   documa_evidence: "Documa 文件證據",
   documa_codegraph: "Documa 程式關聯",
   documa_skill_loader: "Documa 按預算載入 Skills",
   devnote_handoff: "DEVNOTE 交接",
+  devnote_format: "DEVNOTE 標準寫法",
   code_mode: "Code Mode（實驗）",
   prompt_cache_control: "提示快取存續時間",
 };
@@ -281,7 +283,7 @@ function renderPlan() {
       element("code", change.path, "path"),
       element("p", budget
         ? `${change.key}　${change.previous ?? "未設定"} → ${change.next ?? "未設定"}`
-        : `SKILL.md　${change.next === null ? "已安裝 → 移除" : "未安裝 → 已安裝"}`, "item-note"),
+        : `${change.key}　${change.next === null ? "已安裝 → 移除" : "未安裝 → 已安裝"}`, "item-note"),
     );
     for (const directory of directories) {
       detail.append(element("p", `將建立目錄：${directory}`, "item-note"));

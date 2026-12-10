@@ -567,6 +567,62 @@ mod tests {
     }
 
     #[test]
+    fn web_fetch_and_devnote_writer_preview_then_restore_without_editing_host_defaults() {
+        let temp = TempDir::new().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let mut env = fake_environment(&root, true);
+        let runtime = root.join("tsp");
+        fs::write(&runtime, "runtime fixture").unwrap();
+        env.pack_runtime = Some(runtime.clone());
+        let inventory = inspect_fixture(env.clone());
+        let choices: Vec<_> = HostId::ALL
+            .into_iter()
+            .flat_map(|host_id| {
+                [FeatureId::WebFetch, FeatureId::DevnoteFormat]
+                    .into_iter()
+                    .map(move |feature_id| FeatureChoice {
+                        host_id,
+                        feature_id,
+                        enabled: true,
+                    })
+            })
+            .collect();
+        let plan = prepare_changes(&inventory, &inventory.snapshot.snapshot_id, &choices).unwrap();
+        let agent = env.codex_home.join("agents/web_fetch.toml");
+        assert_eq!(plan.files.len(), 4);
+        assert!(
+            plan.preview
+                .changes
+                .iter()
+                .any(|change| change.path == agent && change.key == "web_fetch.toml")
+        );
+        assert!(!agent.exists());
+        let store = TransactionStore::new(root.join("transactions"));
+        let receipt = store.apply(&plan.files).unwrap();
+        assert_eq!(receipt.state, TransactionState::Applied);
+        let config: toml_edit::DocumentMut = fs::read_to_string(&agent).unwrap().parse().unwrap();
+        assert_eq!(config["name"].as_str(), Some("web_fetch"));
+        assert_eq!(config["model"].as_str(), Some("gpt-6.1-terra"));
+        assert_eq!(config["model_reasoning_effort"].as_str(), Some("medium"));
+        assert!(!env.codex_home.join("config.toml").exists());
+        assert!(!env.claude_home.join("settings.json").exists());
+        for file in plan.files.iter().filter(|file| file.path != agent) {
+            let text = fs::read_to_string(&file.path).unwrap();
+            assert!(text.contains("Installed Pack runtime"));
+            assert!(text.contains(&serde_json::to_string(&runtime).unwrap()));
+        }
+        let targets = modules::restorable_targets(&env);
+        let restore = store
+            .plan_restore(receipt.transaction_id, &targets)
+            .unwrap();
+        assert_eq!(
+            store.apply_restore(&restore, &targets).unwrap().state,
+            TransactionState::Restored
+        );
+        assert!(plan.files.iter().all(|file| !file.path.exists()));
+    }
+
+    #[test]
     fn explicit_project_scope_places_skills_without_touching_personal_scope() {
         let temp = TempDir::new().unwrap();
         let root = temp.path().canonicalize().unwrap();

@@ -42,11 +42,13 @@ pub(crate) const MODULES: &[Module] = &[
     module!(ProjectIntake, "project-intake", BuiltIn),
     module!(LocalEvidence, "local-evidence", BuiltIn),
     module!(WebEvidence, "web-evidence", BuiltIn),
+    module!(WebFetch, "web-fetch", BuiltIn),
     module!(ConversationHandoff, "conversation-handoff", BuiltIn),
     module!(DocumaEvidence, "documa-evidence", Documa),
     module!(DocumaCodegraph, "documa-codegraph", Documa),
     module!(DocumaSkillLoader, "documa-skill-loader", Documa),
     module!(DevnoteHandoff, "devnote-handoff", Devnote),
+    module!(DevnoteFormat, "devnote-format", BuiltIn),
 ];
 
 #[derive(Eq, PartialEq)]
@@ -63,7 +65,14 @@ impl Module {
         Path::new(self.name).join("SKILL.md")
     }
 
+    fn codex_agent(&self, host: HostId) -> bool {
+        self.feature == FeatureId::WebFetch && host == HostId::Codex
+    }
+
     fn user_target(&self, env: &Environment, host: HostId) -> PathBuf {
+        if self.codex_agent(host) {
+            return env.codex_home.join("agents/web_fetch.toml");
+        }
         let skills = match host {
             HostId::Codex => env.home.join(".agents/skills"),
             HostId::ClaudeCode => env.claude_home.join("skills"),
@@ -72,6 +81,9 @@ impl Module {
     }
 
     fn project_target(&self, root: &Path, host: HostId) -> PathBuf {
+        if self.codex_agent(host) {
+            return root.join(".codex/agents/web_fetch.toml");
+        }
         root.join(match host {
             HostId::Codex => ".agents/skills",
             HostId::ClaudeCode => ".claude/skills",
@@ -157,9 +169,17 @@ impl Module {
         None
     }
 
-    fn payload(&self, env: &Environment, python: &BindingChoice) -> Vec<u8> {
+    fn needs_runtime(&self, host: HostId) -> bool {
+        self.feature == FeatureId::DevnoteFormat
+            || (self.feature == FeatureId::WebFetch && host == HostId::ClaudeCode)
+    }
+
+    fn payload(&self, env: &Environment, host: HostId, python: &BindingChoice) -> Vec<u8> {
+        if self.codex_agent(host) {
+            return include_bytes!("../../../resources/modules/web-fetch/web_fetch.toml").to_vec();
+        }
         let mut payload = self.content.to_vec();
-        if self.feature == FeatureId::LocalEvidence
+        if (self.feature == FeatureId::LocalEvidence || self.needs_runtime(host))
             && let Some(runtime) = env
                 .pack_runtime
                 .as_ref()
@@ -268,7 +288,7 @@ pub(crate) fn inspect(
                 consumer,
                 native.is_some(),
             );
-            (binding.binding().is_some() && *bytes == module.payload(env, &binding))
+            (binding.binding().is_some() && *bytes == module.payload(env, host, &binding))
                 .then_some(binding)
         })
     });
@@ -280,14 +300,17 @@ pub(crate) fn inspect(
     let kept_binding = preferred
         .zip(python.binding())
         .is_some_and(|(selected, bound)| !crate::environment::paths_equal(selected, &bound.root));
-    let unmet = python.issue().or_else(|| {
+    let missing_runtime = (module.needs_runtime(host)
+        && !env.pack_runtime.as_ref().is_some_and(|path| path.is_file()))
+    .then_some("找不到內附 Pack runtime。請從安裝完成的精靈掃描。");
+    let unmet = missing_runtime.or_else(|| python.issue()).or_else(|| {
         if matches!(module.dependency, Dependency::Documa) && python.binding().is_some() {
             None
         } else {
             module.unmet(env, project)
         }
     });
-    let payload = module.payload(env, &python);
+    let payload = module.payload(env, host, &python);
     let result = |state, checksum, source, managed, reason: Option<&str>| ModuleRead {
         target: target.clone(),
         fingerprint: checksum,
