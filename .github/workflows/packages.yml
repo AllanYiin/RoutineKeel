@@ -37,7 +37,7 @@ permissions:
 jobs:
   quality:
     name: Repository quality
-    if: github.event_name != 'push' || github.event.before == '6f074f2d3b5d81e2d3b7a53ad9a2cda29a3c040d'
+    if: github.event_name != 'push' || github.event.before == '7997a2be761367dd9841f6d6502d586e4ae50ff9'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -90,7 +90,7 @@ jobs:
             fi
           done
       - name: Verify the approved 0.6.2 Windows acceptance evidence
-        if: github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.pull_request.number == 50)
+        if: github.event_name == 'push' || (github.event_name == 'pull_request' && github.head_ref == 'codex/release-0.6.2-receipt')
         id: windows_062
         env:
           GH_TOKEN: ${{ github.token }}
@@ -105,7 +105,7 @@ jobs:
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" | jq -e --arg source "$source" '
             .head_sha == $source and .path == ".github/workflows/packages.yml" and
             .event == "pull_request" and .conclusion == "success" and
-            any(.pull_requests[]; .number == 50 and .base.ref == "main")'
+            .head_branch == "codex/release-0.6.2" and .head_repository.full_name == "AllanYiin/RoutineKeel"'
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs" | jq -e '
             [.jobs[] | select(.conclusion == "success") | .name] as $passed |
             ["build", "platform-acceptance / sample", "studio-acceptance / studio (windows-2025)",
