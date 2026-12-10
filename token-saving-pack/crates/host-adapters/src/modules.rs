@@ -311,6 +311,18 @@ pub(crate) fn inspect(
         }
     });
     let payload = module.payload(env, host, &python);
+    // Only the byte-for-byte 0.1.2 Claude web worker is eligible for this migration.
+    let previous_payload =
+        (module.feature == FeatureId::WebFetch && host == HostId::ClaudeCode && unmet.is_none())
+            .then(|| {
+                String::from_utf8_lossy(&payload)
+                    .replacen(
+                        "session pinned to Sonnet 5,",
+                        "session pinned to Sonnet 4.5,",
+                        1,
+                    )
+                    .into_bytes()
+            });
     let result = |state, checksum, source, managed, reason: Option<&str>| ModuleRead {
         target: target.clone(),
         fingerprint: checksum,
@@ -330,7 +342,7 @@ pub(crate) fn inspect(
     if let Some(other) = other {
         match read_module(&other) {
             Ok(None) => {}
-            Ok(Some(bytes)) if bytes == payload => {
+            Ok(Some(bytes)) if bytes == payload || previous_payload.as_ref() == Some(&bytes) => {
                 return result(
                     FeatureState::Enabled,
                     None,
@@ -363,6 +375,13 @@ pub(crate) fn inspect(
                 .or(kept_binding
                     .then_some("保留已安裝的綁定；可先撤下此 Pack Skill，再選擇新的 venv。"))
                 .or(unmet),
+        ),
+        Ok(Some(bytes)) if previous_payload.as_ref() == Some(&bytes) => result(
+            FeatureState::Enabled,
+            Some(fingerprint(&bytes)),
+            Some(target.clone()),
+            false,
+            Some("已安裝舊版 Pack Skill，預覽會列出 Sonnet 5 更新。"),
         ),
         Ok(Some(_)) => result(
             FeatureState::Unknown,

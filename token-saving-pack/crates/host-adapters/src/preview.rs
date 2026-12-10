@@ -1,4 +1,4 @@
-use pack_core::transaction::{FileChange, directories_to_create};
+use pack_core::transaction::{FileChange, directories_to_create, fingerprint};
 use pack_core::{ChangePlan, ChangePreview, FeatureChoice, FeatureState, HostId};
 
 use crate::{
@@ -128,7 +128,12 @@ fn prepare_module(
         return Err("模組或依賴狀態已變更，請重新掃描。");
     }
     let installed = latest.status.state == FeatureState::Enabled;
-    if choice.enabled == installed {
+    let upgrade = choice.enabled
+        && installed
+        && latest
+            .fingerprint
+            .is_some_and(|old| old != fingerprint(&latest.payload));
+    if choice.enabled == installed && !upgrade {
         return Ok(None);
     }
     if latest.status.managed || latest.status.state == FeatureState::Unknown {

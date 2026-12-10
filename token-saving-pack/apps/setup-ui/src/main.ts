@@ -274,16 +274,17 @@ function renderPlan() {
     const item = element("li", undefined, "host");
     const detail = element("details", undefined, "plan-item");
     const budget = change.featureId === "output_budget" || change.featureId === "compaction_budget";
+    const updatingModule = !budget && change.previous !== null && change.next !== null;
     const verb = budget
       ? (change.newFile ? "新增設定檔" : change.next === null ? "移除專用上限" : "修改設定")
-      : (change.next === null ? "移除 Pack skill" : "安裝 Pack skill");
+      : (change.next === null ? "移除 Pack 模組" : updatingModule ? "更新 Pack 模組" : "安裝 Pack 模組");
     const directories = change.createDirectories ?? [];
     detail.append(
       element("summary", `${NAMES[change.hostId]} · ${featureName(change.hostId, change.featureId)} · ${verb}`),
       element("code", change.path, "path"),
       element("p", budget
         ? `${change.key}　${change.previous ?? "未設定"} → ${change.next ?? "未設定"}`
-        : `${change.key}　${change.next === null ? "已安裝 → 移除" : "未安裝 → 已安裝"}`, "item-note"),
+        : `${change.key}　${change.next === null ? "已安裝 → 移除" : updatingModule ? "Sonnet 4.5 → Sonnet 5" : "未安裝 → 已安裝"}`, "item-note"),
     );
     for (const directory of directories) {
       detail.append(element("p", `將建立目錄：${directory}`, "item-note"));

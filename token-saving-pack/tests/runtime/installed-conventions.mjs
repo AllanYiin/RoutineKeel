@@ -12,15 +12,16 @@ const scratch = await mkdtemp(join(tmpdir(), "tsp-conventions-"));
 
 function run(args, input = "", env = process.env) {
   return new Promise((complete, reject) => {
-    const child = spawn(tsp, args, { cwd: scratch, env, windowsHide: true });
+    const child = spawn(tsp, args, { cwd: scratch, env, windowsHide: true,
+      stdio: [input ? "pipe" : "ignore", "pipe", "pipe"] });
     const out = [];
     const err = [];
     child.stdout.on("data", data => out.push(data));
     child.stderr.on("data", data => err.push(data));
-    child.stdin.on("error", reject);
+    child.stdin?.on("error", reject);
     child.on("error", reject);
     child.on("close", code => complete({ code, stdout: Buffer.concat(out).toString(), stderr: Buffer.concat(err).toString() }));
-    child.stdin.end(input);
+    child.stdin?.end(input);
   });
 }
 
@@ -62,7 +63,7 @@ try {
   if (!process.argv.includes("--skip-claude")) {
     const actualRequests = [];
     const handoff = "保留工作樹。來源 https://git-scm.com/docs/git-reset";
-    const model = "claude-sonnet-4-5-20250929";
+    const model = "claude-sonnet-5";
     const server = createServer(async (request, response) => {
       if (!request.url.startsWith("/v1/messages")) {
         response.writeHead(404).end();
@@ -110,13 +111,13 @@ try {
       assert.equal(output.code, 0, output.stderr);
       assert.equal(output.stdout.trim(), handoff);
       const request = actualRequests.find(body => body.model === model);
-      assert.ok(request, "Expected a request on the pinned Sonnet 4.5 snapshot");
+      assert.ok(request, "Expected a request on the pinned Sonnet 5 model");
       assert.ok(request.thinking === undefined || request.thinking.type === "disabled");
       const tools = (request.tools ?? []).map(tool => tool.name);
       assert.ok(tools.some(name => /web.?search/i.test(name)), "Expected the native web search tool");
       assert.ok(tools.some(name => /web.?fetch/i.test(name)), "Expected the native web fetch tool");
       assert.ok(!tools.some(name => /^(bash|powershell|read|edit|write)$/i.test(name)));
-      console.log("PASS: Claude Code sent Sonnet 4.5 without extended thinking, with bounded web tools");
+      console.log("PASS: Claude Code sent Sonnet 5 without extended thinking, with bounded web tools");
     } finally {
       await new Promise(resolveClose => server.close(resolveClose));
     }

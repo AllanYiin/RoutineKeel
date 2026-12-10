@@ -623,6 +623,74 @@ mod tests {
     }
 
     #[test]
+    fn claude_web_fetch_updates_only_the_unmodified_previous_pack_skill() {
+        let temp = TempDir::new().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let mut env = fake_environment(&root, true);
+        let runtime = root.join("tsp");
+        fs::write(&runtime, b"runtime fixture").unwrap();
+        env.pack_runtime = Some(runtime.clone());
+        let target = env.claude_home.join("skills/tsp-web-fetch/SKILL.md");
+        fs::create_dir_all(target.parent().unwrap()).unwrap();
+        let original = include_str!("../../../resources/modules/web-fetch/SKILL.md")
+            .replace("Sonnet 5", "Sonnet 4.5")
+            + &format!(
+                "\nInstalled Pack runtime (JSON-escaped literal path): `{}`\n",
+                serde_json::to_string(&runtime).unwrap()
+            );
+        fs::write(&target, &original).unwrap();
+
+        let selection = FeatureChoice {
+            host_id: HostId::ClaudeCode,
+            feature_id: FeatureId::WebFetch,
+            enabled: true,
+        };
+        let inventory = inspect_fixture(env.clone());
+        let plan =
+            prepare_changes(&inventory, &inventory.snapshot.snapshot_id, &[selection]).unwrap();
+        assert_eq!(plan.files.len(), 1);
+        assert_eq!(plan.files[0].path, target);
+        assert!(plan.files[0].expected.is_some());
+        assert_eq!(plan.preview.changes[0].previous, Some(1));
+        assert_eq!(plan.preview.changes[0].next, Some(1));
+        assert_eq!(fs::read_to_string(&target).unwrap(), original);
+
+        let store = TransactionStore::new(root.join("transactions"));
+        let receipt = store.apply(&plan.files).unwrap();
+        assert_eq!(receipt.state, TransactionState::Applied);
+        assert!(
+            fs::read_to_string(&target)
+                .unwrap()
+                .contains("pinned to Sonnet 5,")
+        );
+        let updated = inspect_fixture(env.clone());
+        assert!(
+            prepare_changes(&updated, &updated.snapshot.snapshot_id, &[selection])
+                .unwrap()
+                .files
+                .is_empty()
+        );
+        let allowed = modules::restorable_targets(&env);
+        let rollback = store
+            .plan_restore(receipt.transaction_id, &allowed)
+            .unwrap();
+        assert_eq!(
+            store.apply_restore(&rollback, &allowed).unwrap().state,
+            TransactionState::Restored
+        );
+        assert_eq!(fs::read_to_string(&target).unwrap(), original);
+
+        fs::write(&target, format!("{original}\nLocal instructions\n")).unwrap();
+        let edited = inspect_fixture(env);
+        assert!(prepare_changes(&edited, &edited.snapshot.snapshot_id, &[selection]).is_err());
+        assert!(
+            fs::read_to_string(&target)
+                .unwrap()
+                .ends_with("Local instructions\n")
+        );
+    }
+
+    #[test]
     fn explicit_project_scope_places_skills_without_touching_personal_scope() {
         let temp = TempDir::new().unwrap();
         let root = temp.path().canonicalize().unwrap();
