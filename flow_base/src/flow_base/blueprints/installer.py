@@ -35,7 +35,7 @@ from ..runtime import (
 )
 from ..workflow_sources import directory as source_directory
 from ..workspace import Manifest
-from .adapter import ADAPTER_SOURCE, workflow_module
+from .adapter import ADAPTER_SOURCE, PENDING_ADAPTER_SOURCE, workflow_module
 from .ir import POLICY_VERSION, check_with_studio, studio_ir
 from .recipe import compile_plan, local_operations
 from .source import inspect_blueprint, require
@@ -59,6 +59,13 @@ def _temporary_check(workspace, prefix):
 def admission(ir, package_hash, validation, evidence):
     from routinekeel_contracts.builder import issue_admission
 
+    if pending := evidence.get("pending_installation"):
+        require(validation["status"] == "PASS" and evidence.get("runtime_load") == "PASS"
+                and evidence.get("execution_guard") == "PASS" and evidence.get("cases") == [],
+                "待補強安裝須通過套件完整性、隔離載入及執行擋點檢查。")
+        result = {"policy": "routinekeel-builder/pending-bindings-1", "package_hash": package_hash,
+                  "ir_hash": digest(ir), "approval_hash": digest(pending), "case_count": 0}
+        return {**result, "receipt_hash": digest(result)}
     if pending := evidence.get("deferred_acceptance"):
         require(
             validation["status"] == "PASS"
@@ -244,6 +251,8 @@ def pack(directory, src, plan, raw, resolution, ir, registry, *, attachments):
         "此流程透過底座接受 JSON 工作輸入。執行 run 後查看 blueprint.pending；"
         "透過 workflow-task 完成各步並依回執續跑。見 flow_base/AGENTS.md。"
     )
+    if plan.get("pending_bindings"):
+        guide = "此流程已封裝為可安裝版本。查閱定稿工作狀態，等必要能力齊備後再執行。"
     skill_files = _workflow_skills(attachments)
     if skill_files:
         guide += (
@@ -258,7 +267,7 @@ def pack(directory, src, plan, raw, resolution, ir, registry, *, attachments):
             keywords=[manifest["id"]],
         )
     payload = {
-        "adapter.py": ADAPTER_SOURCE,
+        "adapter.py": PENDING_ADAPTER_SOURCE if plan.get("pending_bindings") else ADAPTER_SOURCE,
         "__init__.py": b"",
         "plan.json": encoded(plan),
         "tool-signatures.json": encoded(registry),
@@ -319,7 +328,7 @@ def pack(directory, src, plan, raw, resolution, ir, registry, *, attachments):
 
 def verify(ws, key, resolution, cases, *, build_id=None, coverage=None, offline=False,
            deferred_acceptance=None, plan_in_trial=False, deadline=None, collect_cases=False,
-           expected_cases_sha256=None, collection_rewrite_scope=None):
+           expected_cases_sha256=None, collection_rewrite_scope=None, pending_installation=None):
     from time import monotonic
 
     require(deadline is None or monotonic() < deadline, "隔離試做已達時間上限。")
@@ -327,6 +336,10 @@ def verify(ws, key, resolution, cases, *, build_id=None, coverage=None, offline=
     raw = read_archive(folder / "source.zip")
     src, files = inspect_blueprint(raw)
     require(src["source_hash"] == key, "草稿來源已變更")
+    if pending_installation is not None:
+        require(src.get("blueprint_schema_version") == 2 and deferred_acceptance is None and coverage is None,
+                "只有已確認的 Graph 首次安裝可保留待補強能力。")
+    executes_cases = deferred_acceptance is None and pending_installation is None
     build = build_id or uuid.uuid4().hex
     require(re.fullmatch(r"[0-9a-f]{32}", build), "建置識別碼無效")
     dest = folder / "builds" / build
@@ -344,9 +357,9 @@ def verify(ws, key, resolution, cases, *, build_id=None, coverage=None, offline=
             check_degradation(ws, key, src["graph"]["provenance"].get("degraded_delivery"))
             plan, ir, registry, cases = build_graph(
                 src, resolution, cases, ws.root, attachments=files, coverage=coverage, offline=offline,
-                deferred_acceptance=deferred_acceptance,
+                deferred_acceptance=deferred_acceptance, pending_bindings=pending_installation is not None,
             )
-            if deferred_acceptance is None:
+            if executes_cases:
                 gaps = trial_case_gaps(cases, ir["outputs"], allow_expected_error=collect_cases)
                 require(not gaps, "；".join(dict.fromkeys(gap["reason"] for gap in gaps)))
             capability_evidence = registry["bindings"]
@@ -363,17 +376,17 @@ def verify(ws, key, resolution, cases, *, build_id=None, coverage=None, offline=
         atomic_json(dest / "workflow.ir.json", ir)
         atomic_json(dest / "tool-signatures.json", registry)
         atomic_json(dest / "cases.json", cases)
-        if coverage is not None and deferred_acceptance is None:
+        if coverage is not None and executes_cases:
             atomic_json(dest / "completion-cases.json", coverage)
         case_input_hash = None
-        if deferred_acceptance is None and (coverage is not None or expected_cases_sha256 is not None):
+        if executes_cases and (coverage is not None or expected_cases_sha256 is not None):
             from ..evolution.comparison import case_content
 
             case_input_hash = digest(case_content(ws.root, cases))
             require(expected_cases_sha256 is None or expected_cases_sha256 == case_input_hash,
                     "比較素材與已確認範圍不符。")
         path = pack(dest, src, plan, raw, resolution, ir, registry, attachments=files)
-        if deferred_acceptance is None:
+        if executes_cases:
             require(isinstance(cases, list) and 1 <= len(cases) <= 20, "需要 1–20 組驗收案例")
         require(len(encoded(cases)) <= 2 * 1024**2, "案例描述太大")
         from .trial import stage_fixtures
@@ -429,6 +442,7 @@ def verify(ws, key, resolution, cases, *, build_id=None, coverage=None, offline=
                 plan_in_trial=plan_in_trial and src.get("blueprint_schema_version") == 2,
                 deadline=deadline,
                 collect_cases=collect_cases,
+                pending_installation=pending_installation,
             )
         if collection_rewrite_scope is not None:
             from .collection_trial import verify_rewrite
@@ -459,7 +473,7 @@ def verify(ws, key, resolution, cases, *, build_id=None, coverage=None, offline=
             "evidence": evidence,
         }
         record["builder_receipt"] = admission(ir, record["archive_sha256"], validation, evidence)
-        if coverage is not None and deferred_acceptance is None:
+        if coverage is not None and executes_cases:
             record["completion_cases"] = {
                 "coverage_hash": digest(coverage), "cases_hash": digest(cases), "input_hash": case_input_hash,
             }
@@ -478,6 +492,12 @@ def verify(ws, key, resolution, cases, *, build_id=None, coverage=None, offline=
         )
         if isinstance(exc, FlowError) and exc.code == "GRAPH_UNSUPPORTED":
             raise
+        if pending_installation is not None:
+            if isinstance(exc, subprocess.TimeoutExpired) or deadline is not None and monotonic() >= deadline:
+                raise FlowError("WORKER_TIMEOUT", "首次安裝的隔離載入檢查已達時間上限，可沿原定稿續作。",
+                                draft_id=key, build_id=build) from exc
+            if isinstance(exc, FlowError):
+                raise
         raise FlowError(
             "INVALID_CONFIGURATION",
             "草稿已保存；請修訂後再試做",
@@ -494,16 +514,18 @@ def _copy_trial_artifact(source, target):
 
 
 def _exercise_candidate(trial, workflow, dest, catalog, cases, deferred, *, repeat, plan_in_trial=False,
-                        deadline=None, collect_cases=False):
+                         deadline=None, collect_cases=False, pending_installation=None):
     from time import monotonic
 
-    if deferred is None:
+    if deferred is None and pending_installation is None:
         atomic_json(trial / "cases.json", cases)
     args = [
         sys.executable, "-I", "-X", "utf8", "-m", "flow_base.blueprints.trial",
         str(trial), workflow, str(dest / "trial-progress.json"),
     ]
-    if deferred is not None:
+    if pending_installation is not None:
+        args.append("--verify-pending")
+    elif deferred is not None:
         args.append("--verify-load")
     elif plan_in_trial:
         args.append("--plan-in-trial")
@@ -534,7 +556,9 @@ def _exercise_candidate(trial, workflow, dest, catalog, cases, deferred, *, repe
         atomic_json(dest / "trial-failure.json", evidence)
     require(proc.returncode == 0 and evidence.get("passed"),
             "候選包驗證失敗：" + evidence.get("error", ""))
-    if deferred is not None:
+    if pending_installation is not None:
+        evidence["pending_installation"] = pending_installation
+    elif deferred is not None:
         evidence["deferred_acceptance"] = deferred
     else:
         source = trial / "evidence"
@@ -603,6 +627,12 @@ def checked_candidate(ws, dest, expected, *, check_live=True, repair_evidence=Fa
                 "Pattern 回歸候選僅供試做，正式更新須另建工作流版本。")
         verify_pattern_admission(ir, ws.root)
         check_degradation(ws, record["draft_id"], ir["provenance"].get("degraded_delivery"))
+        if record["evidence"].get("pending_installation"):
+            with zipfile.ZipFile(io.BytesIO(files[manifest.package])) as wheel:
+                plan = json.loads(wheel.read(manifest.python_module + "/plan.json"))
+            require(plan.get("pending_bindings") is True and digest(plan) == record["plan_hash"],
+                    "待補強的安裝驗證與套件不同。")
+            return record, manifest, files, modes, h, bindings
         live = resolve_graph(
             ir, ws.root, require_model_measurement=not record["evidence"].get("deferred_acceptance")
         )
@@ -651,6 +681,17 @@ def install(ws, key, build, expected, *, approval=None):
         if intent is not None and intent.get("install_hash") != expected:
             raise FlowError("IDEMPOTENCY_CONFLICT", "相同安裝操作鍵的套件指紋不同")
         record, manifest, files, modes, h, bindings = checked_candidate(ws, dest, expected, repair_evidence=True)
+        pending_installation = record["evidence"].get("pending_installation")
+        if pending_installation:
+            from .completion_store import CompletionStore
+
+            design = CompletionStore(ws.runtime).observe(pending_installation["work_id"])
+            require(approval and approval["work_id"] == pending_installation["work_id"]
+                    and pending_installation["approval_receipt_id"] in approval["receipt_ids"]
+                    and design and design["status"] in {"finalizing", "finalized"}
+                    and design.get("source_id") == key
+                    and (design.get("approval_receipts") or {}).get("finalization") == pending_installation["approval_receipt_id"],
+                    "待補強套件須沿用原定稿的有效安裝授權。")
         tasks = ws.discover(read_only=True)
         current = tasks.get(manifest.id)
         if intent is None and (current is None or current.manifest != manifest):
@@ -661,7 +702,7 @@ def install(ws, key, build, expected, *, approval=None):
         reject_links(binding_path)
         if current and current.manifest != manifest:
             require(
-                not record["evidence"].get("deferred_acceptance"),
+                not record["evidence"].get("deferred_acceptance") and not pending_installation,
                 "先安裝待驗收適用於新流程；已安裝流程的換版仍須完成候選回歸。",
             )
             if not binding_path.exists():
@@ -680,7 +721,8 @@ def install(ws, key, build, expected, *, approval=None):
             ),
             "流程模組名稱衝突",
         )
-        _idle(ws)
+        if not pending_installation:
+            _idle(ws)
         target = (
             current.folder
             if current
@@ -763,6 +805,8 @@ def install(ws, key, build, expected, *, approval=None):
                 "plan_sha256": record["plan_hash"], "required_nodes": required_nodes(plan),
                 "equivalent_nodes": node_keys(plan, bindings),
             }
+        if pending_installation:
+            receipt["readiness"] = {"status": "awaiting_binding", "nodes": sorted(bindings)}
         if basic := record["evidence"].get("basic_verification"):
             receipt["basic_verification"] = basic
         atomic_json(receipt_path, receipt)

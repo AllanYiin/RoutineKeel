@@ -75,7 +75,7 @@ def probe(request, temporary, *, include_submission=True):
     if not include_submission:
         return {'plan': result}
     from .agent import describe
-    result["invocation"]=describe(task)
+    result["invocation"]=describe(task, runtime=workspace.runtime)
     resolved_output = choose_output(workspace.runtime, task, source, output)
     fingerprint = None
     if task.flow_id is not None and source is not None and source.is_file() and resolved_output is not None:

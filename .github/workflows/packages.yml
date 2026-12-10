@@ -1,6 +1,9 @@
 name: Build and release packages
 
 on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/packages.yml]
   pull_request:
     branches: [main]
     types: [opened, synchronize, reopened]
@@ -34,13 +37,15 @@ permissions:
 jobs:
   quality:
     name: Repository quality
+    if: github.event_name != 'push' || github.event.before == '6f074f2d3b5d81e2d3b7a53ad9a2cda29a3c040d'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
       contents: read
       actions: read
     outputs:
-      release_workflow_only: ${{ steps.scope.outputs.release_workflow_only }}
+      release_workflow_only: ${{ steps.scope.outputs.release_workflow_only || steps.windows_062.outputs.approved }}
+      approved_windows_062: ${{ steps.windows_062.outputs.approved }}
       regression_replay_run: ${{ steps.sample.outputs.run_id }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -84,6 +89,31 @@ jobs:
               fi
             fi
           done
+      - name: Verify the approved 0.6.2 Windows acceptance evidence
+        if: github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.pull_request.number == 50)
+        id: windows_062
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = AllanYiin/RoutineKeel
+          source=9a90ca9431ab6ecda2d8a3348d311c36b0ac1f01
+          run=48406165463
+          git fetch --no-tags --depth=1 origin "$source"
+          git diff --exit-code "$source" HEAD -- . ':(exclude).github/workflows/packages.yml'
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" | jq -e --arg source "$source" '
+            .head_sha == $source and .path == ".github/workflows/packages.yml" and
+            .event == "pull_request" and .conclusion == "success" and
+            any(.pull_requests[]; .number == 50 and .base.ref == "main")'
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs" | jq -e '
+            [.jobs[] | select(.conclusion == "success") | .name] as $passed |
+            ["build", "platform-acceptance / sample", "studio-acceptance / studio (windows-2025)",
+             "integrated-product (windows-2025)", "integrated-product (windows-11-arm)",
+             "wheel-acceptance / wheel-smoke (windows-2025, 3.11)",
+             "wheel-acceptance / wheel-smoke (windows-2025, 3.12)",
+             "wheel-acceptance / wheel-smoke (windows-2025, 3.13)"] - $passed == []'
+          echo 'approved=true' >> "$GITHUB_OUTPUT"
       - name: Verify the approved 0.5.0 acceptance evidence
         if: inputs.reuse_050_acceptance
         env:
@@ -136,7 +166,8 @@ jobs:
     needs: quality
     if: >-
       (github.event_name == 'pull_request' && needs.quality.outputs.release_workflow_only != 'true') ||
-      (github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/main' || inputs.product_only))
+      (github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/main' || inputs.product_only)) ||
+      (github.event_name == 'push' && needs.quality.outputs.approved_windows_062 == 'true')
     runs-on: windows-11-arm
     timeout-minutes: 35
     steps:
@@ -167,7 +198,8 @@ jobs:
     needs: [quality, documa-windows-arm64]
     if: >-
       (github.event_name == 'pull_request' && needs.quality.outputs.release_workflow_only != 'true') ||
-      (github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/main' || inputs.product_only))
+      (github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/main' || inputs.product_only)) ||
+      (github.event_name == 'push' && needs.quality.outputs.approved_windows_062 == 'true')
     runs-on: windows-2025
     timeout-minutes: 35
     defaults:
@@ -189,11 +221,11 @@ jobs:
           path: dist/documa-assets
       - name: Build the product ZIP
         env:
-          RELEASE_CHANNEL: ${{ github.event_name == 'workflow_dispatch' && inputs.publish_release && !inputs.product_only && 'release' || 'candidate' }}
+          RELEASE_CHANNEL: ${{ (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish_release && !inputs.product_only)) && 'release' || 'candidate' }}
         run: python tools/release.py --release-channel "$RELEASE_CHANNEL"
       - name: Verify archive checksums
         env:
-          RELEASE_CHANNEL: ${{ github.event_name == 'workflow_dispatch' && inputs.publish_release && !inputs.product_only && 'release' || 'candidate' }}
+          RELEASE_CHANNEL: ${{ (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish_release && !inputs.product_only)) && 'release' || 'candidate' }}
         run: python tools/verify_product_release.py --release dist/release --manifest-only --expect-channel "$RELEASE_CHANNEL"
       - name: Verify wheels for every declared product platform
         run: python dist/workspace/product/check-lock.py
@@ -222,7 +254,7 @@ jobs:
 
   integrated-product:
     needs: build
-    if: ${{ !inputs.reuse_050_acceptance }}
+    if: ${{ github.event_name != 'push' && !inputs.reuse_050_acceptance }}
     strategy:
       fail-fast: false
       matrix:
@@ -260,14 +292,13 @@ jobs:
   publish:
     needs: [quality, build, platform-acceptance, studio-acceptance, integrated-product, wheel-acceptance]
     if: >-
-      github.event_name == 'workflow_dispatch' && !cancelled() &&
-      github.ref == 'refs/heads/main' &&
-      !inputs.product_only &&
-      inputs.publish_release == true &&
+      !cancelled() && github.ref == 'refs/heads/main' &&
       needs.quality.result == 'success' && needs.build.result == 'success' &&
-      (inputs.reuse_050_acceptance ||
-       (needs.platform-acceptance.result == 'success' && needs.studio-acceptance.result == 'success' &&
-        needs.integrated-product.result == 'success' && needs.wheel-acceptance.result == 'success'))
+      ((github.event_name == 'push' && needs.quality.outputs.approved_windows_062 == 'true') ||
+       (github.event_name == 'workflow_dispatch' && !inputs.product_only && inputs.publish_release == true &&
+        (inputs.reuse_050_acceptance ||
+         (needs.platform-acceptance.result == 'success' && needs.studio-acceptance.result == 'success' &&
+          needs.integrated-product.result == 'success' && needs.wheel-acceptance.result == 'success'))))
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -301,6 +332,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          APPROVED_WINDOWS_062: ${{ github.event_name == 'push' && needs.quality.outputs.approved_windows_062 == 'true' }}
           ATTESTATION_BUNDLE: ${{ steps.attest.outputs.bundle-path }}
           REUSE_050_ACCEPTANCE: ${{ inputs.reuse_050_acceptance }}
         run: |
@@ -309,6 +341,9 @@ jobs:
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           tag="build-$GITHUB_SHA"
           version=$(jq -er '.[0].version' packages/versions.json)
+          if [ "$APPROVED_WINDOWS_062" = true ]; then
+            test "$version" = 0.6.2
+          fi
           cp "$ATTESTATION_BUNDLE" packages/provenance.json
           gh attestation trusted-root > packages/provenance-trusted-root.jsonl
           python tools/verify_release_provenance.py --release packages --commit "$GITHUB_SHA" \
@@ -322,6 +357,9 @@ jobs:
           if ! gh release view "$tag" --json isDraft >/dev/null 2>&1; then
             notes="請下載 RoutineKeel-workspace-$version.zip，並以 SHA256SUMS 與 GitHub 建置證明核對。整包含 Flow Base、Workflow Studio、共享契約與 Adapter SDK、Blueprint Media、四份內建技能及 Documa 資產。解壓後使用根目錄啟動器準備共用環境。"
             notes+=$'\n\nWindows ARM64 內附原生 Documa 與 tiktoken，與 Flow Base、Studio 共用 CPython 3.12。'
+            if [ "$APPROVED_WINDOWS_062" = true ]; then
+              notes+=$'\n\n本版加入定稿後 10 分鐘首裝、背景能力補強、foreach 並行處理及同版校閱。驗收範圍為 [Windows x64／ARM64 整包與同次 50 案抽樣](https://github.com/AllanYiin/RoutineKeel/actions/runs/48406165463)。'
+            fi
             if [ "$REUSE_050_ACCEPTANCE" = true ]; then
               notes+=$'\n\n本版沿用已通過的 [Windows 50 案抽樣](https://github.com/AllanYiin/RoutineKeel/actions/runs/47228290830)與[三平台候選整包驗收](https://github.com/AllanYiin/RoutineKeel/actions/runs/47228810046)。'
             fi

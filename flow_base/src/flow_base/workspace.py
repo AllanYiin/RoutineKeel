@@ -148,13 +148,31 @@ class Workspace:
                 task.flow_id_status = 'unavailable'
 
     def task(self, name, *, read_only=False):
+        requested_workflow, requested_version = None, None
         if isinstance(name, str) and "@" in name:
             from .blueprints.finalized_versions import task_for_reference
 
             versioned = task_for_reference(self, name, read_only=read_only)
             if versioned is not None:
                 return versioned
+            requested_workflow, _, requested_version = name.partition("@")
         tasks = self.discover(read_only=read_only)
+        if requested_workflow is not None:
+            pending = tasks.get(requested_workflow)
+            if pending and pending.manifest.version == requested_version and pending.manifest.python_module.startswith("rk_bp_"):
+                from .blueprints.adapter import PENDING_ADAPTER_SOURCE
+
+                manifest = pending.manifest
+                wheel_path = pending.package_folder / manifest.package
+                try:
+                    if wheel_path.is_symlink() or sha256(wheel_path) != manifest.sha256:
+                        raise FlowError('TASK_INTEGRITY', '已安裝的流程套件已變更。', task=manifest.id)
+                    with zipfile.ZipFile(wheel_path) as wheel:
+                        entry = wheel.getinfo(manifest.python_module + '/adapter.py')
+                        if entry.file_size == len(PENDING_ADAPTER_SOURCE) and wheel.read(entry) == PENDING_ADAPTER_SOURCE:
+                            return pending
+                except (OSError, KeyError, zipfile.BadZipFile) as exc:
+                    raise FlowError('TASK_INTEGRITY', '無法讀取已安裝的流程套件。', task=manifest.id) from exc
         for task in tasks.values():
             if task.flow_id is not None and task.flow_id == name:
                 return task
@@ -244,14 +262,18 @@ class Task:
         if m.id and m.python_module.startswith('rk_bp_'):
             from .blueprints.adapter import (
                 ADAPTER_SOURCE,
+                PENDING_ADAPTER_SOURCE,
                 BlueprintAdapter,
+                PendingBlueprintAdapter,
                 workflow_module,
             )
+            source = files.get(m.python_module + '/adapter.py')
             if (m.python_module == workflow_module(m.id)
-                    and files.get(m.python_module + '/adapter.py') == ADAPTER_SOURCE
+                    and source in {ADAPTER_SOURCE, PENDING_ADAPTER_SOURCE}
                     and files.get(m.python_module + '/__init__.py') == b''):
                 # Data-only blueprint revisions have no wheel module to retain in sys.modules.
-                self._adapter = BlueprintAdapter(root / m.python_module)
+                adapter_class = PendingBlueprintAdapter if source == PENDING_ADAPTER_SOURCE else BlueprintAdapter
+                self._adapter = adapter_class(root / m.python_module)
                 return self._adapter
         loaded = sys.modules.get(m.python_module)
         if loaded and not Path(loaded.__file__).resolve().is_relative_to(root.resolve()):

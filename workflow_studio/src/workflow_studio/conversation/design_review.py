@@ -330,7 +330,8 @@ def review_sections(proposal):
     display_nodes = [redact_source_node(node, graph["provenance"]) for node in graph["nodes"]]
     display_graph = {**graph, "nodes": display_nodes}
     delivery = {
-        "install": "驗證通過後安裝於目前工作區。若要取代現有版本，需完成比較及新版採用確認。",
+        "install": "首次安裝通過套件基礎檢查後可先裝於目前工作區，能力驗證依確認方式接續。"
+        "若要取代現有版本，需完成比較及新版採用確認。",
         "build": "交付已驗證的候選版本。日後如需安裝，再確認安裝範圍。",
     }.get(proposal.get("delivery_intent"))
     groups = {

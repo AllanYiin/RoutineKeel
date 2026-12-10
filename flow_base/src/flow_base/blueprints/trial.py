@@ -351,16 +351,21 @@ if __name__ == "__main__":
     progress = {}
     progress_path = Path(sys.argv[3]) if len(sys.argv) > 3 else None
     try:
-        if sys.argv[4:] == ["--verify-load"]:
+        if sys.argv[4:] in (["--verify-load"], ["--verify-pending"]):
             from ..core.service import WorkflowService
 
             service = WorkflowService(trial)
+            pending = sys.argv[4:] == ["--verify-pending"]
+            prepared = service.prepare_workflow(task, offline=True)
+            verified = service.verify_workflow(task)
             require(
-                service.prepare_workflow(task, offline=True)["ok"]
-                and service.verify_workflow(task)["ok"],
+                prepared["ok"] and (verified.get("code") == "WORKFLOW_NOT_READY" and not verified["ok"]
+                                    if pending else verified["ok"]),
                 "候選套件的隔離載入或綁定驗證失敗。",
             )
             result = {"passed": True, "runtime_load": "PASS", "cases": [], "provider_calls": 0}
+            if pending:
+                result["execution_guard"] = "PASS"
         else:
             plan_in_trial = "--plan-in-trial" in sys.argv[4:]
             # The installer also uses a short temporary prefix on Windows. Progress,

@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 576" role="img" aria-labelledby="title description">
+  <title id="title">首次安裝與能力補強架構</title>
+  <desc id="description">確認落盤後先回覆收據。安裝在十分鐘內提交。獨立能力由 foreach 平行處理，安裝與所有必要資格齊備後才開放正式執行。</desc>
+  <rect x="0" y="0" width="1080" height="576" rx="18" fill="#f5f8fc"/>
+  <text x="38" y="53" font-family="Microsoft JhengHei,Noto Sans TC,sans-serif" fill="#182b44" font-size="25" font-weight="700">首次安裝與能力補強</text>
+  <rect x="38" y="83" width="1004" height="166" rx="13" fill="#e9f2fd" stroke="#b6cce6"/>
+  <text x="60" y="110" font-family="Microsoft JhengHei,Noto Sans TC,sans-serif" fill="#182b44" font-size="17" font-weight="700">安裝路徑</text>
+  <rect fill="#fff" stroke="#93a9c0" stroke-width="1.4" x="61" y="127" width="258" height="85" rx="8"/>
+  <text x="81" y="158" font-family="Microsoft JhengHei,Noto Sans TC,sans-serif" fill="#182b44" font-size="17" font-weight="700">定稿確認落盤</text>
+  <text x="81" y="182" font-family="Microsoft JhengHei,Noto Sans TC,sans-serif" fill="#405775" font-size="14">記錄起算與截止，先回覆受理</text>
+  <rect fill="#fff" stroke="#93a9c0" stroke-width="1.4" x="396" y="127" width="266" height="85" rx="8"/>
+  <text x="416" y="158" font-family="Microsoft JhengHei,Noto Sans TC,sans-serif" fill="#182b44" font-size="17" font-weight="700">安裝必要檢查</text>
+  <text x="416" y="182" font-family="Microsoft JhengHei,Noto Sans TC,sans-serif" fill="#405775" font-size="14">套件、資料埠、權限、隔離載入</text>
+  <rect x="737" y="127" width="282" height="85" rx="8" fill="#dceaff" stroke="#4c7bb5" stroke-width="1.4"/>
+  <text x="757" y="158" font-family="Microsoft JhengHei,Noto Sans TC,sans-serif" fill="#182b44" font-size="17" font-weight="700">提交安裝回執 ≤ 600 秒</text>
+  <text x="757" y="182" font-family="Microsoft JhengHei,Noto Sans TC,sans-serif" fill="#405775" font-size="14">具名列出仍待補強或驗證的能力</text>
+  <path fill="none" stroke="#455970" stroke-width="1.7" d="M319 169H390M662 169H731"/>
+  <path fill="#455970" d="M385 165L393 169L385 173ZM725 165L733 169L725 173Z"/>
+  <text x="416" y="234" font-family="Microsoft JhengHei,Noto Sans TC,sans-serif" fill="#405775" font-size="14">無法安全安裝時保存原因，沿同案續作</text>
+  <rect x="38" y="272" width="1004" height="196" rx="13" fill="#f9f3e6" stroke="#dfc895"/>
+  <text x="60" y="302" font-family="Microsoft JhengHei,Noto Sans TC,sans-serif" fill="#182b44" font-size="17" font-weight="700">背景補強與驗證</text>
+  <rect fill="#fff" stroke="#93a9c0" stroke-width="1.4" x="61" y="334" width="224" height="82" rx="8"/>
+  <text x="81" y="364" font-family="Microsoft JhengHei,Noto Sans TC,sans-serif" fill="#182b44" font-size="17" font-weight="700">foreach 展開能力缺口</text>
+  <text x="81" y="390" font-family="Microsoft JhengHei,Noto Sans TC,sans-serif" fill="#405775" font-size="14">依賴、租約、共用資源配額</text>
+  <path fill="none" stroke="#455970" stroke-width="1.7" d="M219 213V327"/>
+  <path fill="#455970" d="M215 323L219 331L223 323Z"/>
+  <rect fill="#fff" stroke="#93a9c0" stroke-width="1.4" x="383" y="315" width="248" height="34" rx="6"/>
+  <rect fill="#fff" stroke="#93a9c0" stroke-width="1.4" x="383" y="359" width="248" height="34" rx="6"/>
+  <rect fill="#fff" stroke="#93a9c0" stroke-width="1.4" x="383" y="403" width="248" height="34" rx="6"/>
+  <text x="400" y="337" font-family="Microsoft JhengHei,Noto Sans TC,sans-serif" fill="#405775" font-size="14">轉錄準備與驗證</text>
+  <text x="400" y="381" font-family="Microsoft JhengHei,Noto Sans TC,sans-serif" fill="#405775" font-size="14">波形對時準備與驗證</text>
+  <text x="400" y="425" font-family="Microsoft JhengHei,Noto Sans TC,sans-serif" fill="#405775" font-size="14">清稿準備與驗證</text>
+  <path fill="none" stroke="#455970" stroke-width="1.7" d="M285 375H340V332H377M340 375H377M340 375V420H377"/>
+  <path fill="#455970" d="M372 328L380 332L372 336ZM372 371L380 375L372 379ZM372 416L380 420L372 424Z"/>
+  <rect fill="#fff" stroke="#93a9c0" stroke-width="1.4" x="736" y="334" width="283" height="82" rx="8"/>
+  <text x="756" y="364" font-family="Microsoft JhengHei,Noto Sans TC,sans-serif" fill="#182b44" font-size="17" font-weight="700">逐項保存收據</text>
+  <text x="756" y="390" font-family="Microsoft JhengHei,Noto Sans TC,sans-serif" fill="#405775" font-size="14">成功項沿用，具名失敗可續作</text>
+  <path fill="none" stroke="#455970" stroke-width="1.7" d="M631 332H674V375H730M631 375H674M631 420H674V375"/>
+  <path fill="#455970" d="M725 371L733 375L725 379Z"/>
+  <rect x="590" y="497" width="452" height="49" rx="8" fill="#e3f2e9" stroke="#64a082"/>
+  <text x="614" y="527" font-family="Microsoft JhengHei,Noto Sans TC,sans-serif" fill="#182b44" font-size="17" font-weight="700">已安裝且必要條件齊備，開放正式執行</text>
+  <path fill="none" stroke="#455970" stroke-width="1.7" d="M882 417V491M1019 171H1058V521H1048"/>
+  <path fill="#455970" d="M878 486L882 494L886 486ZM1053 517L1045 521L1053 525Z"/>
+</svg>

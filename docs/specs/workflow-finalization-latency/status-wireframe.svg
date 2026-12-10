@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 504" role="img" aria-labelledby="title description">
+  <title id="title">課堂錄影轉字幕的安裝進度畫面示意</title>
+  <desc id="description">畫面範例顯示流程已安裝、三項工具待驗證，可以展開個別待辦及查安裝收據。</desc>
+  <rect width="920" height="504" rx="18" fill="#f4f7fc"/>
+  <rect x="34" y="32" width="852" height="440" rx="15" fill="#fff" stroke="#c9d5e5"/>
+  <text x="66" y="82" font-family="Microsoft JhengHei,Noto Sans TC,sans-serif" fill="#192c42" font-size="26" font-weight="700">課堂錄影轉字幕</text>
+  <text x="66" y="111" font-family="Microsoft JhengHei,Noto Sans TC,sans-serif" fill="#415875" font-size="13">Workflow Studio · 安裝進度示意</text>
+  <rect x="66" y="139" width="788" height="104" rx="10" fill="#fff5df" stroke="#ddbf74"/>
+  <text x="88" y="170" font-family="Microsoft JhengHei,Noto Sans TC,sans-serif" fill="#192c42" font-size="17" font-weight="700">已安裝，待驗證</text>
+  <text x="88" y="197" font-family="Microsoft JhengHei,Noto Sans TC,sans-serif" fill="#415875" font-size="15">本機安裝已完成。必要項目驗證通過後，即可正式執行。</text>
+  <text x="88" y="222" font-family="Microsoft JhengHei,Noto Sans TC,sans-serif" fill="#415875" font-size="13">定稿到安裝  00:42（示意）</text>
+  <rect x="697" y="162" width="132" height="45" rx="7" fill="#245ca0"/>
+  <text x="732" y="190" font-family="Microsoft JhengHei,Noto Sans TC,sans-serif" fill="#fff" font-size="15" font-weight="700">查看待辦</text>
+  <text x="66" y="281" font-family="Microsoft JhengHei,Noto Sans TC,sans-serif" fill="#192c42" font-size="17" font-weight="700">待驗項目</text>
+  <text x="88" y="316" font-family="Microsoft JhengHei,Noto Sans TC,sans-serif" fill="#415875" font-size="15">語音轉錄</text>
+  <text x="690" y="316" font-family="Microsoft JhengHei,Noto Sans TC,sans-serif" fill="#415875" font-size="15">驗證中</text>
+  <path d="M66 330H854" stroke="#d8e1ee"/>
+  <text x="88" y="357" font-family="Microsoft JhengHei,Noto Sans TC,sans-serif" fill="#415875" font-size="15">波形對時</text>
+  <text x="690" y="357" font-family="Microsoft JhengHei,Noto Sans TC,sans-serif" fill="#415875" font-size="15">等待 GPU</text>
+  <path d="M66 371H854" stroke="#d8e1ee"/>
+  <text x="88" y="398" font-family="Microsoft JhengHei,Noto Sans TC,sans-serif" fill="#415875" font-size="15">字幕清稿</text>
+  <text x="690" y="398" font-family="Microsoft JhengHei,Noto Sans TC,sans-serif" fill="#415875" font-size="15">等待課堂片段</text>
+  <text x="66" y="442" font-family="Microsoft JhengHei,Noto Sans TC,sans-serif" fill="#415875" font-size="13">7 項已通過 · 安裝收據與檢查紀錄</text>
+</svg>
