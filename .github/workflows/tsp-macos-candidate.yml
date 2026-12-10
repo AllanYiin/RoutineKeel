@@ -5,6 +5,7 @@ on:
     branches: [ 'tsp/macos-candidate-0.1.0' ]
     paths:
       - '.github/workflows/tsp-macos-candidate.yml'
+      - 'token-saving-pack/**'
 
 permissions:
   contents: read

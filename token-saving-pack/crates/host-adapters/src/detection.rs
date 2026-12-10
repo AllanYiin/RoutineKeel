@@ -351,7 +351,8 @@ mod tests {
     #[test]
     fn preview_is_read_only_and_contains_only_selected_safe_values() {
         let temp = TempDir::new().unwrap();
-        let env = fake_environment(temp.path(), true);
+        let root = temp.path().canonicalize().unwrap();
+        let env = fake_environment(&root, true);
         let config = env.claude_home.join("settings.json");
         let input = r#"{"env":{"EXISTING_SECRET":"do-not-include"},"hooks":{"PreToolUse":[]}}"#;
         fs::write(&config, input).unwrap();
