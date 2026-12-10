@@ -9,7 +9,10 @@ use pack_core::{
     transaction::{Fingerprint, directories_to_create, fingerprint},
 };
 
-use crate::environment::Environment;
+use crate::{
+    environment::Environment,
+    venv::{self, BindingChoice, Candidate, Consumer},
+};
 
 pub(crate) struct Module {
     pub feature: FeatureId,
@@ -52,6 +55,7 @@ pub(crate) struct ModuleRead {
     pub target: PathBuf,
     pub fingerprint: Option<Fingerprint>,
     pub payload: Vec<u8>,
+    python: BindingChoice,
 }
 
 impl Module {
@@ -153,7 +157,7 @@ impl Module {
         None
     }
 
-    fn payload(&self, env: &Environment) -> Vec<u8> {
+    fn payload(&self, env: &Environment, python: &BindingChoice) -> Vec<u8> {
         let mut payload = self.content.to_vec();
         if self.feature == FeatureId::LocalEvidence
             && let Some(runtime) = env
@@ -169,6 +173,31 @@ impl Module {
                     encoded.replace('`', "\\u0060")
                 )
                 .as_bytes(),
+            );
+        }
+        if let Some(binding) = python.binding()
+            && let Some(interpreter) = binding.interpreter.to_str()
+            && let Ok(encoded) = serde_json::to_string(interpreter)
+        {
+            payload.extend_from_slice(
+                format!(
+                    "\nBound host Python venv interpreter (JSON-escaped literal path): `{}`\n",
+                    encoded.replace('`', "\\u0060")
+                )
+                .as_bytes(),
+            );
+            let action = match self.dependency {
+                Dependency::Documa => {
+                    "For local use, `documa` in the examples means the bound interpreter with `-m documa.cli` followed by those arguments. Keep any existing native MCP entry in place."
+                }
+                Dependency::Devnote => {
+                    "When invoking the existing DEVNOTE Python runtime, use this bound interpreter instead of resolving a separate Python executable."
+                }
+                Dependency::BuiltIn => "",
+            };
+            payload.extend_from_slice(
+                format!("{action} Pass the interpreter path as one literal executable argument.\n")
+                    .as_bytes(),
             );
         }
         payload
@@ -203,6 +232,8 @@ pub(crate) fn inspect(
     module: &Module,
     project: Option<&Path>,
     project_skills: bool,
+    python_candidates: &[Candidate],
+    preferred_python: Option<&Path>,
 ) -> ModuleRead {
     let personal = module.user_target(env, host);
     let project_target = project.map(|root| module.project_target(root, host));
@@ -214,13 +245,35 @@ pub(crate) fn inspect(
     } else {
         (personal, project_target)
     };
-    let unmet = module.unmet(env, project);
     let native = module.native_owner(env, host, project);
-    let payload = module.payload(env);
+    let preferred = if native.is_some() {
+        None
+    } else {
+        preferred_python
+    };
+    let python = match module.dependency {
+        Dependency::BuiltIn => BindingChoice::Unneeded,
+        Dependency::Documa => venv::choose(
+            python_candidates,
+            preferred,
+            Consumer::Documa,
+            native.is_some(),
+        ),
+        Dependency::Devnote => venv::choose(python_candidates, preferred, Consumer::Devnote, false),
+    };
+    let unmet = python.issue().or_else(|| {
+        if matches!(module.dependency, Dependency::Documa) && python.binding().is_some() {
+            None
+        } else {
+            module.unmet(env, project)
+        }
+    });
+    let payload = module.payload(env, &python);
     let result = |state, checksum, source, managed, reason: Option<&str>| ModuleRead {
         target: target.clone(),
         fingerprint: checksum,
         payload: payload.clone(),
+        python: python.clone(),
         status: FeatureStatus {
             id: module.feature,
             state,
@@ -228,6 +281,7 @@ pub(crate) fn inspect(
             source,
             managed,
             reason: reason.map(str::to_owned),
+            python_binding: python.binding().cloned(),
         },
     };
 
@@ -292,7 +346,7 @@ pub(crate) fn inspect(
     }
 }
 
-fn native_documa_plugin(env: &Environment, relative: &Path) -> Option<PathBuf> {
+pub(crate) fn native_documa_plugin(env: &Environment, relative: &Path) -> Option<PathBuf> {
     use toml_edit::DocumentMut;
     let bytes = read_module(&env.codex_home.join("config.toml")).ok()??;
     let text = std::str::from_utf8(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes)).ok()?;

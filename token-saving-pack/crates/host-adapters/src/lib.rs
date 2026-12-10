@@ -4,6 +4,7 @@ mod environment;
 mod modules;
 mod preview;
 mod settings;
+mod venv;
 
 pub use detection::{DetectionRequest, Inventory};
 pub use preview::{PreparedPlan, plan_changes, prepare_changes};

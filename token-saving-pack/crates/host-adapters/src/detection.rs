@@ -6,6 +6,7 @@ use crate::{
     environment::{Environment, probe_version},
     modules,
     settings::{BudgetRead, NativeLimit, experimental_status, read_budget},
+    venv,
 };
 
 #[derive(Debug, Default, serde::Deserialize)]
@@ -16,6 +17,17 @@ pub struct DetectionRequest {
     pub project_skills: bool,
     pub codex_executable: Option<PathBuf>,
     pub claude_executable: Option<PathBuf>,
+    pub codex_python_venv: Option<PathBuf>,
+    pub claude_python_venv: Option<PathBuf>,
+}
+
+impl DetectionRequest {
+    fn preferred_python(&self, host: HostId) -> Option<&Path> {
+        match host {
+            HostId::Codex => self.codex_python_venv.as_deref(),
+            HostId::ClaudeCode => self.claude_python_venv.as_deref(),
+        }
+    }
 }
 
 struct HostProbe {
@@ -97,6 +109,12 @@ impl Inventory {
                         .status
                         .features
                         .push(experimental_status(&env, probe.status.host_id));
+                    let python =
+                        venv::discover(&env, probe.status.host_id, request.project.as_deref());
+                    probe.status.python_candidates = python
+                        .iter()
+                        .map(|candidate| candidate.binding.clone())
+                        .collect();
                     budgets.extend(
                         probe
                             .budgets
@@ -110,6 +128,8 @@ impl Inventory {
                             module,
                             request.project.as_deref(),
                             request.project_skills,
+                            &python,
+                            request.preferred_python(probe.status.host_id),
                         );
                         probe.status.features.push(observed.status.clone());
                         modules.push((probe.status.host_id, observed));
@@ -172,6 +192,8 @@ impl Inventory {
                 manifest,
                 self.request.project.as_deref(),
                 self.request.project_skills,
+                &venv::discover(&self.env, host, self.request.project.as_deref()),
+                self.request.preferred_python(host),
             ),
             manifest,
         ))
@@ -215,6 +237,7 @@ fn inspect(
         version: version.clone(),
         executable: selected.map(Path::to_path_buf),
         candidates: candidates.clone(),
+        python_candidates: vec![],
         features: vec![],
         reason: reason.map(str::to_owned),
     };
@@ -249,6 +272,7 @@ fn inspect(
             source: budget.source.clone(),
             managed: budget.managed,
             reason: budget.reason.clone(),
+            python_binding: None,
         })
         .collect();
     HostProbe {
@@ -620,6 +644,123 @@ mod tests {
                     .files
                     .is_empty()
             );
+        }
+    }
+
+    fn fixture_documa_venv(root: &Path) -> PathBuf {
+        let (bin, site) = if cfg!(windows) {
+            ("Scripts/python.exe", "Lib/site-packages/documa/cli.py")
+        } else {
+            ("bin/python", "lib/python3.12/site-packages/documa/cli.py")
+        };
+        let interpreter = root.join(bin);
+        let entry = root.join(site);
+        for path in [&interpreter, &entry] {
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, "fixture only").unwrap();
+        }
+        fs::write(root.join("pyvenv.cfg"), "home = original-python\n").unwrap();
+        interpreter
+    }
+
+    #[test]
+    fn host_python_venv_is_bound_in_the_preview_and_installed_skill() {
+        let temp = TempDir::new().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let env = fake_environment(&root, true);
+        let selected = env.claude_home.join(".venv");
+        let interpreter = fixture_documa_venv(&selected);
+        fixture_documa_venv(&env.codex_home.join(".venv"));
+        let inventory = inspect_fixture(env);
+        let selection = FeatureChoice {
+            host_id: HostId::ClaudeCode,
+            feature_id: FeatureId::DocumaEvidence,
+            enabled: true,
+        };
+        let plan =
+            prepare_changes(&inventory, &inventory.snapshot.snapshot_id, &[selection]).unwrap();
+        let binding = plan.preview.changes[0].python_binding.as_ref().unwrap();
+        assert_eq!(binding.root, selected);
+        assert_eq!(binding.interpreter, interpreter);
+        assert!(!plan.files[0].path.exists());
+        let store = TransactionStore::new(root.join("transactions"));
+        assert_eq!(
+            store.apply(&plan.files).unwrap().state,
+            TransactionState::Applied
+        );
+        let payload = fs::read_to_string(&plan.files[0].path).unwrap();
+        assert!(payload.contains(&serde_json::to_string(&interpreter).unwrap()));
+        assert!(payload.contains("-m documa.cli"));
+        assert!(interpreter.is_file());
+    }
+
+    #[test]
+    fn ambiguous_venvs_require_a_host_specific_choice_and_recheck_the_marker() {
+        let temp = TempDir::new().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let env = fake_environment(&root, true);
+        let selected = env.claude_home.join(".venv");
+        fixture_documa_venv(&selected);
+        fixture_documa_venv(&env.claude_home.join("venv"));
+        let selection = FeatureChoice {
+            host_id: HostId::ClaudeCode,
+            feature_id: FeatureId::DocumaEvidence,
+            enabled: true,
+        };
+        let ambiguous = inspect_fixture(env.clone());
+        assert!(
+            prepare_changes(&ambiguous, &ambiguous.snapshot.snapshot_id, &[selection]).is_err()
+        );
+        let request = DetectionRequest {
+            claude_python_venv: Some(selected.clone()),
+            ..Default::default()
+        };
+        let inventory = Inventory::from_probe(env, request, |_, _, _| Some("2.1.252".into()));
+        let plan =
+            prepare_changes(&inventory, &inventory.snapshot.snapshot_id, &[selection]).unwrap();
+        assert_eq!(
+            plan.preview.changes[0]
+                .python_binding
+                .as_ref()
+                .unwrap()
+                .root,
+            selected
+        );
+        fs::write(
+            selected.join("pyvenv.cfg"),
+            "home = changed-after-preview\n",
+        )
+        .unwrap();
+        assert!(
+            prepare_changes(&inventory, &inventory.snapshot.snapshot_id, &[selection]).is_err()
+        );
+    }
+
+    #[test]
+    fn configured_documa_interpreter_takes_priority_and_devnote_stays_host_scoped() {
+        let temp = TempDir::new().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let env = fake_environment(&root, true);
+        let registered = root.join("existing-documa-module");
+        let registered_python = fixture_documa_venv(&registered);
+        let claude_python = fixture_documa_venv(&env.claude_home.join(".venv"));
+        let codex_python = fixture_documa_venv(&env.codex_home.join(".venv"));
+        fs::write(env.claude_home.join(".mcp.json"), serde_json::json!({
+            "mcpServers": { "documa": { "command": &registered_python } }
+        }).to_string()).unwrap();
+        let project = root.join("project");
+        fs::create_dir(&project).unwrap();
+        fs::write(project.join("DEVNOTE.md"), "# Snapshot").unwrap();
+        let request = DetectionRequest { project: Some(project), ..DetectionRequest::default() };
+        let inventory = Inventory::from_probe(env, request, |_, _, _| Some("2.1.252".into()));
+        for (host_id, feature_id, interpreter) in [
+            (HostId::ClaudeCode, FeatureId::DocumaEvidence, registered_python),
+            (HostId::ClaudeCode, FeatureId::DevnoteHandoff, claude_python),
+            (HostId::Codex, FeatureId::DevnoteHandoff, codex_python),
+        ] {
+            let selection = FeatureChoice { host_id, feature_id, enabled: true };
+            let plan = prepare_changes(&inventory, &inventory.snapshot.snapshot_id, &[selection]).unwrap();
+            assert_eq!(plan.preview.changes[0].python_binding.as_ref().unwrap().interpreter, interpreter);
         }
     }
 }

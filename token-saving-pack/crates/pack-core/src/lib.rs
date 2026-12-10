@@ -49,9 +49,19 @@ pub struct HostStatus {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub candidates: Vec<PathBuf>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub python_candidates: Vec<PythonBinding>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub features: Vec<FeatureStatus>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PythonBinding {
+    pub root: PathBuf,
+    pub interpreter: PathBuf,
+    pub source: String,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
@@ -88,6 +98,7 @@ pub struct FeatureStatus {
     pub source: Option<PathBuf>,
     pub managed: bool,
     pub reason: Option<String>,
+    pub python_binding: Option<PythonBinding>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -116,6 +127,7 @@ pub struct ChangePreview {
     pub next: Option<i64>,
     pub new_file: bool,
     pub create_directories: Vec<PathBuf>,
+    pub python_binding: Option<PythonBinding>,
 }
 
 #[derive(Clone, Debug, Serialize)]

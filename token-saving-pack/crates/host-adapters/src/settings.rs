@@ -38,6 +38,7 @@ pub(crate) fn experimental_status(env: &Environment, host: HostId) -> FeatureSta
         source: path.is_file().then_some(path),
         managed: true,
         reason: Some(note.into()),
+        python_binding: None,
     }
 }
 

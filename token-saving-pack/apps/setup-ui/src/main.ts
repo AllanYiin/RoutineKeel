@@ -7,6 +7,7 @@ type FeatureState = "enabled" | "not_configured" | "unknown";
 type FeatureId = "output_budget" | "compaction_budget" | "project_intake" | "local_evidence" | "web_evidence"
   | "conversation_handoff" | "documa_evidence" | "documa_codegraph" | "documa_skill_loader" | "devnote_handoff"
   | "code_mode" | "prompt_cache_control";
+type PythonBinding = { root: string; interpreter: string; source: string };
 type FeatureStatus = {
   id: FeatureId;
   state: FeatureState;
@@ -14,6 +15,7 @@ type FeatureStatus = {
   source: string | null;
   managed: boolean;
   reason: string | null;
+  pythonBinding?: PythonBinding | null;
 };
 type HostStatus = {
   hostId: HostId;
@@ -21,12 +23,13 @@ type HostStatus = {
   version: string | null;
   executable?: string;
   candidates?: string[];
+  pythonCandidates?: PythonBinding[];
   features?: FeatureStatus[];
   reason?: string;
 };
 type Snapshot = { snapshotId: string; hosts: HostStatus[] };
 type Choice = { hostId: HostId; featureId: FeatureStatus["id"]; enabled: boolean };
-type DetectionRequest = { project: string | null; projectSkills: boolean; codexExecutable: string | null; claudeExecutable: string | null };
+type DetectionRequest = { project: string | null; projectSkills: boolean; codexExecutable: string | null; claudeExecutable: string | null; codexPythonVenv: string | null; claudePythonVenv: string | null };
 type Change = {
   hostId: HostId;
   featureId: FeatureId;
@@ -36,6 +39,7 @@ type Change = {
   next: number | null;
   newFile: boolean;
   createDirectories?: string[];
+  pythonBinding?: PythonBinding | null;
 };
 type Plan = { planId: string; snapshotId: string; changes: Change[] };
 type Step = "detect" | "choose" | "preview" | "result" | "history" | "restore" | "usage";
@@ -132,6 +136,8 @@ const REQUEST_INPUTS = [
   ["project", "project"],
   ["codexExecutable", "codex-executable"],
   ["claudeExecutable", "claude-executable"],
+  ["codexPythonVenv", "codex-python-venv"],
+  ["claudePythonVenv", "claude-python-venv"],
 ] as const;
 
 let step: Step = "detect";
@@ -193,6 +199,26 @@ function renderHosts(hosts: HostStatus[]) {
       facts.append(picker);
     }
     const badge = element("span", host.version ? `${STATUS[host.state]} · ${host.version}` : STATUS[host.state], "host-status");
+    if (host.pythonCandidates?.length) {
+      const id = host.hostId === "codex" ? "codex-python-venv" : "claude-python-venv";
+      const field = byId<HTMLInputElement>(id);
+      const picker = element("select");
+      picker.dataset.pythonHost = host.hostId;
+      picker.setAttribute("aria-label", `指定 ${NAMES[host.hostId]} Python venv`);
+      picker.append(new Option("自動辨識 Python venv", ""));
+      for (const binding of host.pythonCandidates) {
+        picker.append(new Option(`${binding.source} · ${binding.root}`, binding.root));
+      }
+      if (field.value && !host.pythonCandidates.some(binding => binding.root === field.value)) {
+        picker.append(new Option(`先前選取的 venv 已找不到 · ${field.value}`, field.value));
+      }
+      picker.value = field.value;
+      picker.addEventListener("change", () => {
+        field.value = picker.value;
+        void scan();
+      });
+      facts.append(picker);
+    }
     badge.dataset.state = host.state;
     item.append(facts, badge);
     list.append(item);
@@ -224,6 +250,10 @@ function renderChoices() {
           : feature.state === "unknown" ? "目前狀態待確認" : "尚未設定", "item-note"),
       );
       if (feature.source) details.append(element("span", feature.source, "path"));
+      if (feature.pythonBinding) {
+        details.append(element("span", `Python venv（${feature.pythonBinding.source}）`, "item-note"),
+          element("code", feature.pythonBinding.interpreter, "path"));
+      }
       if (feature.reason) details.append(element("span", feature.reason, "item-note"));
       row.append(input, details);
       list.append(row);
@@ -255,6 +285,10 @@ function renderPlan() {
     );
     for (const directory of directories) {
       detail.append(element("p", `將建立目錄：${directory}`, "item-note"));
+    }
+    if (change.pythonBinding) {
+      detail.append(element("p", `Python venv · ${change.pythonBinding.source}`, "item-note"),
+        element("code", change.pythonBinding.interpreter, "path"));
     }
     item.append(detail);
     list.append(item);
@@ -426,7 +460,7 @@ function render(focus = false) {
 
 function readRequest(): DetectionRequest {
   const value = (id: string) => byId<HTMLInputElement>(id).value.trim() || null;
-  return { project: value("project"), projectSkills: byId<HTMLInputElement>("project-skills").checked, codexExecutable: value("codex-executable"), claudeExecutable: value("claude-executable") };
+  return { project: value("project"), projectSkills: byId<HTMLInputElement>("project-skills").checked, codexExecutable: value("codex-executable"), claudeExecutable: value("claude-executable"), codexPythonVenv: value("codex-python-venv"), claudePythonVenv: value("claude-python-venv") };
 }
 
 function saveDraft() {
@@ -621,7 +655,7 @@ function resetSetup() {
   receipt = undefined;
   restore = undefined;
   clearDraft();
-  for (const id of ["project", "codex-executable", "claude-executable"]) byId<HTMLInputElement>(id).value = "";
+  for (const [, id] of REQUEST_INPUTS) byId<HTMLInputElement>(id).value = "";
   byId<HTMLInputElement>("project-skills").checked = false;
   step = "detect";
   message.textContent = "";

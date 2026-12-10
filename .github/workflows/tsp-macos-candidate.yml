@@ -38,9 +38,14 @@ jobs:
           test ${#images[@]} -eq 1
           hdiutil attach -readonly -nobrowse -mountpoint "$mount" "${images[0]}"
           trap 'hdiutil detach "$mount"' EXIT
-          lipo -verify_arch arm64 x86_64 "$mount/Token Saving Pack.app/Contents/MacOS/token-saving-pack"
-          lipo -verify_arch arm64 x86_64 "$mount/Token Saving Pack.app/Contents/Resources/runtime/tsp"
+          lipo "$mount/Token Saving Pack.app/Contents/MacOS/token-saving-pack" -verify_arch arm64 x86_64
+          lipo "$mount/Token Saving Pack.app/Contents/Resources/runtime/tsp" -verify_arch arm64 x86_64
           "$mount/Token Saving Pack.app/Contents/Resources/runtime/tsp" --version
+          "$mount/Token Saving Pack.app/Contents/MacOS/token-saving-pack" >"$RUNNER_TEMP/tsp-mac-launch.log" 2>&1 &
+          app=$!
+          trap 'kill "$app" 2>/dev/null || true; wait "$app" 2>/dev/null || true; hdiutil detach "$mount"' EXIT
+          sleep 4
+          if ! kill -0 "$app" 2>/dev/null; then cat "$RUNNER_TEMP/tsp-mac-launch.log"; exit 1; fi
       - uses: actions/upload-artifact@v4
         with:
           name: token-saving-pack-macos

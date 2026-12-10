@@ -103,6 +103,7 @@ pub fn prepare_changes(
             next,
             new_file: latest.fingerprint.is_none(),
             create_directories,
+            python_binding: None,
         });
     }
 
@@ -151,6 +152,10 @@ fn prepare_module(
             next: choice.enabled.then_some(1),
             new_file: !installed,
             create_directories,
+            python_binding: choice
+                .enabled
+                .then_some(latest.status.python_binding)
+                .flatten(),
         },
     )))
 }
