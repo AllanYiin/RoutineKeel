@@ -1,0 +1,86 @@
+name: Token Saving Pack macOS keyboard and zoom
+
+on:
+  push:
+    branches: [ 'tsp/macos-candidate-0.1.0' ]
+    paths: [ '.github/workflows/tsp-macos-ui.yml' ]
+
+permissions:
+  contents: read
+
+jobs:
+  webkit:
+    runs-on: macos-15
+    timeout-minutes: 12
+    defaults:
+      run:
+        working-directory: token-saving-pack
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: token-saving-pack/package-lock.json
+      - run: npm ci
+      - name: Keyboard and zoom in macOS WebKit
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm install --prefix "$RUNNER_TEMP/tsp-playwright" --no-save --no-package-lock playwright@1.58.2
+          node "$RUNNER_TEMP/tsp-playwright/node_modules/playwright/cli.js" install webkit
+          npm run dev >"$RUNNER_TEMP/tsp-vite.log" 2>&1 &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
+          node --input-type=module <<'JS'
+          import assert from "node:assert/strict";
+          import { createRequire } from "node:module";
+          import { join } from "node:path";
+          import { setTimeout as pause } from "node:timers/promises";
+          const require = createRequire(join(process.env.RUNNER_TEMP, "tsp-playwright", "package.json"));
+          const { webkit } = require("playwright");
+          const url = "http://127.0.0.1:1420/?fixture";
+          let available = false;
+          for (let i = 0; i < 40; i++) {
+            try { available = (await fetch(url)).ok; if (available) break; } catch {}
+            await pause(200);
+          }
+          assert.ok(available);
+          const browser = await webkit.launch();
+          try {
+            for (const zoom of [1, 1.25]) {
+              const page = await browser.newPage({ viewport: { width: 480, height: 430 }, deviceScaleFactor: 2 });
+              await page.goto(url);
+              await page.locator(".host").first().waitFor();
+              await page.evaluate(value => { document.documentElement.style.zoom = String(value); }, zoom);
+              const primary = page.locator("#scan");
+              const enter = async item => { await item.focus(); await page.keyboard.press("Enter"); };
+              await enter(primary);
+              await page.getByRole("button", { name: "選擇功能" }).waitFor();
+              await enter(primary);
+              const check = page.getByRole("checkbox");
+              await check.waitFor();
+              assert.equal(await check.isChecked(), true);
+              await check.focus();
+              await page.keyboard.press("Space");
+              assert.equal(await check.isChecked(), false);
+              await enter(primary);
+              await page.getByRole("heading", { name: "預覽變更" }).waitFor();
+              await enter(page.locator(".plan-item summary"));
+              assert.notEqual(await page.locator(".plan-item").getAttribute("open"), null);
+              const dimensions = await page.evaluate(() => ({
+                available: document.documentElement.clientWidth,
+                page: document.documentElement.scrollWidth,
+                focus: document.activeElement?.tagName,
+                displayed: document.querySelector(".plan-item")?.textContent.includes("tool_output_token_limit")
+              }));
+              assert.ok(dimensions.page <= dimensions.available + 1, JSON.stringify(dimensions));
+              assert.equal(dimensions.focus, "SUMMARY");
+              assert.equal(dimensions.displayed, true);
+              console.log(JSON.stringify({ zoom, ...dimensions }));
+              await page.close();
+            }
+          } finally {
+            await browser.close();
+          }
+          JS
